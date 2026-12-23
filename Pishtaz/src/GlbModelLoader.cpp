@@ -22,10 +22,7 @@ struct CgltfDeleter final {
 
 using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
-[[nodiscard]] bool decodeMeshoptViews(cgltf_data& data,
-    std::vector<std::vector<std::uint8_t>>& decoded, std::string& error) {
-    decoded.reserve(data.buffer_views_count);
-
+[[nodiscard]] bool decodeMeshoptViews(cgltf_data& data, std::string& error) {
     for (cgltf_size i = 0; i < data.buffer_views_count; ++i) {
         cgltf_buffer_view& view = data.buffer_views[i];
         if (!view.has_meshopt_compression) continue;
@@ -41,24 +38,28 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         }
 
         const std::size_t outputSize = source.count * source.stride;
-        decoded.emplace_back(outputSize);
-        auto& destination = decoded.back();
+        void* decoded = data.memory.alloc_func(data.memory.user_data, outputSize);
+        if (decoded == nullptr) {
+            error = "Could not allocate a decompressed meshopt buffer.";
+            return false;
+        }
         const auto* compressed = static_cast<const unsigned char*>(source.buffer->data) +
             source.offset;
         int result = -1;
 
         if (source.mode == cgltf_meshopt_compression_mode_attributes) {
-            result = meshopt_decodeVertexBuffer(destination.data(), source.count,
+            result = meshopt_decodeVertexBuffer(decoded, source.count,
                 source.stride, compressed, source.size);
         } else if (source.mode == cgltf_meshopt_compression_mode_triangles) {
-            result = meshopt_decodeIndexBuffer(destination.data(), source.count,
+            result = meshopt_decodeIndexBuffer(decoded, source.count,
                 source.stride, compressed, source.size);
         } else if (source.mode == cgltf_meshopt_compression_mode_indices) {
-            result = meshopt_decodeIndexSequence(destination.data(), source.count,
+            result = meshopt_decodeIndexSequence(decoded, source.count,
                 source.stride, compressed, source.size);
         }
 
         if (result != 0) {
+            data.memory.free_func(data.memory.user_data, decoded);
             error = "Could not decode an EXT_meshopt_compression buffer.";
             return false;
         }
@@ -67,19 +68,21 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         case cgltf_meshopt_compression_filter_none:
             break;
         case cgltf_meshopt_compression_filter_octahedral:
-            meshopt_decodeFilterOct(destination.data(), source.count, source.stride);
+            meshopt_decodeFilterOct(decoded, source.count, source.stride);
             break;
         case cgltf_meshopt_compression_filter_quaternion:
-            meshopt_decodeFilterQuat(destination.data(), source.count, source.stride);
+            meshopt_decodeFilterQuat(decoded, source.count, source.stride);
             break;
         case cgltf_meshopt_compression_filter_exponential:
-            meshopt_decodeFilterExp(destination.data(), source.count, source.stride);
+            meshopt_decodeFilterExp(decoded, source.count, source.stride);
             break;
         default:
+            data.memory.free_func(data.memory.user_data, decoded);
             error = "Unsupported meshopt filter.";
             return false;
         }
-        view.data = destination.data();
+        // cgltf_free owns buffer_view.data; allocate it with cgltf's allocator.
+        view.data = decoded;
     }
     return true;
 }
@@ -267,9 +270,7 @@ bool loadGlbModel(
         return false;
     }
 
-    // Keep decoded meshopt buffers alive until all accessors have been expanded.
-    std::vector<std::vector<std::uint8_t>> decodedMeshoptBuffers;
-    if (!decodeMeshoptViews(*data, decodedMeshoptBuffers, error)) return false;
+    if (!decodeMeshoptViews(*data, error)) return false;
 
     bool foundSceneNode = false;
     if (data->scene != nullptr) {
