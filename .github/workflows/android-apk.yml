@@ -34,11 +34,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
-      - name: Checkout source, LFS assets and Jolt
+      - name: Checkout source and LFS assets
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
           lfs: true
+
+      - name: Initialize active Jolt Physics submodule
+        run: git submodule update --init --depth=1 External/JoltPhysics
 
       - name: Install Java 17
         uses: actions/setup-java@v4
