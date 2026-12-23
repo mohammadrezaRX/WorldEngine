@@ -268,7 +268,6 @@ void PishtazApplication::resetCar() noexcept {
     steering_ = 0.0f;
     throttle_ = 0.0f;
     brake_ = 0.0f;
-    wheelRotation_ = 0.0f;
     physicsAccumulator_ = 0.0f;
     handbrake_ = false;
 
