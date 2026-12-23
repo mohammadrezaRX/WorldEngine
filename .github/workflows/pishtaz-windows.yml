@@ -23,11 +23,14 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
-      - name: Checkout source, submodules and LFS
+      - name: Checkout source and LFS
         uses: actions/checkout@v4
         with:
-          submodules: recursive
+          submodules: false
           lfs: true
+
+      - name: Initialize active Jolt Physics submodule
+        run: git submodule update --init --depth=1 External/JoltPhysics
 
       - name: Configure MSVC
         uses: ilammy/msvc-dev-cmd@v1
