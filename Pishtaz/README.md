@@ -43,5 +43,5 @@ The first Android target is ARM64. It requires Android SDK 36, NDK 28.2.13676358
 CMake 3.31.6, Java 17 and a Vulkan 1.2-capable device. The APK output is
 `app/build/outputs/apk/debug/app-debug.apk`.
 
-This branch contains the APK build configuration and CI workflow; an APK is not
-considered verified until the workflow or a physical-device build succeeds.
+The repository has APK and Windows build workflows, but builds are not considered
+verified until the CI jobs obtain a runner and complete successfully.
