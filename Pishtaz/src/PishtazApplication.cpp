@@ -280,9 +280,14 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
-    buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512, false);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
+    if (!hasPbrTextureSet(roadTextures_) || !hasPbrTextureSet(groundTextures_) ||
+        !hasPbrTextureSet(sidewalkTextures_) || !hasPbrTextureSet(carPaintTextures_)) {
+        std::cerr << "[Pishtaz] Required PBR texture maps are missing; "
+                     "untextured world fallbacks are disabled.\n";
+        return false;
+    }
 
     const auto importModel = [&](const std::string& relativePath,
         std::vector<RuntimeModelPart>& destination) {
@@ -798,53 +803,41 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
 
-    // Real CC0 PBR maps drive the road, terrain, building facades and sidewalks.
+    // All visible ground surfaces use the installed CC0 PBR texture sets.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    if (hasPbrTextureSet(groundTextures_)) {
-        renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
-            material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
-    } else {
-        renderer.drawMesh(planeMesh_, ground, material({0.12f, 0.27f, 0.13f}, 1.0f));
-    }
+    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
-    if (hasPbrTextureSet(roadTextures_)) {
-        renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
-            material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
-    } else {
-        renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
-    }
+    renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
+        material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
     for (const float side : {-1.0f, 1.0f}) {
         yw::Transform3D sidewalk;
         sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
         sidewalk.scale = {1.75f, 0.035f, 390.0f};
-        if (hasPbrTextureSet(sidewalkTextures_)) {
-            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
-                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
-        }
+        renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
+            material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
         renderer.drawMesh(instance.mesh, instance.transform, instance.material);
     }
 
-    if (!vehicleModelParts_.empty()) {
-        yw::Transform3D vehicleTransform;
-        vehicleTransform.position = carPosition_;
-        vehicleTransform.rotation = carRotation_;
-        vehicleTransform.scale = {2.35f, 2.1f, 3.2f};
-        for (const RuntimeModelPart& part : vehicleModelParts_) {
-            if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
-                renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
-                    part.material, carPaintTextures_, 2.0f, 2.0f);
-            } else {
-                renderer.drawMesh(part.mesh, vehicleTransform, part.material);
-            }
+    yw::Transform3D vehicleTransform;
+    vehicleTransform.position = carPosition_;
+    vehicleTransform.rotation = carRotation_;
+    vehicleTransform.scale = {2.35f, 2.1f, 3.2f};
+    for (const RuntimeModelPart& part : vehicleModelParts_) {
+        if (part.paintedBody) {
+            renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
+                part.material, carPaintTextures_, 2.0f, 2.0f);
+        } else {
+            renderer.drawMesh(part.mesh, vehicleTransform, part.material);
         }
     }
 
