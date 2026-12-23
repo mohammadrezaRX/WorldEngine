@@ -22,3 +22,15 @@ The current game still creates the vehicle and city props from procedural meshes
 ## Automated installation
 
 The `Pishtaz CC0 Asset Install` GitHub Actions workflow verifies and installs the pinned Kenney CC0 UI Pack and the 1K ambientCG PBR texture sets listed above. It commits the imported files with Git LFS and dispatches the Android release build after installation. These imports do not add GLTF vehicle or environment models; those remain procedural until a supported model-import pipeline is implemented.
+
+
+## Imported CC0 3D models
+
+The asset workflow also installs six GLB models from the Kenney Racing Kit:
+- Red race car for the player vehicle mesh.
+- Large tree and modern streetlight for roadside dressing.
+- Low billboard, grandstand and pit garage for track-side scenery.
+
+The runtime GLB loader supports node transforms, PBR base-color factors, quantized accessors and `EXT_meshopt_compression`. Android packaging copies the imported model directory into `PishtazModels/`. The car keeps the procedural vehicle as a fallback if its model cannot be loaded.
+
+The vehicle paint PBR maps come from ambientCG Painted Metal 004 (CC0 1.0). All model and texture source/license details are recorded beside the imported files.
