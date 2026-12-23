@@ -2,13 +2,16 @@ cmake_minimum_required(VERSION 3.26)
 
 project(WorldEngine
     VERSION 1.0.0
-    DESCRIPTION "Your World Engine - Vulkan 3D rendering, Jolt 3D physics and legacy 2D systems"
+    DESCRIPTION "Reusable C++20 engine with SDL3/Vulkan rendering, Jolt 3D physics and simulation modules"
     LANGUAGES C CXX
 )
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(WORLDENGINE_BUILD_TESTS "Build WorldEngine regression tests" ${PROJECT_IS_TOP_LEVEL})
+include(CTest)
 
 include(FetchContent)
 
@@ -46,7 +49,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(box2d)
 
-# Jolt Physics 5.7.0 is vendored under External/ and built as a static library.
+# Jolt Physics 5.7.0 is pinned as a Git submodule under External/ and built as a static library.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/External/JoltPhysics/Build/CMakeLists.txt")
+    message(FATAL_ERROR "JoltPhysics submodule is missing. Run: git submodule update --init --recursive")
+endif()
 set(JPH_BUILD_SHARED_LIBS OFF CACHE BOOL "Build Jolt as a static library" FORCE)
 set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "Use the same dynamic MSVC runtime as the engine" FORCE)
 set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "Disable Jolt LTO in the first integration" FORCE)
@@ -155,7 +161,7 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
     VERBATIM
 )
-add_custom_target(YourWorldShaders ALL
+add_custom_target(WorldEngineShaders ALL
     DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
             "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"
@@ -168,7 +174,8 @@ file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
 
 add_library(WorldEngine STATIC ${YW_ENGINE_SOURCES})
 add_library(WorldEngine::Engine ALIAS WorldEngine)
-add_dependencies(WorldEngine YourWorldShaders)
+set_target_properties(WorldEngine PROPERTIES EXPORT_NAME Engine)
+add_dependencies(WorldEngine WorldEngineShaders)
 
 target_include_directories(WorldEngine
     PUBLIC
@@ -183,295 +190,295 @@ target_compile_definitions(WorldEngine PRIVATE
     YW_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets"
 )
 
-if(BUILD_TESTING)
-    add_executable(YourWorldPhysicsTests Tests/Physics/Box2DPhysicsTests.cpp)
-    target_link_libraries(YourWorldPhysicsTests PRIVATE WorldEngine::Engine)
-    add_test(NAME YourWorldPhysicsRegression COMMAND YourWorldPhysicsTests)
+if(WORLDENGINE_BUILD_TESTS)
+    add_executable(WorldEnginePhysicsTests Tests/Physics/Box2DPhysicsTests.cpp)
+    target_link_libraries(WorldEnginePhysicsTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEnginePhysicsRegression COMMAND WorldEnginePhysicsTests)
 
-    add_executable(YourWorldWorldPhysicsIntegrationTests
+    add_executable(WorldEngineWorldPhysicsIntegrationTests
         Tests/Physics/WorldPhysicsIntegrationTests.cpp
     )
-    target_link_libraries(YourWorldWorldPhysicsIntegrationTests PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldWorldPhysicsIntegration COMMAND YourWorldWorldPhysicsIntegrationTests)
+    target_link_libraries(WorldEngineWorldPhysicsIntegrationTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineWorldPhysicsIntegration COMMAND WorldEngineWorldPhysicsIntegrationTests)
 
-    add_executable(YourWorldMaterialSimulationTests
+    add_executable(WorldEngineMaterialSimulationTests
         Tests/World/MaterialSimulationTests.cpp
     )
-    target_link_libraries(YourWorldMaterialSimulationTests PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldMaterialSimulation COMMAND YourWorldMaterialSimulationTests)
+    target_link_libraries(WorldEngineMaterialSimulationTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineMaterialSimulation COMMAND WorldEngineMaterialSimulationTests)
 
-    add_executable(YourWorldMath3DTests Tests/Renderer/Math3DTests.cpp)
-    target_link_libraries(YourWorldMath3DTests PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldMath3D COMMAND YourWorldMath3DTests)
+    add_executable(WorldEngineMath3DTests Tests/Renderer/Math3DTests.cpp)
+    target_link_libraries(WorldEngineMath3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
 
-    add_executable(YourWorldPhysics3DTests Tests/Physics/Physics3DTests.cpp)
-    target_link_libraries(YourWorldPhysics3DTests PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldPhysics3D COMMAND YourWorldPhysics3DTests)
+    add_executable(WorldEnginePhysics3DTests Tests/Physics/Physics3DTests.cpp)
+    target_link_libraries(WorldEnginePhysics3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEnginePhysics3D COMMAND WorldEnginePhysics3DTests)
 
-    add_executable(YourWorldBPSTests Tests/Physics/BPSTests.cpp)
-    target_link_libraries(YourWorldBPSTests PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldBPS COMMAND YourWorldBPSTests)
+    add_executable(WorldEngineBPSTests Tests/Physics/BPSTests.cpp)
+    target_link_libraries(WorldEngineBPSTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineBPS COMMAND WorldEngineBPSTests)
 
-    add_executable(YourWorldBPSClumpQuickTest Tests/Physics/BPSClumpQuickTest.cpp)
-    target_link_libraries(YourWorldBPSClumpQuickTest PRIVATE YourWorld::Engine)
-    add_test(NAME YourWorldBPSClumpQuick COMMAND YourWorldBPSClumpQuickTest)
+    add_executable(WorldEngineBPSClumpQuickTest Tests/Physics/BPSClumpQuickTest.cpp)
+    target_link_libraries(WorldEngineBPSClumpQuickTest PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineBPSClumpQuick COMMAND WorldEngineBPSClumpQuickTest)
 
-    add_executable(YourWorldBPSNextMassPropertiesTests
+    add_executable(WorldEngineBPSNextMassPropertiesTests
         Tests/Physics/BPSNextMassPropertiesTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextMassPropertiesTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextMassPropertiesTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextMassProperties
-        COMMAND YourWorldBPSNextMassPropertiesTests
+        NAME WorldEngineBPSNextMassProperties
+        COMMAND WorldEngineBPSNextMassPropertiesTests
     )
 
-    add_executable(YourWorldBPSNextParticleGeometryTests
+    add_executable(WorldEngineBPSNextParticleGeometryTests
         Tests/Physics/BPSNextParticleGeometryTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextParticleGeometryTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextParticleGeometryTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextParticleGeometry
-        COMMAND YourWorldBPSNextParticleGeometryTests
+        NAME WorldEngineBPSNextParticleGeometry
+        COMMAND WorldEngineBPSNextParticleGeometryTests
     )
 
-    add_executable(YourWorldBPSNextConvexCollisionTests
+    add_executable(WorldEngineBPSNextConvexCollisionTests
         Tests/Physics/BPSNextConvexCollisionTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextConvexCollisionTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextConvexCollisionTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextConvexCollision
-        COMMAND YourWorldBPSNextConvexCollisionTests
+        NAME WorldEngineBPSNextConvexCollision
+        COMMAND WorldEngineBPSNextConvexCollisionTests
     )
 
-    add_executable(YourWorldBPSNextBroadPhaseTests
+    add_executable(WorldEngineBPSNextBroadPhaseTests
         Tests/Physics/BPSNextBroadPhaseTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextBroadPhaseTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextBroadPhaseTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextBroadPhase
-        COMMAND YourWorldBPSNextBroadPhaseTests
+        NAME WorldEngineBPSNextBroadPhase
+        COMMAND WorldEngineBPSNextBroadPhaseTests
     )
 
-    add_executable(YourWorldBPSNextContactManifoldTests
+    add_executable(WorldEngineBPSNextContactManifoldTests
         Tests/Physics/BPSNextContactManifoldTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextContactManifoldTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextContactManifoldTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextContactManifold
-        COMMAND YourWorldBPSNextContactManifoldTests
+        NAME WorldEngineBPSNextContactManifold
+        COMMAND WorldEngineBPSNextContactManifoldTests
     )
 
-    add_executable(YourWorldBPSNextContactSolverTests
+    add_executable(WorldEngineBPSNextContactSolverTests
         Tests/Physics/BPSNextContactSolverTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextContactSolverTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextContactSolverTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextContactSolver
-        COMMAND YourWorldBPSNextContactSolverTests
+        NAME WorldEngineBPSNextContactSolver
+        COMMAND WorldEngineBPSNextContactSolverTests
     )
 
-    add_executable(YourWorldBPSNextContactPersistenceTests
+    add_executable(WorldEngineBPSNextContactPersistenceTests
         Tests/Physics/BPSNextContactPersistenceTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextContactPersistenceTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextContactPersistenceTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextContactPersistence
-        COMMAND YourWorldBPSNextContactPersistenceTests
+        NAME WorldEngineBPSNextContactPersistence
+        COMMAND WorldEngineBPSNextContactPersistenceTests
     )
 
-    add_executable(YourWorldBPSNextSimulationWorldTests
+    add_executable(WorldEngineBPSNextSimulationWorldTests
         Tests/Physics/BPSNextSimulationWorldTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextSimulationWorldTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextSimulationWorldTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextSimulationWorld
-        COMMAND YourWorldBPSNextSimulationWorldTests
+        NAME WorldEngineBPSNextSimulationWorld
+        COMMAND WorldEngineBPSNextSimulationWorldTests
     )
 
-    add_executable(YourWorldBPSNextPhysicsValidationTests
+    add_executable(WorldEngineBPSNextPhysicsValidationTests
         Tests/Physics/BPSNextPhysicsValidationTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextPhysicsValidationTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextPhysicsValidationTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextPhysicsValidation
-        COMMAND YourWorldBPSNextPhysicsValidationTests
+        NAME WorldEngineBPSNextPhysicsValidation
+        COMMAND WorldEngineBPSNextPhysicsValidationTests
     )
 
-    add_executable(YourWorldBPSNextCcdTests
+    add_executable(WorldEngineBPSNextCcdTests
         Tests/Physics/BPSNextCcdTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextCcdTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextCcdTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextCcd
-        COMMAND YourWorldBPSNextCcdTests
+        NAME WorldEngineBPSNextCcd
+        COMMAND WorldEngineBPSNextCcdTests
     )
 
-    add_executable(YourWorldBPSNextParticleNetworkTests
+    add_executable(WorldEngineBPSNextParticleNetworkTests
         Tests/Physics/BPSNextParticleNetworkTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextParticleNetworkTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextParticleNetworkTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextParticleNetwork
-        COMMAND YourWorldBPSNextParticleNetworkTests
+        NAME WorldEngineBPSNextParticleNetwork
+        COMMAND WorldEngineBPSNextParticleNetworkTests
     )
 
-    add_executable(YourWorldBPSNextBranchingEngineTests
+    add_executable(WorldEngineBPSNextBranchingEngineTests
         Tests/Physics/BPSNextBranchingEngineTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextBranchingEngineTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextBranchingEngineTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextBranchingEngine
-        COMMAND YourWorldBPSNextBranchingEngineTests
+        NAME WorldEngineBPSNextBranchingEngine
+        COMMAND WorldEngineBPSNextBranchingEngineTests
     )
 
-    add_executable(YourWorldBPSNextDemBridgeTests
+    add_executable(WorldEngineBPSNextDemBridgeTests
         Tests/Physics/BPSNextDemBridgeTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextDemBridgeTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextDemBridgeTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextDemBridge
-        COMMAND YourWorldBPSNextDemBridgeTests
+        NAME WorldEngineBPSNextDemBridge
+        COMMAND WorldEngineBPSNextDemBridgeTests
     )
 
-    add_executable(YourWorldBPSNextGrainPopulationTests
+    add_executable(WorldEngineBPSNextGrainPopulationTests
         Tests/Physics/BPSNextGrainPopulationTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextGrainPopulationTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextGrainPopulationTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextGrainPopulation
-        COMMAND YourWorldBPSNextGrainPopulationTests
+        NAME WorldEngineBPSNextGrainPopulation
+        COMMAND WorldEngineBPSNextGrainPopulationTests
     )
 
-    add_executable(YourWorldBPSNextAdaptiveResolutionTests
+    add_executable(WorldEngineBPSNextAdaptiveResolutionTests
         Tests/Physics/BPSNextAdaptiveResolutionTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextAdaptiveResolutionTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextAdaptiveResolutionTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextAdaptiveResolution
-        COMMAND YourWorldBPSNextAdaptiveResolutionTests
+        NAME WorldEngineBPSNextAdaptiveResolution
+        COMMAND WorldEngineBPSNextAdaptiveResolutionTests
     )
 
-    add_executable(YourWorldBPSNextMergingEngineTests
+    add_executable(WorldEngineBPSNextMergingEngineTests
         Tests/Physics/BPSNextMergingEngineTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextMergingEngineTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextMergingEngineTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextMergingEngine
-        COMMAND YourWorldBPSNextMergingEngineTests
+        NAME WorldEngineBPSNextMergingEngine
+        COMMAND WorldEngineBPSNextMergingEngineTests
     )
 
-    add_executable(YourWorldBPSNextGranularContactTests
+    add_executable(WorldEngineBPSNextGranularContactTests
         Tests/Physics/BPSNextGranularContactTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextGranularContactTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextGranularContactTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextGranularContact
-        COMMAND YourWorldBPSNextGranularContactTests
+        NAME WorldEngineBPSNextGranularContact
+        COMMAND WorldEngineBPSNextGranularContactTests
     )
 
-    add_executable(YourWorldBPSNextParticleLifecycleTests
+    add_executable(WorldEngineBPSNextParticleLifecycleTests
         Tests/Physics/BPSNextParticleLifecycleTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextParticleLifecycleTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextParticleLifecycleTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextParticleLifecycle
-        COMMAND YourWorldBPSNextParticleLifecycleTests
+        NAME WorldEngineBPSNextParticleLifecycle
+        COMMAND WorldEngineBPSNextParticleLifecycleTests
     )
 
-    add_executable(YourWorldBPSNextSandWorldTests
+    add_executable(WorldEngineBPSNextSandWorldTests
         Tests/Physics/BPSNextSandWorldTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextSandWorldTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextSandWorldTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextSandWorld
-        COMMAND YourWorldBPSNextSandWorldTests
+        NAME WorldEngineBPSNextSandWorld
+        COMMAND WorldEngineBPSNextSandWorldTests
     )
 
-    add_executable(YourWorldBPSNextSandLabMigrationTests
+    add_executable(WorldEngineBPSNextSandLabMigrationTests
         Tests/Physics/BPSNextSandLabMigrationTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextSandLabMigrationTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextSandLabMigrationTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextSandLabMigration
-        COMMAND YourWorldBPSNextSandLabMigrationTests
+        NAME WorldEngineBPSNextSandLabMigration
+        COMMAND WorldEngineBPSNextSandLabMigrationTests
     )
 
-    add_executable(YourWorldBPSNextRestingHeapDiagnostic
+    add_executable(WorldEngineBPSNextRestingHeapDiagnostic
         Tests/Physics/BPSNextRestingHeapDiagnostic.cpp
     )
-    target_link_libraries(YourWorldBPSNextRestingHeapDiagnostic PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextRestingHeapDiagnostic PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextRestingHeapDiagnostic
-        COMMAND YourWorldBPSNextRestingHeapDiagnostic
+        NAME WorldEngineBPSNextRestingHeapDiagnostic
+        COMMAND WorldEngineBPSNextRestingHeapDiagnostic
     )
 
-    add_executable(YourWorldBPSNextValidationBenchmarkTests
+    add_executable(WorldEngineBPSNextValidationBenchmarkTests
         Tests/Physics/BPSNextValidationBenchmarkTests.cpp
     )
-    target_link_libraries(YourWorldBPSNextValidationBenchmarkTests PRIVATE YourWorld::Engine)
+    target_link_libraries(WorldEngineBPSNextValidationBenchmarkTests PRIVATE WorldEngine::Engine)
     add_test(
-        NAME YourWorldBPSNextValidationBenchmark
-        COMMAND YourWorldBPSNextValidationBenchmarkTests
+        NAME WorldEngineBPSNextValidationBenchmark
+        COMMAND WorldEngineBPSNextValidationBenchmarkTests
     )
 
 endif()
 
 if(MSVC)
-    foreach(target YourWorldPhysicsTests YourWorldWorldPhysicsIntegrationTests
-                   YourWorldMaterialSimulationTests YourWorldMath3DTests
-                   YourWorldPhysics3DTests YourWorldBPSTests
-                   YourWorldBPSClumpQuickTest YourWorldBPSNextMassPropertiesTests
-                   YourWorldBPSNextParticleGeometryTests
-                   YourWorldBPSNextConvexCollisionTests
-                   YourWorldBPSNextBroadPhaseTests
-                   YourWorldBPSNextContactManifoldTests
-                   YourWorldBPSNextContactSolverTests
-                   YourWorldBPSNextContactPersistenceTests
-                   YourWorldBPSNextSimulationWorldTests
-                   YourWorldBPSNextPhysicsValidationTests
-                   YourWorldBPSNextCcdTests
-                   YourWorldBPSNextParticleNetworkTests
-                   YourWorldBPSNextBranchingEngineTests
-                   YourWorldBPSNextDemBridgeTests
-                   YourWorldBPSNextGrainPopulationTests
-                   YourWorldBPSNextAdaptiveResolutionTests
-                   YourWorldBPSNextMergingEngineTests
-                   YourWorldBPSNextGranularContactTests
-                   YourWorldBPSNextParticleLifecycleTests
-                   YourWorldBPSNextSandWorldTests
-                   YourWorldBPSNextSandLabMigrationTests
-                   YourWorldBPSNextValidationBenchmarkTests
-                   YourWorldBPSNextRestingHeapDiagnostic)
+    foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSNextParticleGeometryTests
+                   WorldEngineBPSNextConvexCollisionTests
+                   WorldEngineBPSNextBroadPhaseTests
+                   WorldEngineBPSNextContactManifoldTests
+                   WorldEngineBPSNextContactSolverTests
+                   WorldEngineBPSNextContactPersistenceTests
+                   WorldEngineBPSNextSimulationWorldTests
+                   WorldEngineBPSNextPhysicsValidationTests
+                   WorldEngineBPSNextCcdTests
+                   WorldEngineBPSNextParticleNetworkTests
+                   WorldEngineBPSNextBranchingEngineTests
+                   WorldEngineBPSNextDemBridgeTests
+                   WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSNextAdaptiveResolutionTests
+                   WorldEngineBPSNextMergingEngineTests
+                   WorldEngineBPSNextGranularContactTests
+                   WorldEngineBPSNextParticleLifecycleTests
+                   WorldEngineBPSNextSandWorldTests
+                   WorldEngineBPSNextSandLabMigrationTests
+                   WorldEngineBPSNextValidationBenchmarkTests
+                   WorldEngineBPSNextRestingHeapDiagnostic)
         if(TARGET ${target})
             target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:preprocessor)
         endif()
     endforeach()
 else()
-    foreach(target YourWorldPhysicsTests YourWorldWorldPhysicsIntegrationTests
-                   YourWorldMaterialSimulationTests YourWorldMath3DTests
-                   YourWorldPhysics3DTests YourWorldBPSTests
-                   YourWorldBPSClumpQuickTest YourWorldBPSNextMassPropertiesTests
-                   YourWorldBPSNextParticleGeometryTests
-                   YourWorldBPSNextConvexCollisionTests
-                   YourWorldBPSNextBroadPhaseTests
-                   YourWorldBPSNextContactManifoldTests
-                   YourWorldBPSNextContactSolverTests
-                   YourWorldBPSNextContactPersistenceTests
-                   YourWorldBPSNextSimulationWorldTests
-                   YourWorldBPSNextPhysicsValidationTests
-                   YourWorldBPSNextCcdTests
-                   YourWorldBPSNextParticleNetworkTests
-                   YourWorldBPSNextBranchingEngineTests
-                   YourWorldBPSNextDemBridgeTests
-                   YourWorldBPSNextGrainPopulationTests
-                   YourWorldBPSNextAdaptiveResolutionTests
-                   YourWorldBPSNextMergingEngineTests
-                   YourWorldBPSNextGranularContactTests
-                   YourWorldBPSNextParticleLifecycleTests
-                   YourWorldBPSNextSandWorldTests
-                   YourWorldBPSNextSandLabMigrationTests
-                   YourWorldBPSNextValidationBenchmarkTests
-                   YourWorldBPSNextRestingHeapDiagnostic)
+    foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSNextParticleGeometryTests
+                   WorldEngineBPSNextConvexCollisionTests
+                   WorldEngineBPSNextBroadPhaseTests
+                   WorldEngineBPSNextContactManifoldTests
+                   WorldEngineBPSNextContactSolverTests
+                   WorldEngineBPSNextContactPersistenceTests
+                   WorldEngineBPSNextSimulationWorldTests
+                   WorldEngineBPSNextPhysicsValidationTests
+                   WorldEngineBPSNextCcdTests
+                   WorldEngineBPSNextParticleNetworkTests
+                   WorldEngineBPSNextBranchingEngineTests
+                   WorldEngineBPSNextDemBridgeTests
+                   WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSNextAdaptiveResolutionTests
+                   WorldEngineBPSNextMergingEngineTests
+                   WorldEngineBPSNextGranularContactTests
+                   WorldEngineBPSNextParticleLifecycleTests
+                   WorldEngineBPSNextSandWorldTests
+                   WorldEngineBPSNextSandLabMigrationTests
+                   WorldEngineBPSNextValidationBenchmarkTests
+                   WorldEngineBPSNextRestingHeapDiagnostic)
         if(TARGET ${target})
             target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
         endif()
