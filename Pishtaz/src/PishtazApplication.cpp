@@ -68,8 +68,9 @@ yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
         const std::uint32_t right = left + 1U;
         const std::uint32_t nextLeft = left + 2U;
         const std::uint32_t nextRight = left + 3U;
+        // Keep the side faces counter-clockwise when viewed from outside.
         mesh.indices.insert(mesh.indices.end(), {
-            left, right, nextRight, left, nextRight, nextLeft
+            left, nextLeft, nextRight, left, nextRight, right
         });
     }
 
