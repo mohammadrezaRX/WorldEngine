@@ -101,6 +101,54 @@ yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
     return mesh;
 }
 
+
+yw::renderer::Mesh3D makeSuspensionSpringMesh(int turns = 7, int segmentsPerTurn = 12) {
+    using yw::renderer::Mesh3D;
+    Mesh3D mesh;
+    turns = std::clamp(turns, 3, 12);
+    segmentsPerTurn = std::clamp(segmentsPerTurn, 6, 24);
+    constexpr float coilRadius = 0.075f;
+    constexpr float tubeRadius = 0.018f;
+    const int longitudinalSegments = turns * segmentsPerTurn;
+    mesh.vertices.reserve(static_cast<std::size_t>((longitudinalSegments + 1) * 8));
+    mesh.indices.reserve(static_cast<std::size_t>(longitudinalSegments * 8 * 6));
+
+    for (int i = 0; i <= longitudinalSegments; ++i) {
+        const float u = static_cast<float>(i) / static_cast<float>(longitudinalSegments);
+        const float angle = u * static_cast<float>(turns) * 2.0f * kPi;
+        const yw::Vec3 radial{std::cos(angle), 0.0f, std::sin(angle)};
+        const yw::Vec3 tangent{
+            -coilRadius * std::sin(angle),
+            1.0f / (static_cast<float>(turns) * 2.0f * kPi),
+            coilRadius * std::cos(angle)};
+        const yw::Vec3 binormal = yw::cross(tangent, radial).normalized();
+        const yw::Vec3 center{
+            coilRadius * std::cos(angle),
+            u - 0.5f,
+            coilRadius * std::sin(angle)};
+        for (int j = 0; j < 8; ++j) {
+            const float ringAngle = static_cast<float>(j) * (2.0f * kPi / 8.0f);
+            const yw::Vec3 normal =
+                radial * std::cos(ringAngle) + binormal * std::sin(ringAngle);
+            mesh.vertices.push_back({
+                center + normal * tubeRadius,
+                normal,
+                {u, static_cast<float>(j) / 8.0f}});
+        }
+    }
+
+    for (int i = 0; i < longitudinalSegments; ++i) {
+        for (int j = 0; j < 8; ++j) {
+            const std::uint32_t a = static_cast<std::uint32_t>(i * 8 + j);
+            const std::uint32_t b = static_cast<std::uint32_t>(i * 8 + (j + 1) % 8);
+            const std::uint32_t c = a + 8U;
+            const std::uint32_t d = b + 8U;
+            mesh.indices.insert(mesh.indices.end(), {a, c, d, a, d, b});
+        }
+    }
+    return mesh;
+}
+
 yw::renderer::Mesh3D makeHudPanelMesh() {
     using yw::renderer::Mesh3D;
     using yw::renderer::MeshVertex3D;
@@ -151,10 +199,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
+    suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
     sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(16, 10));
     if (cubeMesh_ == 0 || planeMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
+        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
         return false;
     }
 
@@ -722,6 +771,21 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
         yw::VehicleWheelState3D wheelState;
         if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
+        // The spring is a separate rendered component following the live
+        // Jolt suspension travel; the tire remains its own independently
+        // steered and rotating visual mesh.
+        const float side = (wheelIndex == 0 || wheelIndex == 2) ? 1.0f : -1.0f;
+        const float axleZ = wheelIndex < 2 ? 1.27f : -1.27f;
+        const yw::Vec3 springAnchor = carPosition_ +
+            rotateLocal({side * 0.74f, -0.28f, axleZ}, carRotation_);
+        yw::Transform3D spring;
+        spring.position = (springAnchor + wheelState.transform.position) * 0.5f;
+        spring.rotation = carRotation_;
+        spring.scale = {1.0f, std::clamp(
+            (springAnchor - wheelState.transform.position).length(), 0.22f, 0.72f), 1.0f};
+        renderer.drawMesh(suspensionSpringMesh_, spring,
+            material({0.36f, 0.39f, 0.42f}, 0.34f, 0.76f));
+
         yw::Transform3D wheel = wheelState.transform;
         wheel.scale = {0.21f, 0.64f, 0.64f};
         renderer.drawMesh(wheelMesh_, wheel, tire);
@@ -742,12 +806,13 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
+    if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
-    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = arrowMesh_ = sphereMesh_ = 0;
+    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ = arrowMesh_ = sphereMesh_ = 0;
     carBodyId_ = 0;
 }
 
