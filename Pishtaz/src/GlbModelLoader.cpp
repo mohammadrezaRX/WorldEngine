@@ -104,8 +104,11 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     return transformed.normalized();
 }
 
-[[nodiscard]] yw::renderer::Material3D readMaterial(const cgltf_material* source) {
+[[nodiscard]] yw::renderer::Material3D readMaterial(
+    const cgltf_material* source, const cgltf_data& data,
+    std::int32_t& baseColorImage) {
     yw::renderer::Material3D material;
+    baseColorImage = -1;
     if (source == nullptr || !source->has_pbr_metallic_roughness) return material;
 
     const auto& pbr = source->pbr_metallic_roughness;
@@ -116,12 +119,58 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     };
     material.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
     material.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
+    if (pbr.base_color_texture.texture != nullptr &&
+        pbr.base_color_texture.texture->image != nullptr) {
+        const cgltf_image* image = pbr.base_color_texture.texture->image;
+        if (image >= data.images && image < data.images + data.images_count)
+            baseColorImage = static_cast<std::int32_t>(image - data.images);
+    }
     return material;
+}
+
+[[nodiscard]] bool copyEmbeddedImages(
+    const cgltf_data& data, std::vector<ImportedGlbImage>& output,
+    std::string& error) {
+    output.clear();
+    output.reserve(data.images_count);
+    for (cgltf_size i = 0; i < data.images_count; ++i) {
+        const cgltf_image& image = data.images[i];
+        ImportedGlbImage imported;
+        if (image.mime_type != nullptr) imported.mimeType = image.mime_type;
+        if (image.buffer_view != nullptr) {
+            const cgltf_buffer_view& view = *image.buffer_view;
+            const void* bytes = view.data;
+            if (bytes == nullptr && view.buffer != nullptr && view.buffer->data != nullptr) {
+                const auto* base = static_cast<const std::uint8_t*>(view.buffer->data);
+                if (view.offset > view.buffer->size ||
+                    view.size > view.buffer->size - view.offset) {
+                    error = "Embedded GLB image references an invalid buffer range.";
+                    return false;
+                }
+                bytes = base + view.offset;
+            }
+            if (bytes == nullptr || view.size == 0) {
+                error = "Embedded GLB image has no readable bytes.";
+                return false;
+            }
+            const auto* begin = static_cast<const std::uint8_t*>(bytes);
+            imported.encodedBytes.assign(begin, begin + view.size);
+        } else if (image.uri != nullptr) {
+            error = "External or data-URI images are not supported in packed GLB assets.";
+            return false;
+        } else {
+            error = "GLB image has no embedded buffer view.";
+            return false;
+        }
+        output.push_back(std::move(imported));
+    }
+    return true;
 }
 
 [[nodiscard]] bool appendPrimitive(
     const cgltf_primitive& primitive,
     const cgltf_float world[16],
+    const cgltf_data& data,
     std::vector<ImportedGlbPrimitive>& output,
     std::string& error) {
     if (primitive.type != cgltf_primitive_type_triangles) return true;
@@ -144,7 +193,7 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     }
 
     ImportedGlbPrimitive imported;
-    imported.material = readMaterial(primitive.material);
+    imported.material = readMaterial(primitive.material, data, imported.baseColorImage);
     imported.mesh.vertices.resize(positions->count);
 
     for (cgltf_size i = 0; i < positions->count; ++i) {
@@ -221,18 +270,19 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
 [[nodiscard]] bool appendNode(
     const cgltf_node* node,
+    const cgltf_data& data,
     std::vector<ImportedGlbPrimitive>& output,
     std::string& error) {
     cgltf_float world[16]{};
     cgltf_node_transform_world(node, world);
     if (node->mesh != nullptr) {
         for (cgltf_size i = 0; i < node->mesh->primitives_count; ++i) {
-            if (!appendPrimitive(node->mesh->primitives[i], world, output, error))
+            if (!appendPrimitive(node->mesh->primitives[i], world, data, output, error))
                 return false;
         }
     }
     for (cgltf_size i = 0; i < node->children_count; ++i) {
-        if (!appendNode(node->children[i], output, error)) return false;
+        if (!appendNode(node->children[i], data, output, error)) return false;
     }
     return true;
 }
@@ -242,8 +292,10 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 bool loadGlbModel(
     const std::string& path,
     std::vector<ImportedGlbPrimitive>& output,
+    std::vector<ImportedGlbImage>& images,
     std::string& error) {
     output.clear();
+    images.clear();
     error.clear();
 
     std::size_t fileSize = 0;
@@ -271,12 +323,13 @@ bool loadGlbModel(
     }
 
     if (!decodeMeshoptViews(*data, error)) return false;
+    if (!copyEmbeddedImages(*data, images, error)) return false;
 
     bool foundSceneNode = false;
     if (data->scene != nullptr) {
         for (cgltf_size i = 0; i < data->scene->nodes_count; ++i) {
             foundSceneNode = true;
-            if (!appendNode(data->scene->nodes[i], output, error)) {
+            if (!appendNode(data->scene->nodes[i], *data, output, error)) {
                 output.clear();
                 return false;
             }
@@ -285,7 +338,7 @@ bool loadGlbModel(
         for (cgltf_size i = 0; i < data->nodes_count; ++i) {
             if (data->nodes[i].parent == nullptr) {
                 foundSceneNode = true;
-                if (!appendNode(&data->nodes[i], output, error)) {
+                if (!appendNode(&data->nodes[i], *data, output, error)) {
                     output.clear();
                     return false;
                 }
@@ -299,7 +352,7 @@ bool loadGlbModel(
         };
         for (cgltf_size i = 0; i < data->meshes_count; ++i) {
             for (cgltf_size p = 0; p < data->meshes[i].primitives_count; ++p) {
-                if (!appendPrimitive(data->meshes[i].primitives[p], identity, output, error)) {
+                if (!appendPrimitive(data->meshes[i].primitives[p], identity, *data, output, error)) {
                     output.clear();
                     return false;
                 }
@@ -309,6 +362,7 @@ bool loadGlbModel(
 
     if (output.empty()) {
         error = "GLB contains no supported triangle meshes: " + path;
+        images.clear();
         return false;
     }
     return true;
