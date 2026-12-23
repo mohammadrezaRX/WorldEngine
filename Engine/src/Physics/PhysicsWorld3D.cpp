@@ -242,7 +242,11 @@ bool PhysicsWorld3D::createBody(const GameObject3D& object) {
     settings.mFriction = std::clamp(object.body.friction, 0.0f, 1.0f);
     settings.mRestitution = std::clamp(object.body.restitution, 0.0f, 1.0f);
     settings.mGravityFactor = object.body.gravityFactor;
+    settings.mLinearDamping = std::max(0.0f, object.body.linearDamping);
+    settings.mAngularDamping = std::max(0.0f, object.body.angularDamping);
     settings.mAllowSleeping = object.body.allowSleep;
+    settings.mMotionQuality = object.body.continuousCollisionDetection
+        ? JPH::EMotionQuality::LinearCast : JPH::EMotionQuality::Discrete;
     settings.mUserData = object.id;
 
     if (!object.body.isStatic && !object.body.isKinematic) {
