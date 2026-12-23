@@ -219,6 +219,9 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     chassis.body.friction = 0.78f;
     chassis.body.restitution = 0.025f;
     chassis.body.gravityFactor = 1.0f;
+    chassis.body.linearDamping = 0.035f;
+    chassis.body.angularDamping = 0.18f;
+    chassis.body.continuousCollisionDetection = true;
     chassis.body.allowSleep = false;
     carBodyId_ = chassis.id;
     if (!physics_.createBody(chassis)) return false;
