@@ -855,9 +855,9 @@ public:
             return;
         }
 
-        // Branch locally from the strongest observed guide. This covers both
-        // DEM-fed motion observations and material-surface displacement; a
-        // single active region must not allocate probes across the whole mound.
+        // Branch locally from the strongest observed guide. Explicit impact
+        // observations and material-surface displacement both feed this path;
+        // one active region must not allocate probes across the whole mound.
         const std::size_t branchCount = sandBps.branchCount();
         const std::size_t branchBudget =
             sandBps.settings().maximumActiveProbes -
@@ -1209,9 +1209,13 @@ public:
 
     [[nodiscard]] bool trySandImpact() {
         using namespace ::yw::physics::bps;
+        int viewportWidth = 0;
+        int viewportHeight = 0;
+        context.getWindowSize(viewportWidth, viewportHeight);
+        if (viewportWidth <= 0 || viewportHeight <= 0) return false;
         const Vec3 direction = screenRay(
-            static_cast<float>(windowWidth) * 0.5f,
-            static_cast<float>(windowHeight) * 0.5f);
+            static_cast<float>(viewportWidth) * 0.5f,
+            static_cast<float>(viewportHeight) * 0.5f);
         Vec3 hitPoint{};
         if (!findSandSurfaceHit(camera.position, direction, hitPoint)) return false;
         if (sandBps.probes().empty() &&
@@ -1279,6 +1283,31 @@ public:
             rollbackImpact();
             std::cerr << "[BPS] Impact observation was rejected; material transaction rolled back.\n";
             return false;
+        }
+
+        // A sufficiently strong local impact immediately allocates a small
+        // guide patch at the hit location. The same normalized observation is
+        // replayed after allocation so the new guides receive the event too;
+        // max/saturated activity prevents double-counting the impulse.
+        const std::size_t branchCount = sandBps.branchCount();
+        const std::size_t branchBudget =
+            sandBps.settings().maximumActiveProbes -
+            sandBps.anchorCount();
+        const float branchingImpulseThreshold =
+            0.12f * sandBps.settings().normalImpulseForFullActivityNs;
+        if (observation.normalImpulseNs >= branchingImpulseThreshold &&
+            branchCount < branchBudget &&
+            sandSupportDetailCooldown <= 0.0f) {
+            const std::size_t addCount = std::min<std::size_t>(
+                4U, branchBudget - branchCount);
+            if (addCount > 0U &&
+                addSandSupportNodes(hitPoint, addCount, direction)) {
+                if (!sandBps.observeImpact(observation)) {
+                    std::cerr << "[BPS] Newly-created local guides rejected their impact observation.\n";
+                }
+            } else {
+                std::cerr << "[BPS] Impact observed, but local guide allocation was unavailable.\n";
+            }
         }
 
         sandSurfaceRebuildAccumulator = 0.0f;
