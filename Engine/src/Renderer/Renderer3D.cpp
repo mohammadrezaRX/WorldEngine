@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <webp/decode.h>
 
 #include <algorithm>
 #include <array>
@@ -1001,17 +1002,16 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
         impl_->worldSampler == nullptr) return 0;
 
     int width = 0, height = 0, channels = 0;
+    void (*freeDecoded)(void*) = stbi_image_free;
     unsigned char* decoded = stbi_load_from_memory(
         encodedBytes, static_cast<int>(encodedSize), &width, &height, &channels, 4);
-    if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
-        std::cerr << "[Renderer3D] Could not decode embedded world texture.\\n";
-        return 0;
+    if (decoded == nullptr) {
+        decoded = WebPDecodeRGBA(encodedBytes, encodedSize, &width, &height);
+        if (decoded != nullptr) freeDecoded = WebPFree;
     }
-
     if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
-        std::cerr << "[Renderer3D] Could not decode world texture " << path << '\n';
+        if (decoded != nullptr) freeDecoded(decoded);
+        std::cerr << "[Renderer3D] Could not decode embedded PNG/JPEG/WebP world texture.\\n";
         return 0;
     }
 
@@ -1025,7 +1025,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     const std::uint64_t byteCount64 =
         static_cast<std::uint64_t>(targetWidth) * targetHeight * 4ULL;
     if (byteCount64 > std::numeric_limits<Uint32>::max()) {
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     const Uint32 byteCount = static_cast<Uint32>(byteCount64);
@@ -1064,7 +1064,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(impl_->device, &textureInfo);
     if (texture == nullptr) {
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
 
@@ -1074,7 +1074,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl_->device, &transferInfo);
     if (transfer == nullptr) {
         SDL_ReleaseGPUTexture(impl_->device, texture);
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     auto* mapped = static_cast<std::uint8_t*>(
@@ -1082,12 +1082,12 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     if (mapped == nullptr) {
         SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
         SDL_ReleaseGPUTexture(impl_->device, texture);
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     std::memcpy(mapped, sourcePixels, byteCount);
     SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
-    stbi_image_free(decoded);
+    freeDecoded(decoded);
 
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(impl_->device);
     if (command == nullptr) {
@@ -1139,7 +1139,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
 
     const TextureHandle handle = impl_->nextUiTextureHandle++;
     impl_->uiTextures.emplace(handle, texture);
-    std::cout << "[Renderer3D] Loaded PBR map " << path << " ("
+    std::cout << "[Renderer3D] Loaded PBR map " << "<embedded>" << " ("
               << targetWidth << "x" << targetHeight << ", mipmaps).\n";
     return handle;
 }
