@@ -360,13 +360,17 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                      "procedural visual fallback is disabled.\n";
         return false;
     }
-    const auto wheelPartCount = std::count_if(vehicleModelParts_.begin(),
-        vehicleModelParts_.end(), [](const RuntimeModelPart& part) {
-            return part.wheelIndex >= 0;
-        });
-    if (wheelPartCount < 4) {
-        std::cerr << "[Pishtaz] Warning: fewer than four separate wheel meshes were detected; "
-                     "the imported car wheels may remain static.\n";
+    std::array<bool, 4> detectedWheelIndices{};
+    for (const RuntimeModelPart& part : vehicleModelParts_) {
+        if (part.wheelIndex >= 0 && part.wheelIndex < 4)
+            detectedWheelIndices[static_cast<std::size_t>(part.wheelIndex)] = true;
+    }
+    const auto detectedWheelCount = static_cast<std::size_t>(
+        std::count(detectedWheelIndices.begin(), detectedWheelIndices.end(), true));
+    if (detectedWheelCount != 4) {
+        std::cerr << "[Pishtaz] Vehicle import failed: only " << detectedWheelCount
+                  << " of 4 physics wheel positions were matched to GLB wheel meshes.\n";
+        return false;
     }
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
