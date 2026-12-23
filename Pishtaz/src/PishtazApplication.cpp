@@ -401,6 +401,18 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const auto poleMaterial = material({0.19f, 0.21f, 0.23f}, 0.65f, 0.42f);
     const auto foliageMaterial = material({0.10f, 0.27f, 0.13f}, 0.95f);
     const auto trunkMaterial = material({0.23f, 0.14f, 0.08f}, 0.96f);
+    const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
+        yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
+        for (const RuntimeModelPart& part : parts) {
+            WorldModelInstance instance;
+            instance.mesh = part.mesh;
+            instance.material = part.material;
+            instance.transform.position = position;
+            instance.transform.scale = scale;
+            instance.transform.rotation = rotation;
+            worldModelInstances_.push_back(instance);
+        }
+    };
     for (int i = 0; i < 11; ++i) {
         const float z = -18.0f + static_cast<float>(i) * 32.0f;
         const float width = 6.0f + static_cast<float>(i % 3) * 1.1f;
@@ -415,18 +427,6 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                     z - 4.2f + static_cast<float>(window) * 4.2f},
                     {0.055f, 0.72f, 1.15f}, windowMaterial, false);
             }
-            const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
-                yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
-                for (const RuntimeModelPart& part : parts) {
-                    WorldModelInstance instance;
-                    instance.mesh = part.mesh;
-                    instance.material = part.material;
-                    instance.transform.position = position;
-                    instance.transform.scale = scale;
-                    instance.transform.rotation = rotation;
-                    worldModelInstances_.push_back(instance);
-                }
-            };
             if (i % 2 == 0) {
                 if (!lightPostModelParts_.empty()) {
                     addImportedInstances(lightPostModelParts_,
