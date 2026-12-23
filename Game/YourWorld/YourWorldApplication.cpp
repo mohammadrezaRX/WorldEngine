@@ -1129,10 +1129,10 @@ public:
                     const Vec3 c{x1, sampleSandHeight(field, x1, z0), z0};
                     const Vec3 d{x1, sampleSandHeight(field, x1, z1), z1};
                     if (!registerTriangle(a, b, c) ||
-                    !registerTriangle(c, b, d)) {
-                    discardNewColliders();
-                    return false;
-                }
+                        !registerTriangle(c, b, d)) {
+                        discardNewColliders();
+                        return false;
+                    }
                 }
             }
         }
@@ -1171,14 +1171,27 @@ public:
             ? sandCommittedHeightField : sandWorkingHeightField;
         if (field.empty() || direction.lengthSquared() <= 1.0e-8f) return false;
 
+        const bool originInsideDomain =
+            origin.x >= sandSurfaceMinX && origin.x <= sandSurfaceMaxX &&
+            origin.z >= sandSurfaceMinZ && origin.z <= sandSurfaceMaxZ;
+        if (originInsideDomain &&
+            origin.y <= sampleSandHeight(field, origin.x, origin.z) + 1.0e-4f) {
+            // A ray beginning inside the solid is not a valid incoming surface hit.
+            return false;
+        }
+
+        const auto insideDomain = [](const Vec3& point) {
+            return point.x >= sandSurfaceMinX && point.x <= sandSurfaceMaxX &&
+                point.z >= sandSurfaceMinZ && point.z <= sandSurfaceMaxZ;
+        };
+
         constexpr float marchStep = 0.035f;
         constexpr float maximumDistance = 100.0f;
         float previousDistance = 0.0f;
         for (float distance = marchStep;
              distance <= maximumDistance; distance += marchStep) {
             const Vec3 point = origin + direction * distance;
-            if (point.x < sandSurfaceMinX || point.x > sandSurfaceMaxX ||
-                point.z < sandSurfaceMinZ || point.z > sandSurfaceMaxZ) {
+            if (!insideDomain(point)) {
                 previousDistance = distance;
                 continue;
             }
@@ -1191,6 +1204,10 @@ public:
                 for (int iteration = 0; iteration < 12; ++iteration) {
                     const float middle = 0.5f * (low + high);
                     const Vec3 candidate = origin + direction * middle;
+                    if (!insideDomain(candidate)) {
+                        low = middle;
+                        continue;
+                    }
                     const float candidateHeight = sampleSandHeight(
                         field, candidate.x, candidate.z);
                     if (candidate.y > candidateHeight) low = middle;
