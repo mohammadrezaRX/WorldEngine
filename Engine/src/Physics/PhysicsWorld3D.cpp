@@ -9,6 +9,10 @@
 #include <Jolt/Core/TempAllocator.h>
 #include <Jolt/Physics/PhysicsSystem.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyLock.h>
+#include <Jolt/Physics/Collision/Shape/OffsetCenterOfMassShape.h>
+#include <Jolt/Physics/Vehicle/VehicleConstraint.h>
+#include <Jolt/Physics/Vehicle/WheeledVehicleController.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 
@@ -120,6 +124,9 @@ public:
     ObjectLayerPairFilter objectLayerPairFilter;
 
     std::unordered_map<ObjectId3D, JPH::BodyID> bodyIds;
+    JPH::Ref<JPH::VehicleConstraint> vehicleConstraint;
+    JPH::Ref<JPH::VehicleCollisionTester> vehicleCollisionTester;
+    ObjectId3D vehicleChassisId = 0;
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     bool initialized = false;
     bool ownsJoltFactory = false;
@@ -218,6 +225,17 @@ bool PhysicsWorld3D::createBody(const GameObject3D& object) {
         shape = new JPH::SphereShape(radius);
     }
     if (shape == nullptr) return false;
+
+    if (object.body.centerOfMassOffset.lengthSquared() > 1.0e-8f) {
+        const auto offsetShape = JPH::OffsetCenterOfMassShapeSettings(
+            toJolt(object.body.centerOfMassOffset), shape.Get()).Create();
+        if (offsetShape.HasError()) {
+            std::cerr << "[Physics3D] Could not create center-of-mass offset shape: "
+                      << offsetShape.GetError().c_str() << '\\n';
+            return false;
+        }
+        shape = offsetShape.Get();
+    }
 
     JPH::EMotionType motionType = JPH::EMotionType::Dynamic;
     JPH::ObjectLayer layer = Layers::Moving;
