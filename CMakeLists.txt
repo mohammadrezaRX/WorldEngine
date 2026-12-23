@@ -233,7 +233,7 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_texture.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
-        COMMAND "${CMAKE_COMMAND}" -DASSET_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" -DASSET_DESTINATION_DIR="${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
+        COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
         DEPENDS WorldEngineShaders
         VERBATIM
     )
