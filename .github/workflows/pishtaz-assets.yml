@@ -5,6 +5,8 @@ on:
     branches: [Pishtaz]
     paths:
       - 'Pishtaz/Tools/install-cc0-assets.ps1'
+      - 'Pishtaz/Tools/install-cc0-models.ps1'
+      - '.gitattributes'
       - 'Pishtaz/Tools/install-kenney-ui-pack.ps1'
       - 'Pishtaz/Assets/README.md'
       - '.github/workflows/pishtaz-assets.yml'
@@ -81,6 +83,34 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload Kenney UI Pack.' }
             git push origin HEAD:Pishtaz
             if ($LASTEXITCODE -ne 0) { throw 'Could not push Kenney UI Pack to Pishtaz.' }
+          }
+          else {
+            throw "git diff failed with exit code $diffExit."
+          }
+
+      - name: Install CC0 vehicle and environment models
+        shell: pwsh
+        run: ./Pishtaz/Tools/install-cc0-models.ps1
+
+      - name: Commit CC0 GLB models
+        shell: pwsh
+        run: |
+          git lfs install
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- Pishtaz/Assets/Imported/Models
+          git diff --cached --quiet
+          $diffExit = $LASTEXITCODE
+          if ($diffExit -eq 0) {
+            Write-Host 'CC0 GLB models are already present; no commit is needed.'
+          }
+          elseif ($diffExit -eq 1) {
+            git commit -m 'Install CC0 vehicle and racing environment models'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit CC0 GLB models.' }
+            git lfs push origin HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload GLB LFS objects.' }
+            git push origin HEAD:Pishtaz
+            if ($LASTEXITCODE -ne 0) { throw 'Could not push GLB models to Pishtaz.' }
           }
           else {
             throw "git diff failed with exit code $diffExit."
