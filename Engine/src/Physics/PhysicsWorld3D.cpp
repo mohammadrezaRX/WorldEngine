@@ -452,7 +452,7 @@ bool PhysicsWorld3D::getVehicleWheelState(
 
     const JPH::RMat44 matrix = impl_->vehicleConstraint->GetWheelWorldTransform(
         static_cast<JPH::uint>(wheelIndex),
-        JPH::Vec3::sAxisX(),
+        -JPH::Vec3::sAxisX(),
         JPH::Vec3::sAxisY());
     const JPH::Vec3 axisX = matrix.GetAxisX();
     const JPH::Vec3 axisY = matrix.GetAxisY();
