@@ -182,12 +182,23 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     const cgltf_accessor* positions = nullptr;
     const cgltf_accessor* normals = nullptr;
     const cgltf_accessor* texcoords = nullptr;
+    cgltf_int texcoordSet = 0;
+    const cgltf_texture_view* baseColorView = nullptr;
+    if (primitive.material != nullptr &&
+        primitive.material->has_pbr_metallic_roughness) {
+        baseColorView = &primitive.material->pbr_metallic_roughness.base_color_texture;
+        texcoordSet = baseColorView->texcoord;
+        if (baseColorView->has_transform && baseColorView->transform.has_texcoord)
+            texcoordSet = baseColorView->transform.texcoord;
+    }
     for (cgltf_size i = 0; i < primitive.attributes_count; ++i) {
         const cgltf_attribute& attribute = primitive.attributes[i];
         if (attribute.type == cgltf_attribute_type_position) positions = attribute.data;
         else if (attribute.type == cgltf_attribute_type_normal) normals = attribute.data;
-        else if (attribute.type == cgltf_attribute_type_texcoord && attribute.index == 0)
+        else if (attribute.type == cgltf_attribute_type_texcoord &&
+            attribute.index == static_cast<cgltf_size>(std::max(texcoordSet, 0))) {
             texcoords = attribute.data;
+        }
     }
 
     if (positions == nullptr || positions->count < 3) return true;
@@ -217,8 +228,21 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         }
         if (texcoords != nullptr && i < texcoords->count) {
             cgltf_float uv[2]{};
-            if (cgltf_accessor_read_float(texcoords, i, uv, 2))
-                vertex.uv = {uv[0], uv[1]};
+            if (cgltf_accessor_read_float(texcoords, i, uv, 2)) {
+                if (baseColorView != nullptr && baseColorView->has_transform) {
+                    const auto& transform = baseColorView->transform;
+                    const float scaledU = uv[0] * transform.scale[0];
+                    const float scaledV = uv[1] * transform.scale[1];
+                    const float cosine = std::cos(transform.rotation);
+                    const float sine = std::sin(transform.rotation);
+                    vertex.uv = {
+                        cosine * scaledU - sine * scaledV + transform.offset[0],
+                        sine * scaledU + cosine * scaledV + transform.offset[1]
+                    };
+                } else {
+                    vertex.uv = {uv[0], uv[1]};
+                }
+            }
         }
     }
 
