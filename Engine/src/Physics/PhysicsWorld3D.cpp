@@ -183,6 +183,9 @@ bool PhysicsWorld3D::initialize(std::size_t maxBodies, unsigned int workerThread
 void PhysicsWorld3D::shutdown() noexcept {
     if (impl_ == nullptr) return;
 
+    if (impl_->vehicleConstraint != nullptr) {
+        (void)removeVehicle(impl_->vehicleChassisId);
+    }
     removeAllBodies();
     impl_->physicsSystem.reset();
     impl_->jobSystem.reset();
@@ -551,6 +554,9 @@ bool PhysicsWorld3D::removeBody(ObjectId3D objectId) noexcept {
     if (!impl_->initialized) return false;
     const auto it = impl_->bodyIds.find(objectId);
     if (it == impl_->bodyIds.end()) return false;
+    if (impl_->vehicleConstraint != nullptr && impl_->vehicleChassisId == objectId) {
+        (void)removeVehicle(objectId);
+    }
 
     JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
     bodyInterface.RemoveBody(it->second);
@@ -560,7 +566,11 @@ bool PhysicsWorld3D::removeBody(ObjectId3D objectId) noexcept {
 }
 
 void PhysicsWorld3D::removeAllBodies() noexcept {
-    if (impl_ == nullptr || !impl_->initialized || impl_->bodyIds.empty()) return;
+    if (impl_ == nullptr || !impl_->initialized) return;
+    if (impl_->vehicleConstraint != nullptr) {
+        (void)removeVehicle(impl_->vehicleChassisId);
+    }
+    if (impl_->bodyIds.empty()) return;
     JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
     for (const auto& [objectId, bodyId] : impl_->bodyIds) {
         (void)objectId;
