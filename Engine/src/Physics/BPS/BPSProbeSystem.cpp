@@ -490,6 +490,11 @@ BPSProbeStats BPSProbeSystem::inspect() const noexcept {
             probe.influenceRadiusMeters <= 0.0f ||
             !std::isfinite(probe.activity) ||
             probe.activity < 0.0f || probe.activity > 1.0f ||
+            !std::isfinite(probe.normalImpulseNs) ||
+            probe.normalImpulseNs < 0.0f ||
+            !std::isfinite(probe.tangentialImpulseNs) ||
+            probe.tangentialImpulseNs < 0.0f ||
+            probe.neighborIds.size() > settings_.maximumNeighborsPerProbe ||
             !indexById.emplace(probe.id, i).second) {
             result.error = BPSProbeError::InvalidProbe;
             return result;

@@ -824,6 +824,48 @@ public:
             std::cout << "[BPS] Settled | temporary probes pruned"
                       << " | retained anchors=" << sandBps.anchorCount()
                       << " | sand volume/surface ownership unchanged\n";
+            return;
+        }
+
+        // Branch locally from the strongest observed guide. This covers both
+        // DEM-fed motion observations and material-surface displacement; a
+        // single active region must not allocate probes across the whole mound.
+        const std::size_t branchCount = sandBps.branchCount();
+        const std::size_t branchBudget =
+            sandBps.settings().maximumActiveProbes -
+            sandBps.anchorCount();
+        const auto hottest = std::max_element(
+            sandBps.probes().begin(), sandBps.probes().end(),
+            [](const auto& lhs, const auto& rhs) {
+                return lhs.activity < rhs.activity;
+            });
+        constexpr float branchingActivityThreshold = 0.12f;
+        if (hottest != sandBps.probes().end() &&
+            hottest->activity >= branchingActivityThreshold &&
+            branchCount < branchBudget &&
+            sandSupportDetailCooldown <= 0.0f) {
+            Vec3 centroid{};
+            std::size_t count = 0U;
+            for (const auto& probe : sandBps.probes()) {
+                if (!probe.anchor) continue;
+                centroid += probe.position;
+                ++count;
+            }
+            if (count > 0U) centroid *= 1.0f / static_cast<float>(count);
+            Vec3 axis{
+                hottest->position.x - centroid.x,
+                0.0f,
+                hottest->position.z - centroid.z
+            };
+            if (axis.lengthSquared() <= 1.0e-8f) axis = {1.0f, 0.0f, 0.0f};
+            const std::size_t addCount = std::min<std::size_t>(
+                4U, branchBudget - branchCount);
+            if (addSandSupportNodes(hottest->position, addCount, axis)) {
+                std::cout << "[BPS] Adaptive local branching"
+                          << " | branch count=" << sandBps.branchCount()
+                          << " | local activity=" << hottest->activity
+                          << "\n";
+            }
         }
     }
 
@@ -1152,22 +1194,8 @@ public:
             return false;
         }
 
-        const std::size_t branchCount = sandBps.branchCount();
-        const std::size_t branchBudget =
-            sandBps.settings().maximumActiveProbes -
-            sandBps.anchorCount();
-        const float localActivity = sandBps.sampleLocalActivity(hitPoint);
-        if (localActivity >= 0.10f &&
-            branchCount < branchBudget &&
-            sandSupportDetailCooldown <= 0.0f) {
-            const std::size_t addCount = std::min<std::size_t>(
-                8U, branchBudget - branchCount);
-            const Vec3 impactAxis{direction.x, 0.0f, direction.z};
-            if (addCount > 0U &&
-                !addSandSupportNodes(hitPoint, addCount, impactAxis)) {
-                std::cerr << "[BPS] Local guide refinement could not be allocated.\n";
-            }
-        }
+        // Adaptive branches are allocated by updateSandSupportLifecycle()
+        // from the hottest guide, not by summing or spraying nodes per impact.
 
         sandSurfaceNeedsRebuild = true;
         sandSurfaceRebuildAccumulator = 0.10f;
