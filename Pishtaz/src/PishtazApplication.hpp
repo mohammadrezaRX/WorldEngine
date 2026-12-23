@@ -45,6 +45,18 @@ private:
         bool texturedBuilding = false;
     };
 
+    struct RuntimeModelPart final {
+        yw::renderer::MeshHandle mesh = 0;
+        yw::renderer::Material3D material{};
+        bool paintedBody = false;
+    };
+
+    struct WorldModelInstance final {
+        yw::renderer::MeshHandle mesh = 0;
+        yw::Transform3D transform{};
+        yw::renderer::Material3D material{};
+    };
+
     void updateTouchControls() noexcept;
     void updateVehiclePhysics(float deltaTime) noexcept;
     void updateCamera(int viewportWidth, int viewportHeight, float deltaTime) noexcept;
@@ -81,6 +93,10 @@ private:
     yw::renderer::PbrTextureSet3D groundTextures_{};
     yw::renderer::PbrTextureSet3D buildingTextures_{};
     yw::renderer::PbrTextureSet3D sidewalkTextures_{};
+    yw::renderer::PbrTextureSet3D carPaintTextures_{};
+
+    std::vector<RuntimeModelPart> vehicleModelParts_;
+    std::vector<WorldModelInstance> worldModelInstances_;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};
