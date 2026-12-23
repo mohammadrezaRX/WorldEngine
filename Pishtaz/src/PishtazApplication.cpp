@@ -330,7 +330,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
-    updateCamera(width, height);
+    updateCamera(width, height, 0.0f);
     context.setWindowTitle("Pishtaz | Drive");
     return true;
 }
@@ -618,7 +618,7 @@ void PishtazApplication::onUpdate(
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
-    updateCamera(width, height);
+    updateCamera(width, height, dt);
 
     titleAccumulator_ += dt;
     if (titleAccumulator_ >= 0.25f) {
@@ -648,7 +648,7 @@ void PishtazApplication::updateCamera(
         (2.8f + speedBlend * 4.2f) + worldUp * 0.72f;
 
     // Exponential smoothing avoids a rigid camera while remaining frame-rate independent.
-    const float cameraBlend = 1.0f - std::exp(-5.5f / 60.0f);
+    const float cameraBlend = 1.0f - std::exp(-5.5f * std::max(deltaTime, 0.0f));
     if (!cameraInitialized_) {
         camera_.position = desiredPosition;
         camera_.target = desiredTarget;
@@ -729,12 +729,32 @@ void PishtazApplication::drawTouchButton(
             hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
     }
 
-    yw::Transform3D arrow;
-    arrow.position = center - forward * 0.075f;
-    arrow.rotation = {cameraPitch, cameraYaw, arrowRotation};
-    arrow.scale = {buttonWidth * 0.48f, buttonHeight * 0.56f, 0.035f};
-    renderer.drawMeshOverlay(
-        arrowMesh_, arrow, material({0.94f, 0.96f, 1.0f}, 0.48f, 0.0f));
+    if (arrowRotation > 10.0f) {
+        // Accelerator/brake controls use a metal pedal face with anti-slip ribs,
+        // rather than a decorative arrow placed on top of a generic round button.
+        yw::Transform3D pedal;
+        pedal.position = center - forward * 0.075f;
+        pedal.rotation = {cameraPitch, cameraYaw, 0.0f};
+        pedal.scale = {buttonWidth * 0.43f, buttonHeight * 0.70f, 0.035f};
+        renderer.drawMeshOverlay(
+            hudPanelMesh_, pedal, material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f));
+        for (int rib = 0; rib < 4; ++rib) {
+            const float offset = (static_cast<float>(rib) - 1.5f) * buttonHeight * 0.115f;
+            yw::Transform3D grip;
+            grip.position = center - forward * 0.045f + up * offset;
+            grip.rotation = {cameraPitch, cameraYaw, 0.0f};
+            grip.scale = {buttonWidth * 0.29f, buttonHeight * 0.035f, 0.025f};
+            renderer.drawMeshOverlay(
+                cubeMesh_, grip, material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f));
+        }
+    } else {
+        yw::Transform3D arrow;
+        arrow.position = center - forward * 0.075f;
+        arrow.rotation = {cameraPitch, cameraYaw, arrowRotation};
+        arrow.scale = {buttonWidth * 0.48f, buttonHeight * 0.56f, 0.035f};
+        renderer.drawMeshOverlay(
+            arrowMesh_, arrow, material({0.94f, 0.96f, 1.0f}, 0.48f, 0.0f));
+    }
 }
 
 void PishtazApplication::drawTouchControls(
@@ -746,9 +766,9 @@ void PishtazApplication::drawTouchControls(
     drawTouchButton(renderer, 0.235f, 0.84f, 0.030f, 0.082f,
         -kPi * 0.5f, {0.12f, 0.35f, 0.66f}, rightTouchPressed_);
     drawTouchButton(renderer, 0.765f, 0.84f, 0.030f, 0.082f,
-        kPi, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
+        99.0f, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
     drawTouchButton(renderer, 0.905f, 0.84f, 0.030f, 0.082f,
-        0.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
+        99.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
 #else
     (void)renderer;
 #endif
