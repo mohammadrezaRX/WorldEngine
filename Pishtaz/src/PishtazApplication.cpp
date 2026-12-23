@@ -453,18 +453,6 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         }
     }
 
-    const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
-        yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
-        for (const RuntimeModelPart& part : parts) {
-            WorldModelInstance instance;
-            instance.mesh = part.mesh;
-            instance.material = part.material;
-            instance.transform.position = position;
-            instance.transform.scale = scale;
-            instance.transform.rotation = rotation;
-            worldModelInstances_.push_back(instance);
-        }
-    };
     if (!billboardModelParts_.empty()) {
         for (int i = 0; i < 5; ++i) {
             const float z = 12.0f + static_cast<float>(i) * 58.0f;
