@@ -4,12 +4,14 @@ Status: **Updated 2026-12-23.** The current `YourWorld` runtime separates the ph
 
 ## Current separation rule — 2026-12-23
 
-- `BPSProbeSystem` owns only guide IDs, observed positions, activity, influence radii and symmetric neighbor links.
-- `BPSProbeSystem` receives impact and material-displacement observations. It computes normalized, distance-weighted neighborhood activity; links are not springs, rigid rods or position-restoring constraints.
-- Branching adds local guide nodes only. It never splits physical geometry or creates material.
-- The material field and rendered continuous surface are independently owned by YourWorld. Surface deformation is applied through conservative material redistribution and the local angle-of-repose solver.
-- `BPSDemBridge` in the current scene owns static arena and surface collision bodies only. It does not step BPS guides as dynamic DEM proxies.
-- Surface collision patches are rebuilt from the same material field used by the renderer after deformation, so the collision approximation is not intentionally left frozen while the visible surface changes.
+- `BPSProbeSystem` owns only guide IDs, observed positions, activity, influence radii, motion signals and symmetric neighbor links. Its generic configuration accepts 4–10 anchors and enforces a hard maximum of 512 active guides; the current YourWorld mound starts with 10 anchors and uses a 60-guide application budget.
+- `BPSProbeSystem` receives application impact and material-displacement observations. It computes normalized, distance-weighted neighborhood activity and motion; graph connectivity bridges preserve a single connected network, while distance attenuation prevents long bridges from broadcasting local impacts. Links are not springs, rigid rods or position-restoring constraints.
+- Sub-threshold surface sampling updates guide positions without restarting the stability dwell timer. Only displacement above the configured activity threshold reactivates the network.
+- Branching adds local guide nodes only. It never splits physical geometry or creates material. A significant application impact can allocate a small guide patch at the raycast location; continued local activity can allocate further branches under the guide budget.
+- **Current impact-source limitation:** the live application currently creates an impact observation from the crosshair raycast and calibrated application values (1.15 N·s normal impulse, 0.30 N·s tangential impulse, 1.80 m influence radius). This is not yet a callback containing a measured dynamic DEM contact impulse.
+- The material field and rendered continuous surface are independently owned by YourWorld. Surface deformation is applied through conservative material redistribution and the local angle-of-repose solver. The heightfield transfer conserves its sampled height sum (uniform cell area), not a full three-dimensional granular mass/momentum state.
+- `BPSDemBridge` in the current scene owns static arena and surface collision bodies only. It does not step BPS guides or dynamic sand grains as DEM bodies.
+- Surface collision patches are rebuilt from the same working heightfield used by the renderer after deformation. Surface uploads and collider replacements report failure; impact changes attempt to roll back the previous field and collision set.
 - Temporary guide branches are pruned only after the material solver reports stability and guide activity remains below its threshold for the configured dwell interval. Base anchors and material geometry remain.
 
 **Important scope note:** the live SandLab currently uses a persistent continuous heightfield plus conservative local redistribution. The standalone `BPSNext::SimulationWorld` and `BPSGrainPopulationGenerator` provide discrete-grain DEM building blocks, but they are not yet integrated as the active material solver in this scene. This implementation therefore fixes BPS ownership and lifecycle; it does not claim that the current live mound is already a fully coupled grain-level DEM simulation.
