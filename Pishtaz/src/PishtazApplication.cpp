@@ -406,12 +406,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const bool tentLoaded = importModel("Environment/tent.glb", tentModelParts_);
     const bool pineLoaded = importModel("Environment/tree-pine.glb", treePineModelParts_);
     const bool smallTreeLoaded = importModel("Environment/tree-small.glb", treeSmallModelParts_);
-    const bool roadCornerLoaded = importModel("Environment/road-corner-large.glb", roadCornerModelParts_);
     if (!vehicleLoaded || !treesLoaded || !lightsLoaded || !billboardsLoaded ||
         !grandStandLoaded || !garageLoaded || !bannerGreenLoaded || !bannerRedLoaded ||
         !barrierLoaded || !fenceLoaded || !awningLoaded || !coveredStandLoaded ||
         !officeRoofLoaded || !tentLongLoaded || !tentLoaded || !pineLoaded ||
-        !smallTreeLoaded || !roadCornerLoaded) {
+        !smallTreeLoaded) {
         std::cerr << "[Pishtaz] A required imported vehicle/environment model is missing; "
                      "procedural visual fallback is disabled.\n";
         return false;
@@ -485,7 +484,6 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     addImportedInstances(grandStandModelParts_, {-14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
     addImportedInstances(grandStandCoveredModelParts_, {14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
     addImportedInstances(grandStandAwningModelParts_, {-14.0f, 0.0f, 190.0f}, {8.0f, 8.0f, 8.0f});
-    addImportedInstances(roadCornerModelParts_, {0.0f, 0.0f, 248.0f}, {12.0f, 1.0f, 12.0f});
 
     if (!createPhysicsScene()) {
         physics_.shutdown();
@@ -1024,7 +1022,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     destroyModelParts(tentModelParts_);
     destroyModelParts(treePineModelParts_);
     destroyModelParts(treeSmallModelParts_);
-    destroyModelParts(roadCornerModelParts_);
     for (const auto texture : importedTextures_) {
         if (texture != 0) renderer.destroyUiTexture(texture);
     }
