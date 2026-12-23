@@ -10,3 +10,10 @@
 *.tmp
 .DS_Store
 Thumbs.db
+
+# Android Studio / Gradle / NDK outputs
+**/.gradle/
+**/build/
+**/.cxx/
+**/local.properties
+**/app/src/main/assets/Shaders/*.spv
