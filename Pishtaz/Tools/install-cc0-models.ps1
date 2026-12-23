@@ -38,15 +38,25 @@ foreach ($model in $models) {
 }
 
 @'
-All models below are from Kenney Racing Kit and are licensed CC0 1.0.
-The model files are redistributed in their original GLB format.
-- Vehicles/race-car-red.glb — Race Car Red
-- Environment/tree-large.glb — Tree Large
-- Environment/light-post-modern.glb — Light Post Modern
-- Environment/billboard-low.glb — Billboard Low
-- Environment/grand-stand.glb — Grand Stand
-- Environment/pits-garage.glb — Pits Garage
+The imported models below are redistributed in their original GLB format.
+All listed assets are CC0 1.0 and may be used in the game without attribution.
+- Vehicles/race-car-red.glb — Race Car Red (Kenney Racing Kit)
+- Environment/tree-large.glb — Tree Large (Kenney Racing Kit)
+- Environment/light-post-modern.glb — Light Post Modern (Kenney Racing Kit)
+- Environment/billboard-low.glb — Billboard Low (Kenney Racing Kit)
+- Environment/grand-stand.glb — Grand Stand (Kenney Racing Kit)
+- Environment/pits-garage.glb — Pits Garage (Kenney Racing Kit)
+- Environment/banner-tower-green.glb — Banner Tower Green (Kenney Racing Kit)
+- Environment/banner-tower-red.glb — Banner Tower Red (Kenney Racing Kit)
+- Environment/barrier-wall.glb — Barrier Wall (Kenney Racing Kit)
+- Environment/fence-straight.glb — Fence Straight (Kenney Racing Kit)
+- Environment/grand-stand-awning.glb — Grand Stand Awning (Kenney Racing Kit)
+- Environment/grand-stand-covered.glb — Grand Stand Covered (Kenney Racing Kit)
+- Environment/pits-office-roof.glb — Pits Office Roof (Kenney Racing Kit)
+- Environment/tent-long.glb — Tent Long (Kenney Racing Kit)
+- Environment/tent.glb — Tent (Kenney Racing Kit)
+- Environment/tree-pine.glb — Tree Pine (Kenney Toy Car Kit)
+- Environment/tree-small.glb — Tree Small (Kenney Racing Kit)
 Source catalogue: https://3d.verdagris.com/
-Original pack: https://kenney.nl/assets/racing-kit
 License: https://creativecommons.org/publicdomain/zero/1.0/
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
