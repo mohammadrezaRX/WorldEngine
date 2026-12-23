@@ -365,6 +365,7 @@ bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
         !std::isfinite(impact.influenceRadiusMeters) ||
         impact.influenceRadiusMeters <= 0.0f ||
         !finite(impact.direction) ||
+        !std::isfinite(impact.direction.lengthSquared()) ||
         impact.direction.lengthSquared() <= 1.0e-8f ||
         impact.contactCount == 0U) {
         return false;

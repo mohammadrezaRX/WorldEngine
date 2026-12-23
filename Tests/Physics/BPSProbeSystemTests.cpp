@@ -268,6 +268,11 @@ int main() {
     if (system.observeImpact({{}, 0.0f, 0.0f, 0.0f, 1U})) {
         return fail("zero-radius impact is rejected");
     }
+    if (system.observeImpact({
+            {}, 1.0f, 0.0f, 0.5f, 1U, {1.0e30f, 0.0f, 0.0f}
+        })) {
+        return fail("overflowing impact direction magnitude is rejected");
+    }
     if (!system.inspect().valid ||
         system.observeImpact({
             {0.0f, 0.0f, 0.0f}, 1.0f, 0.0f, 0.5f, 1U, {}
