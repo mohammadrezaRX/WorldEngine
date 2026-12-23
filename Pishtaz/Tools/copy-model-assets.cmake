@@ -1,0 +1,11 @@
+if(NOT DEFINED ASSET_SOURCE_DIR OR NOT DEFINED ASSET_DESTINATION_DIR)
+    message(FATAL_ERROR "Model asset source and destination directories are required.")
+endif()
+
+if(EXISTS "${ASSET_SOURCE_DIR}")
+    file(MAKE_DIRECTORY "${ASSET_DESTINATION_DIR}")
+    file(COPY "${ASSET_SOURCE_DIR}/" DESTINATION "${ASSET_DESTINATION_DIR}")
+    message(STATUS "Imported GLB models copied into Android assets.")
+else()
+    message(STATUS "No imported GLB directory yet; the game will use its procedural fallback models.")
+endif()
