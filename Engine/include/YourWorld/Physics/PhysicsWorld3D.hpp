@@ -9,6 +9,36 @@ namespace yw {
 
 class World3D;
 
+struct VehiclePhysicsSettings3D final {
+    float halfTrackWidth = 0.98f;
+    float frontAxleZ = 1.25f;
+    float rearAxleZ = -1.25f;
+    float wheelAttachmentY = -0.30f;
+    float wheelRadius = 0.34f;
+    float wheelWidth = 0.30f;
+    float suspensionMinLength = 0.015f;
+    float suspensionMaxLength = 0.20f;
+    float suspensionFrequency = 2.2f;
+    float suspensionDamping = 0.72f;
+    float maxSteeringAngle = 0.52f;
+    float maxEngineTorque = 720.0f;
+    float maxBrakeTorque = 1800.0f;
+    float maxHandBrakeTorque = 3200.0f;
+    float antiRollBarStiffness = 3000.0f;
+    float maxPitchRollAngle = 0.70f;
+    bool allWheelDrive = true;
+    bool enableAntiRollBars = true;
+};
+
+struct VehicleWheelState3D final {
+    Transform3D transform{};
+    bool hasContact = false;
+    float angularVelocity = 0.0f;
+    float rotationAngle = 0.0f;
+    float steeringAngle = 0.0f;
+    float suspensionLength = 0.0f;
+};
+
 class PhysicsWorld3D final {
 public:
     PhysicsWorld3D();
@@ -32,6 +62,21 @@ public:
     [[nodiscard]] bool setAngularVelocity(ObjectId3D objectId, Vec3 velocity) noexcept;
     [[nodiscard]] bool addForce(ObjectId3D objectId, Vec3 force) noexcept;
     [[nodiscard]] bool addTorque(ObjectId3D objectId, Vec3 torque) noexcept;
+
+    [[nodiscard]] bool createVehicle(
+        ObjectId3D chassisId,
+        const VehiclePhysicsSettings3D& settings = {});
+    [[nodiscard]] bool setVehicleInput(
+        ObjectId3D chassisId,
+        float forward,
+        float steering,
+        float brake,
+        float handBrake) noexcept;
+    [[nodiscard]] bool getVehicleWheelState(
+        ObjectId3D chassisId,
+        std::size_t wheelIndex,
+        VehicleWheelState3D& outState) const noexcept;
+    [[nodiscard]] bool removeVehicle(ObjectId3D chassisId) noexcept;
     void removeAllBodies() noexcept;
 
     void setGravity(Vec3 gravity) noexcept;
