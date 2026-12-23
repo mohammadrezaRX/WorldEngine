@@ -50,8 +50,15 @@ android {
         jniLibs { useLegacyPackaging = true }
     }
 
-    applicationVariants.all { variant ->
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
         def variantName = variant.name.capitalize()
-        tasks["merge${variantName}Assets"].dependsOn("externalNativeBuild${variantName}")
+        tasks.configureEach { task ->
+            if (task.name == "merge${variantName}Assets") {
+                task.dependsOn("externalNativeBuild${variantName}")
+            }
+        }
     }
 }
