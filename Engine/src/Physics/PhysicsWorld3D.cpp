@@ -264,6 +264,55 @@ bool PhysicsWorld3D::createBody(const GameObject3D& object) {
     return true;
 }
 
+bool PhysicsWorld3D::setPositionAndRotation(
+    ObjectId3D objectId, Vec3 position, Vec3 rotation, bool activate) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+    impl_->physicsSystem->GetBodyInterface().SetPositionAndRotation(
+        it->second,
+        JPH::RVec3(position.x, position.y, position.z),
+        toJoltRotation(rotation),
+        activate ? JPH::EActivation::Activate : JPH::EActivation::DontActivate);
+    return true;
+}
+
+bool PhysicsWorld3D::setLinearVelocity(
+    ObjectId3D objectId, Vec3 velocity) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+    impl_->physicsSystem->GetBodyInterface().SetLinearVelocity(it->second, toJolt(velocity));
+    return true;
+}
+
+bool PhysicsWorld3D::setAngularVelocity(
+    ObjectId3D objectId, Vec3 velocity) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+    impl_->physicsSystem->GetBodyInterface().SetAngularVelocity(it->second, toJolt(velocity));
+    return true;
+}
+
+bool PhysicsWorld3D::addForce(ObjectId3D objectId, Vec3 force) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+    impl_->physicsSystem->GetBodyInterface().AddForce(
+        it->second, toJolt(force), JPH::EActivation::Activate);
+    return true;
+}
+
+bool PhysicsWorld3D::addTorque(ObjectId3D objectId, Vec3 torque) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+    impl_->physicsSystem->GetBodyInterface().AddTorque(
+        it->second, toJolt(torque), JPH::EActivation::Activate);
+    return true;
+}
+
 bool PhysicsWorld3D::removeBody(ObjectId3D objectId) noexcept {
     if (!impl_->initialized) return false;
     const auto it = impl_->bodyIds.find(objectId);
