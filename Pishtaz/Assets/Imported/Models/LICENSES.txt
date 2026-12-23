@@ -1,0 +1,11 @@
+All models below are from Kenney Racing Kit and are licensed CC0 1.0.
+The model files are redistributed in their original GLB format.
+- Vehicles/race-car-red.glb — Race Car Red
+- Environment/tree-large.glb — Tree Large
+- Environment/light-post-modern.glb — Light Post Modern
+- Environment/billboard-low.glb — Billboard Low
+- Environment/grand-stand.glb — Grand Stand
+- Environment/pits-garage.glb — Pits Garage
+Source catalogue: https://3d.verdagris.com/
+Original pack: https://kenney.nl/assets/racing-kit
+License: https://creativecommons.org/publicdomain/zero/1.0/
