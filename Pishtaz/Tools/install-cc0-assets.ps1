@@ -6,7 +6,10 @@ New-Item -ItemType Directory -Force -Path $root | Out-Null
 
 $packs = @(
     @{ Id = 'Asphalt033'; Url = 'https://ambientcg.com/get?file=Asphalt033_1K-JPG.zip' },
-    @{ Id = 'RoadLines033A'; Url = 'https://ambientcg.com/get?file=RoadLines033A_1K-JPG.zip' }
+    @{ Id = 'RoadLines033A'; Url = 'https://ambientcg.com/get?file=RoadLines033A_1K-JPG.zip' },
+    @{ Id = 'Grass001'; Url = 'https://ambientcg.com/get?file=Grass001_1K-JPG.zip' },
+    @{ Id = 'Plaster001'; Url = 'https://ambientcg.com/get?file=Plaster001_1K-JPG.zip' },
+    @{ Id = 'Concrete034'; Url = 'https://ambientcg.com/get?file=Concrete034_1K-JPG.zip' }
 )
 
 foreach ($pack in $packs) {
@@ -37,8 +40,11 @@ foreach ($pack in $packs) {
 }
 
 @'
-Imported from ambientCG, licensed CC0 1.0 Universal:
+Imported from ambientCG, all licensed CC0 1.0 Universal:
 - Asphalt 033: https://ambientcg.com/view?id=Asphalt033
 - Road Lines 033 A: https://ambientcg.com/view?id=RoadLines033A
-Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow.
+- Grass 001: https://ambientcg.com/view?id=Grass001
+- Plaster 001: https://ambientcg.com/view?id=Plaster001
+- Concrete 034: https://ambientcg.com/view?id=Concrete034
+Resolution: 1K JPG. The Android build packages the maps used by the runtime renderer.
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8

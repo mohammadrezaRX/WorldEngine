@@ -43,6 +43,14 @@ struct alignas(16) FragmentUniforms final {
     float materialParameters[4]{};
 };
 
+struct alignas(16) PbrTextureFragmentUniforms final {
+    float baseColor[4]{};
+    float cameraPosition[4]{};
+    float lightDirection[4]{};
+    float materialParameters[4]{};
+    float textureScale[4]{};
+};
+
 struct alignas(16) SandGpuInstance final {
     float position[4]{};
     float scaleTiling[4]{};
@@ -564,6 +572,8 @@ public:
     TextureHandle nextUiTextureHandle = 1;
     SDL_GPUGraphicsPipeline* uiPipeline = nullptr;
     SDL_GPUSampler* uiSampler = nullptr;
+    SDL_GPUGraphicsPipeline* worldTexturePipeline = nullptr;
+    SDL_GPUSampler* worldSampler = nullptr;
 
     Uint32 width = 0;
     Uint32 height = 0;
@@ -706,6 +716,21 @@ bool Renderer3D::create(void* nativeWindow) {
     overlayInfo.depth_stencil_state.enable_depth_write = false;
     impl_->overlayPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &overlayInfo);
 
+    // Keep world texture rendering depth-tested; HUD sprites use their overlay pipeline.
+    const auto worldTextureFragmentCode = readBinaryFile(
+        shaderRoot + "/world_texture.frag.spv");
+    SDL_GPUShader* worldTextureFragmentShader = createSandShader(
+        impl_->device, worldTextureFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
+        4, "PBR world texture fragment");
+    if (worldTextureFragmentShader != nullptr) {
+        SDL_GPUGraphicsPipelineCreateInfo worldTextureInfo = pipelineInfo;
+        worldTextureInfo.vertex_shader = vertexShader;
+        worldTextureInfo.fragment_shader = worldTextureFragmentShader;
+        impl_->worldTexturePipeline = SDL_CreateGPUGraphicsPipeline(
+            impl_->device, &worldTextureInfo);
+        SDL_ReleaseGPUShader(impl_->device, worldTextureFragmentShader);
+    }
+
     const auto uiFragmentCode = readBinaryFile(shaderRoot + "/ui_sprite.frag.spv");
     SDL_GPUShader* uiVertexShader = createSandShader(
         impl_->device, vertexCode, SDL_GPU_SHADERSTAGE_VERTEX, 0, "UI sprite vertex");
@@ -741,6 +766,16 @@ bool Renderer3D::create(void* nativeWindow) {
     uiSamplerInfo.max_lod = 0.0f;
     impl_->uiSampler = SDL_CreateGPUSampler(impl_->device, &uiSamplerInfo);
 
+    SDL_GPUSamplerCreateInfo worldSamplerInfo{};
+    worldSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    worldSamplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    worldSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    worldSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    worldSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    worldSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    worldSamplerInfo.max_lod = 12.0f;
+    impl_->worldSampler = SDL_CreateGPUSampler(impl_->device, &worldSamplerInfo);
+
     // Full-screen sky pipeline: no vertex buffers and no depth interaction.
     const auto skyVertexCode = readBinaryFile(shaderRoot + "/sky_fullscreen.vert.spv");
     const auto skyFragmentCode = readBinaryFile(shaderRoot + "/sky_atmosphere.frag.spv");
@@ -775,7 +810,9 @@ bool Renderer3D::create(void* nativeWindow) {
     SDL_ReleaseGPUShader(impl_->device, vertexShader);
     SDL_ReleaseGPUShader(impl_->device, fragmentShader);
     if (impl_->pipeline == nullptr || impl_->overlayPipeline == nullptr ||
-        impl_->uiPipeline == nullptr || impl_->uiSampler == nullptr || impl_->skyPipeline == nullptr) {
+        impl_->uiPipeline == nullptr || impl_->uiSampler == nullptr ||
+        impl_->worldTexturePipeline == nullptr || impl_->worldSampler == nullptr ||
+        impl_->skyPipeline == nullptr) {
         std::cerr << "[Renderer3D] Vulkan graphics pipeline creation failed: "
                   << SDL_GetError() << '\n';
         destroy();
@@ -935,6 +972,161 @@ TextureHandle Renderer3D::createUiTexture(const std::string& path) {
     impl_->uiTextures.emplace(handle, texture);
     std::cout << "[Renderer3D] Loaded UI sprite " << path << " ("
               << width << "x" << height << ").\n";
+    return handle;
+}
+
+
+TextureHandle Renderer3D::createWorldTexture(
+    const std::string& path, std::uint32_t maxDimension) {
+    if (!isReady() || path.empty() || impl_->worldSampler == nullptr) return 0;
+
+    std::size_t encodedSize = 0;
+    void* encodedData = SDL_LoadFile(path.c_str(), &encodedSize);
+    if (encodedData == nullptr || encodedSize == 0 ||
+        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        if (encodedData != nullptr) SDL_free(encodedData);
+        std::cerr << "[Renderer3D] Could not read world texture " << path
+                  << ": " << SDL_GetError() << '\n';
+        return 0;
+    }
+
+    int width = 0, height = 0, channels = 0;
+    unsigned char* decoded = stbi_load_from_memory(
+        static_cast<const stbi_uc*>(encodedData), static_cast<int>(encodedSize),
+        &width, &height, &channels, 4);
+    SDL_free(encodedData);
+    if (decoded == nullptr || width <= 0 || height <= 0) {
+        if (decoded != nullptr) stbi_image_free(decoded);
+        std::cerr << "[Renderer3D] Could not decode world texture " << path << '\n';
+        return 0;
+    }
+
+    maxDimension = std::max(maxDimension, 1U);
+    const float scale = std::min(1.0f, static_cast<float>(maxDimension) /
+        static_cast<float>(std::max(width, height)));
+    const Uint32 targetWidth = static_cast<Uint32>(std::max(
+        1, static_cast<int>(std::lround(static_cast<float>(width) * scale))));
+    const Uint32 targetHeight = static_cast<Uint32>(std::max(
+        1, static_cast<int>(std::lround(static_cast<float>(height) * scale))));
+    const std::uint64_t byteCount64 =
+        static_cast<std::uint64_t>(targetWidth) * targetHeight * 4ULL;
+    if (byteCount64 > std::numeric_limits<Uint32>::max()) {
+        stbi_image_free(decoded);
+        return 0;
+    }
+    const Uint32 byteCount = static_cast<Uint32>(byteCount64);
+
+    std::vector<std::uint8_t> resized;
+    const std::uint8_t* sourcePixels = decoded;
+    if (targetWidth != static_cast<Uint32>(width) ||
+        targetHeight != static_cast<Uint32>(height)) {
+        resized.resize(byteCount);
+        for (Uint32 y = 0; y < targetHeight; ++y) {
+            const Uint32 sourceY = std::min(static_cast<Uint32>(height - 1),
+                static_cast<Uint32>((static_cast<std::uint64_t>(y) * height) / targetHeight));
+            for (Uint32 x = 0; x < targetWidth; ++x) {
+                const Uint32 sourceX = std::min(static_cast<Uint32>(width - 1),
+                    static_cast<Uint32>((static_cast<std::uint64_t>(x) * width) / targetWidth));
+                const std::size_t from =
+                    (static_cast<std::size_t>(sourceY) * static_cast<std::size_t>(width) +
+                     sourceX) * 4U;
+                const std::size_t to =
+                    (static_cast<std::size_t>(y) * targetWidth + x) * 4U;
+                std::memcpy(resized.data() + to, decoded + from, 4U);
+            }
+        }
+        sourcePixels = resized.data();
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    textureInfo.width = targetWidth;
+    textureInfo.height = targetHeight;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = static_cast<Uint32>(
+        std::floor(std::log2(static_cast<float>(std::max(targetWidth, targetHeight))))) + 1U;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(impl_->device, &textureInfo);
+    if (texture == nullptr) {
+        stbi_image_free(decoded);
+        return 0;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = byteCount;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl_->device, &transferInfo);
+    if (transfer == nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        stbi_image_free(decoded);
+        return 0;
+    }
+    auto* mapped = static_cast<std::uint8_t*>(
+        SDL_MapGPUTransferBuffer(impl_->device, transfer, false));
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        stbi_image_free(decoded);
+        return 0;
+    }
+    std::memcpy(mapped, sourcePixels, byteCount);
+    SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
+    stbi_image_free(decoded);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(impl_->device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = transfer;
+    source.offset = 0;
+    source.pixels_per_row = targetWidth;
+    source.rows_per_layer = targetHeight;
+    SDL_GPUTextureRegion destination{};
+    destination.texture = texture;
+    destination.mip_level = 0;
+    destination.layer = 0;
+    destination.x = destination.y = destination.z = 0;
+    destination.w = targetWidth;
+    destination.h = targetHeight;
+    destination.d = 1;
+    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+
+    if (textureInfo.num_levels > 1) {
+        SDL_GPUCommandBuffer* mipCommand = SDL_AcquireGPUCommandBuffer(impl_->device);
+        if (mipCommand == nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, texture);
+            return 0;
+        }
+        SDL_GenerateMipmapsForGPUTexture(mipCommand, texture);
+        if (!SDL_SubmitGPUCommandBuffer(mipCommand)) {
+            SDL_ReleaseGPUTexture(impl_->device, texture);
+            return 0;
+        }
+    }
+
+    const TextureHandle handle = impl_->nextUiTextureHandle++;
+    impl_->uiTextures.emplace(handle, texture);
+    std::cout << "[Renderer3D] Loaded PBR map " << path << " ("
+              << targetWidth << "x" << targetHeight << ", mipmaps).\n";
     return handle;
 }
 
@@ -1715,6 +1907,78 @@ void Renderer3D::drawMesh(
         impl_->renderPass, it->second.vertexCount, 1, 0, 0);
 }
 
+
+void Renderer3D::drawPbrTexturedMesh(
+    MeshHandle mesh, const Transform3D& transform, const Material3D& material,
+    const PbrTextureSet3D& textures, float tilingU, float tilingV) noexcept {
+    if (!isReady() || !impl_->frameActive || impl_->worldTexturePipeline == nullptr ||
+        impl_->worldSampler == nullptr) return;
+
+    const auto meshIt = impl_->meshes.find(mesh);
+    const auto baseColorIt = impl_->uiTextures.find(textures.baseColor);
+    const auto normalIt = impl_->uiTextures.find(textures.normal);
+    const auto roughnessIt = impl_->uiTextures.find(textures.roughness);
+    const auto aoIt = impl_->uiTextures.find(textures.ambientOcclusion);
+    if (meshIt == impl_->meshes.end() || baseColorIt == impl_->uiTextures.end() ||
+        normalIt == impl_->uiTextures.end() || roughnessIt == impl_->uiTextures.end() ||
+        aoIt == impl_->uiTextures.end() || meshIt->second.vertexBuffer == nullptr ||
+        baseColorIt->second == nullptr || normalIt->second == nullptr ||
+        roughnessIt->second == nullptr || aoIt->second == nullptr) return;
+
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->worldTexturePipeline);
+    const Mat4 model = transform.matrix();
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+    VertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
+    std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
+                sizeof(vertexUniforms.viewProjection));
+
+    PbrTextureFragmentUniforms fragmentUniforms{};
+    fragmentUniforms.baseColor[0] = material.baseColor.x;
+    fragmentUniforms.baseColor[1] = material.baseColor.y;
+    fragmentUniforms.baseColor[2] = material.baseColor.z;
+    fragmentUniforms.baseColor[3] = 1.0f;
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.cameraPosition[3] = 1.0f;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.materialParameters[0] =
+        std::clamp(material.roughness, 0.045f, 1.0f);
+    fragmentUniforms.materialParameters[1] =
+        std::clamp(material.metallic, 0.0f, 1.0f);
+    fragmentUniforms.materialParameters[2] = 0.16f;
+    fragmentUniforms.materialParameters[3] = 0.0f;
+    fragmentUniforms.textureScale[0] = std::max(tilingU, 0.001f);
+    fragmentUniforms.textureScale[1] = std::max(tilingV, 0.001f);
+
+    SDL_PushGPUVertexUniformData(
+        impl_->commandBuffer, 0, &vertexUniforms,
+        static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(
+        impl_->commandBuffer, 0, &fragmentUniforms,
+        static_cast<Uint32>(sizeof(fragmentUniforms)));
+
+    SDL_GPUBufferBinding vertexBinding{};
+    vertexBinding.buffer = meshIt->second.vertexBuffer;
+    vertexBinding.offset = 0;
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &vertexBinding, 1);
+
+    SDL_GPUTextureSamplerBinding textureBindings[4]{};
+    textureBindings[0].texture = baseColorIt->second;
+    textureBindings[0].sampler = impl_->worldSampler;
+    textureBindings[1].texture = normalIt->second;
+    textureBindings[1].sampler = impl_->worldSampler;
+    textureBindings[2].texture = roughnessIt->second;
+    textureBindings[2].sampler = impl_->worldSampler;
+    textureBindings[3].texture = aoIt->second;
+    textureBindings[3].sampler = impl_->worldSampler;
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 4);
+    SDL_DrawGPUPrimitives(impl_->renderPass, meshIt->second.vertexCount, 1, 0, 0);
+}
+
 void Renderer3D::drawMeshOverlay(
     MeshHandle mesh, const Transform3D& transform, const Material3D& material) noexcept {
     if (!isReady() || !impl_->frameActive || impl_->overlayPipeline == nullptr) return;
@@ -1837,6 +2101,14 @@ void Renderer3D::destroy() noexcept {
         if (impl_->uiSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->uiSampler);
             impl_->uiSampler = nullptr;
+        }
+        if (impl_->worldSampler != nullptr) {
+            SDL_ReleaseGPUSampler(impl_->device, impl_->worldSampler);
+            impl_->worldSampler = nullptr;
+        }
+        if (impl_->worldTexturePipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->worldTexturePipeline);
+            impl_->worldTexturePipeline = nullptr;
         }
         if (impl_->uiPipeline != nullptr) {
             SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->uiPipeline);

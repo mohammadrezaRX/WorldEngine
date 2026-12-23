@@ -43,6 +43,48 @@ yw::Vec3 rotateLocal(yw::Vec3 value, yw::Vec3 rotation) noexcept {
     };
 }
 
+yw::renderer::Mesh3D makeTiledPlaneMesh(float tilingU, float tilingV) {
+    using yw::renderer::Mesh3D;
+    Mesh3D mesh;
+    mesh.vertices = {
+        {{-0.5f, 0.0f, -0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f}},
+        {{-0.5f, 0.0f,  0.5f}, {0.0f, 1.0f, 0.0f}, {0.0f, tilingV}},
+        {{ 0.5f, 0.0f,  0.5f}, {0.0f, 1.0f, 0.0f}, {tilingU, tilingV}},
+        {{ 0.5f, 0.0f, -0.5f}, {0.0f, 1.0f, 0.0f}, {tilingU, 0.0f}}
+    };
+    mesh.indices = {0, 1, 2, 0, 2, 3};
+    return mesh;
+}
+
+std::string textureAssetPath(const std::string& pack, const std::string& fileName) {
+#if defined(__ANDROID__)
+    return "PishtazTextures/" + pack + "/" + fileName;
+#else
+    return std::string(PISHTAZ_TEXTURE_ASSET_DIR) + "/" + pack + "/" + fileName;
+#endif
+}
+
+yw::renderer::PbrTextureSet3D loadPbrTextureSet(
+    yw::renderer::Renderer3D& renderer, const std::string& pack,
+    std::uint32_t maxDimension) {
+    const std::string prefix = pack + "_1K-JPG_";
+    yw::renderer::PbrTextureSet3D result;
+    result.baseColor = renderer.createWorldTexture(
+        textureAssetPath(pack, prefix + "Color.jpg"), maxDimension);
+    result.normal = renderer.createWorldTexture(
+        textureAssetPath(pack, prefix + "NormalGL.jpg"), maxDimension);
+    result.roughness = renderer.createWorldTexture(
+        textureAssetPath(pack, prefix + "Roughness.jpg"), maxDimension);
+    result.ambientOcclusion = renderer.createWorldTexture(
+        textureAssetPath(pack, prefix + "AmbientOcclusion.jpg"), maxDimension);
+    return result;
+}
+
+bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures) noexcept {
+    return textures.baseColor != 0 && textures.normal != 0 &&
+        textures.roughness != 0 && textures.ambientOcclusion != 0;
+}
+
 yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
     using yw::renderer::Mesh3D;
     using yw::renderer::MeshVertex3D;
@@ -197,12 +239,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
+    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
+    groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
+    sidewalkSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(1.6f, 354.0f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
     sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(16, 10));
-    if (cubeMesh_ == 0 || planeMesh_ == 0 || hudPanelMesh_ == 0 ||
+    if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
+        groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
         wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
         return false;
     }
@@ -220,6 +266,15 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
         std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
     }
+
+    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024);
+    groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512);
+    buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512);
+    sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512);
+    std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
+              << ", ground=" << hasPbrTextureSet(groundTextures_)
+              << ", buildings=" << hasPbrTextureSet(buildingTextures_)
+              << ", sidewalks=" << hasPbrTextureSet(sidewalkTextures_) << '\n';
 
     const auto bodyPaint = material({0.72f, 0.045f, 0.028f}, 0.28f, 0.32f);
     const auto glass = material({0.018f, 0.085f, 0.13f}, 0.18f, 0.32f);
@@ -281,6 +336,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         prop.transform.scale = scale;
         prop.material = propMaterial;
         prop.sphere = sphere;
+        prop.texturedBuilding = !sphere && scale.x >= 5.5f && scale.y >= 5.5f;
         cityProps_.push_back(prop);
     };
     const std::array<yw::Vec3, 4> facadeColors{{
@@ -778,16 +834,26 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
 
-    // Keep the existing prototype environment; visual polish is intentionally deferred.
+    // Real CC0 PBR maps drive the road, terrain, building facades and sidewalks.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    renderer.drawMesh(planeMesh_, ground, material({0.12f, 0.27f, 0.13f}, 1.0f));
+    if (hasPbrTextureSet(groundTextures_)) {
+        renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+            material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
+    } else {
+        renderer.drawMesh(planeMesh_, ground, material({0.12f, 0.27f, 0.13f}, 1.0f));
+    }
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
-    renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
+    if (hasPbrTextureSet(roadTextures_)) {
+        renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
+            material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
+    } else {
+        renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
+    }
 
     const auto sidewalkMaterial = material({0.34f, 0.35f, 0.36f}, 0.96f);
     const auto curbMaterial = material({0.63f, 0.62f, 0.56f}, 0.9f);
@@ -795,14 +861,28 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         yw::Transform3D sidewalk;
         sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
         sidewalk.scale = {1.75f, 0.035f, 390.0f};
-        renderer.drawMesh(planeMesh_, sidewalk, sidewalkMaterial);
+        if (hasPbrTextureSet(sidewalkTextures_)) {
+            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
+                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
+        } else {
+            renderer.drawMesh(planeMesh_, sidewalk, sidewalkMaterial);
+        }
         yw::Transform3D curb;
         curb.position = {side * 6.82f, 0.055f, 165.0f};
         curb.scale = {0.18f, 0.12f, 390.0f};
         renderer.drawMesh(cubeMesh_, curb, curbMaterial);
     }
     for (const SceneProp& prop : cityProps_) {
-        renderer.drawMesh(prop.sphere ? sphereMesh_ : cubeMesh_, prop.transform, prop.material);
+        if (prop.texturedBuilding && hasPbrTextureSet(buildingTextures_)) {
+            const float tilingU = std::max(1.0f, prop.transform.scale.x / 2.2f);
+            const float tilingV = std::max(1.0f, prop.transform.scale.y / 2.2f);
+            renderer.drawPbrTexturedMesh(cubeMesh_, prop.transform,
+                material({1.0f, 1.0f, 1.0f}, 0.88f),
+                buildingTextures_, tilingU, tilingV);
+        } else {
+            renderer.drawMesh(prop.sphere ? sphereMesh_ : cubeMesh_,
+                prop.transform, prop.material);
+        }
     }
 
     const auto white = material({0.90f, 0.89f, 0.79f}, 0.9f);
@@ -857,6 +937,9 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     if (cubeMesh_ != 0) renderer.destroyMesh(cubeMesh_);
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
+    if (roadSurfaceMesh_ != 0) renderer.destroyMesh(roadSurfaceMesh_);
+    if (groundSurfaceMesh_ != 0) renderer.destroyMesh(groundSurfaceMesh_);
+    if (sidewalkSurfaceMesh_ != 0) renderer.destroyMesh(sidewalkSurfaceMesh_);
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
@@ -864,8 +947,27 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
+    const yw::renderer::TextureHandle worldTextures[] = {
+        roadTextures_.baseColor, roadTextures_.normal,
+        roadTextures_.roughness, roadTextures_.ambientOcclusion,
+        groundTextures_.baseColor, groundTextures_.normal,
+        groundTextures_.roughness, groundTextures_.ambientOcclusion,
+        buildingTextures_.baseColor, buildingTextures_.normal,
+        buildingTextures_.roughness, buildingTextures_.ambientOcclusion,
+        sidewalkTextures_.baseColor, sidewalkTextures_.normal,
+        sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion
+    };
+    for (const auto texture : worldTextures) {
+        if (texture != 0) renderer.destroyUiTexture(texture);
+    }
+    roadTextures_ = {};
+    groundTextures_ = {};
+    buildingTextures_ = {};
+    sidewalkTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
-    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ = arrowMesh_ = sphereMesh_ = 0;
+    cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
+        sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
+        arrowMesh_ = sphereMesh_ = 0;
     carBodyId_ = 0;
 }
 

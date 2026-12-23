@@ -32,6 +32,13 @@ struct DustRenderInstance final {
     float textureFrame = 0.0f;
 };
 
+struct PbrTextureSet3D final {
+    TextureHandle baseColor = 0;
+    TextureHandle normal = 0;
+    TextureHandle roughness = 0;
+    TextureHandle ambientOcclusion = 0;
+};
+
 class Renderer3D final {
 public:
     Renderer3D() = default;
@@ -44,6 +51,8 @@ public:
     [[nodiscard]] MeshHandle createMesh(const Mesh3D& mesh);
     void destroyMesh(MeshHandle handle) noexcept;
     [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
+    [[nodiscard]] TextureHandle createWorldTexture(const std::string& path,
+        std::uint32_t maxDimension = 1024);
     void destroyUiTexture(TextureHandle handle) noexcept;
     void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f}) noexcept;
@@ -62,6 +71,9 @@ public:
     void beginFrame(Color clearColor = {17, 22, 31, 255}) noexcept;
     void drawMesh(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
+    void drawPbrTexturedMesh(MeshHandle mesh, const Transform3D& transform,
+        const Material3D& material, const PbrTextureSet3D& textures,
+        float tilingU = 1.0f, float tilingV = 1.0f) noexcept;
     void drawMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
     void endFrame() noexcept;

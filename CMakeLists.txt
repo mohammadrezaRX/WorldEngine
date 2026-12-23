@@ -95,6 +95,7 @@ set(YW_SKY_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sky_atmosphere.frag.spv"
 set(YW_DUST_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.vert.spv")
 set(YW_DUST_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.frag.spv")
 set(YW_UI_SPRITE_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/ui_sprite.frag.spv")
+set(YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/world_texture.frag.spv")
 
 add_custom_command(
     OUTPUT "${YW_VERTEX_SHADER_SPV}"
@@ -177,12 +178,22 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     VERBATIM
 )
+add_custom_command(
+    OUTPUT "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_texture.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_texture.frag"
+    VERBATIM
+)
 add_custom_target(WorldEngineShaders ALL
     DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
             "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"
             "${YW_DUST_VERTEX_SHADER_SPV}" "${YW_DUST_FRAGMENT_SHADER_SPV}"
             "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
+            "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}"
 )
 file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/*.cpp"
@@ -219,8 +230,10 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/ui_sprite.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_texture.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
+        COMMAND "${CMAKE_COMMAND}" -DASSET_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" -DASSET_DESTINATION_DIR="${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
         DEPENDS WorldEngineShaders
         VERBATIM
     )

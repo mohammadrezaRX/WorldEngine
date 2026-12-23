@@ -42,6 +42,7 @@ private:
         yw::Transform3D transform{};
         yw::renderer::Material3D material{};
         bool sphere = false;
+        bool texturedBuilding = false;
     };
 
     void updateTouchControls() noexcept;
@@ -66,6 +67,9 @@ private:
     yw::renderer::Camera3D camera_{};
     yw::renderer::MeshHandle cubeMesh_ = 0;
     yw::renderer::MeshHandle planeMesh_ = 0;
+    yw::renderer::MeshHandle roadSurfaceMesh_ = 0;
+    yw::renderer::MeshHandle groundSurfaceMesh_ = 0;
+    yw::renderer::MeshHandle sidewalkSurfaceMesh_ = 0;
     yw::renderer::MeshHandle hudPanelMesh_ = 0;
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle suspensionSpringMesh_ = 0;
@@ -73,6 +77,10 @@ private:
     yw::renderer::MeshHandle sphereMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
+    yw::renderer::PbrTextureSet3D roadTextures_{};
+    yw::renderer::PbrTextureSet3D groundTextures_{};
+    yw::renderer::PbrTextureSet3D buildingTextures_{};
+    yw::renderer::PbrTextureSet3D sidewalkTextures_{};
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};

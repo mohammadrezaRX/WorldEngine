@@ -1,0 +1,26 @@
+if(NOT DEFINED ASSET_SOURCE_DIR OR NOT DEFINED ASSET_DESTINATION_DIR)
+    message(FATAL_ERROR "PBR texture source and destination directories are required.")
+endif()
+
+set(PACKS Asphalt033 Grass001 Plaster001 Concrete034)
+set(MAPS Color NormalGL Roughness AmbientOcclusion)
+
+foreach(PACK IN LISTS PACKS)
+    set(SOURCE_PACK_DIR "\${ASSET_SOURCE_DIR}/\${PACK}")
+    if(NOT EXISTS "\${SOURCE_PACK_DIR}")
+        message(WARNING "PBR pack not present yet: \${SOURCE_PACK_DIR}; using flat fallback.")
+        continue()
+    endif()
+    set(DESTINATION_PACK_DIR "\${ASSET_DESTINATION_DIR}/\${PACK}")
+    file(MAKE_DIRECTORY "\${DESTINATION_PACK_DIR}")
+    foreach(MAP IN LISTS MAPS)
+        set(FILE_NAME "\${PACK}_1K-JPG_\${MAP}.jpg")
+        if(NOT EXISTS "\${SOURCE_PACK_DIR}/\${FILE_NAME}")
+            message(FATAL_ERROR "Missing required PBR map: \${SOURCE_PACK_DIR}/\${FILE_NAME}")
+        endif()
+        file(COPY_FILE "\${SOURCE_PACK_DIR}/\${FILE_NAME}"
+             "\${DESTINATION_PACK_DIR}/\${FILE_NAME}" ONLY_IF_DIFFERENT)
+    endforeach()
+endforeach()
+
+message(STATUS "Pishtaz PBR texture maps copied into Android assets.")
