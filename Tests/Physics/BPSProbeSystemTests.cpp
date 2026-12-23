@@ -75,6 +75,22 @@ int main() {
         return fail("four sparse anchors initialize a symmetric guide graph");
     }
 
+    BPSProbeSystemSettings invalidAnchorBudget = settings;
+    invalidAnchorBudget.maximumAnchorCount = 11U;
+    BPSProbeSystem invalidAnchorSystem(invalidAnchorBudget);
+    if (invalidAnchorSystem.inspect().error != BPSProbeError::InvalidSettings ||
+        invalidAnchorSystem.initializeAnchors(anchors)) {
+        return fail("anchor count cannot exceed the architectural 4-10 range");
+    }
+
+    BPSProbeSystemSettings invalidProbeBudget = settings;
+    invalidProbeBudget.maximumActiveProbes = 513U;
+    BPSProbeSystem invalidBudgetSystem(invalidProbeBudget);
+    if (invalidBudgetSystem.inspect().error != BPSProbeError::InvalidSettings ||
+        invalidBudgetSystem.initializeAnchors(anchors)) {
+        return fail("maximum probe budget is bounded against quadratic graph growth");
+    }
+
     if (system.initializeAnchors(anchors)) {
         return fail("initial anchors cannot be initialized twice");
     }

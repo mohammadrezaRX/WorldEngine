@@ -10,6 +10,9 @@
 namespace yw::physics::bps {
 namespace {
 
+constexpr std::size_t kMaximumAnchorCount = 10U;
+constexpr std::size_t kMaximumActiveProbeCount = 512U;
+
 bool finite(const Vec3& value) noexcept {
     return std::isfinite(value.x) &&
         std::isfinite(value.y) &&
@@ -43,7 +46,9 @@ BPSProbeSystem::BPSProbeSystem(const BPSProbeSystemSettings& settings)
 bool BPSProbeSystem::validSettings() const noexcept {
     return settings_.minimumAnchorCount >= 4U &&
         settings_.maximumAnchorCount >= settings_.minimumAnchorCount &&
+        settings_.maximumAnchorCount <= kMaximumAnchorCount &&
         settings_.maximumActiveProbes >= settings_.maximumAnchorCount &&
+        settings_.maximumActiveProbes <= kMaximumActiveProbeCount &&
         settings_.maximumNeighborsPerProbe >= 2U &&
         settings_.maximumNeighborsPerProbe < settings_.maximumActiveProbes &&
         std::isfinite(settings_.maximumConnectionDistanceMeters) &&
