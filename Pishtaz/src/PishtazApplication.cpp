@@ -94,6 +94,18 @@ void PishtazApplication::onEvent(
         throttle_ = 0.0f;
         steering_ = 0.0f;
         handbrake_ = false;
+        activeTouches_.clear();
+        return;
+    }
+    if (event.type == yw::InputEventType::TouchDown ||
+        event.type == yw::InputEventType::TouchMotion ||
+        event.type == yw::InputEventType::TouchUp) {
+        if (event.type == yw::InputEventType::TouchUp) {
+            activeTouches_.erase(event.fingerId);
+        } else {
+            activeTouches_[event.fingerId] = {event.touchX, event.touchY};
+        }
+        updateTouchControls();
         return;
     }
     if (event.type != yw::InputEventType::KeyDown &&
@@ -123,6 +135,19 @@ void PishtazApplication::onEvent(
         break;
     default:
         break;
+    }
+}
+
+void PishtazApplication::updateTouchControls() noexcept {
+    throttle_ = 0.0f;
+    steering_ = 0.0f;
+    for (const auto& [fingerId, touch] : activeTouches_) {
+        (void)fingerId;
+        if (touch.x < 0.5f) {
+            steering_ = touch.y >= 0.5f ? -1.0f : 1.0f;
+        } else {
+            throttle_ = touch.y >= 0.5f ? 1.0f : -1.0f;
+        }
     }
 }
 

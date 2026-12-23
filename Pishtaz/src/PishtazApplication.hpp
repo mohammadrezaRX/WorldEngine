@@ -2,6 +2,8 @@
 
 #include "YourWorld/Core/Application.hpp"
 
+#include <cstdint>
+#include <unordered_map>
 #include <vector>
 
 namespace pishtaz {
@@ -22,6 +24,13 @@ public:
     void onShutdown(yw::ApplicationContext& context) override;
 
 private:
+    struct TouchState final {
+        float x = 0.0f;
+        float y = 0.0f;
+    };
+
+    void updateTouchControls() noexcept;
+
     struct Part final {
         yw::Vec3 offset{};
         yw::Vec3 scale{1.0f, 1.0f, 1.0f};
@@ -54,6 +63,7 @@ private:
     float skyTime_ = 0.0f;
     float titleAccumulator_ = 0.0f;
     bool ready_ = false;
+    std::unordered_map<std::int64_t, TouchState> activeTouches_;
 };
 
 } // namespace pishtaz

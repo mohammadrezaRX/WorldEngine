@@ -1,17 +1,17 @@
 # پیشتاز — Pishtaz 0.1
 
 Pishtaz is an independent game project that consumes the shared WorldEngine
-library. This first milestone is a small, playable driving sandbox, not the
-final game design.
+library. Version 0.1 is an initial driving sandbox, not the finished game.
 
 ## Current prototype
 
 - Third-person chase camera
 - Basic arcade acceleration, braking, reverse and steering
-- Simple road, lane markings and barriers
+- Road, lane markings and roadside barriers
 - Keyboard controls on Windows
-- No final vehicle dynamics, suspension, tire model, collisions, AI traffic,
-  missions, audio or save system yet
+- Multi-touch steering/throttle controls on Android
+- No calibrated tire/suspension model, vehicle collisions, traffic AI, missions,
+  audio, save system or final content yet
 
 ## Windows build
 
@@ -20,7 +20,7 @@ From the repository root:
 ```powershell
 git lfs pull
 git submodule update --init --recursive
-cmake -S Pishtaz -B Build/Pishtaz -A x64
+cmake -S Pishtaz -B Build/Pishtaz -G "Visual Studio 17 2022" -A x64
 cmake --build Build/Pishtaz --config Release --target PishtazGame
 ```
 
@@ -30,13 +30,18 @@ Requirements: Visual Studio 2022 or newer with C++, CMake 3.26+, Vulkan SDK
 Controls: **W** accelerate, **S** brake/reverse, **A/D** steer, **Space** handbrake,
 **R** reset.
 
-## Android
+## Android APK
 
-Open `Pishtaz/Android` in Android Studio and build the Debug APK, or run:
+Open `Pishtaz/Android` in Android Studio or build from PowerShell:
 
 ```powershell
-./gradlew assembleDebug
+cd Pishtaz/Android
+.gradlew.bat assembleDebug
 ```
 
-The Android configuration targets ARM64 and requires Android SDK 36, NDK r28c
-or newer, CMake 3.26+, and Java 17.
+The first Android target is ARM64. It requires Android SDK 36, NDK 28.2.13676358,
+CMake 3.31.6, Java 17 and a Vulkan 1.2-capable device. The APK output is
+`app/build/outputs/apk/debug/app-debug.apk`.
+
+This branch contains the APK build configuration and CI workflow; an APK is not
+considered verified until the workflow or a physical-device build succeeds.

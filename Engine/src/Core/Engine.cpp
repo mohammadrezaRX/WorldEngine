@@ -28,6 +28,11 @@ InputEvent convertEvent(const platform::WindowEvent& source) noexcept {
     result.leftMouseButton = source.leftMouseButton;
     result.rightMouseButton = source.rightMouseButton;
     result.middleMouseButton = source.middleMouseButton;
+    result.touchX = source.touchX;
+    result.touchY = source.touchY;
+    result.touchPressure = source.touchPressure;
+    result.touchId = source.touchId;
+    result.fingerId = source.fingerId;
     return result;
 }
 } // namespace

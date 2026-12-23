@@ -4,7 +4,8 @@
 namespace yw {
 enum class InputEventType : std::uint8_t {
     None, Quit, FocusLost, KeyDown, KeyUp,
-    MouseButtonDown, MouseButtonUp, MouseMotion, MouseWheel
+    MouseButtonDown, MouseButtonUp, MouseMotion, MouseWheel,
+    TouchDown, TouchMotion, TouchUp
 };
 enum class KeyCode : std::uint8_t {
     Unknown, Space, R, G, B, W, A, S, D, Q, E, C,
@@ -24,5 +25,10 @@ struct InputEvent final {
     bool leftMouseButton = false;
     bool rightMouseButton = false;
     bool middleMouseButton = false;
+    float touchX = 0.0f;
+    float touchY = 0.0f;
+    float touchPressure = 0.0f;
+    std::int64_t touchId = 0;
+    std::int64_t fingerId = 0;
 };
 } // namespace yw

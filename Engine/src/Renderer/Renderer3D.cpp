@@ -88,15 +88,16 @@ struct alignas(16) SkyUniforms final {
 constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] std::vector<std::uint8_t> readBinaryFile(const std::string& path) {
-    std::ifstream stream(path, std::ios::binary | std::ios::ate);
-    if (!stream) return {};
+    std::size_t size = 0;
+    void* fileData = SDL_LoadFile(path.c_str(), &size);
+    if (fileData == nullptr || size == 0) {
+        if (fileData != nullptr) SDL_free(fileData);
+        return {};
+    }
 
-    const std::streamsize size = stream.tellg();
-    if (size <= 0) return {};
-    stream.seekg(0, std::ios::beg);
-
-    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-    if (!stream.read(reinterpret_cast<char*>(bytes.data()), size)) return {};
+    const auto* begin = static_cast<const std::uint8_t*>(fileData);
+    std::vector<std::uint8_t> bytes(begin, begin + size);
+    SDL_free(fileData);
     return bytes;
 }
 

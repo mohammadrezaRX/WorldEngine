@@ -131,6 +131,25 @@ bool Window::pollEvent(WindowEvent& event) {
         event.wheelY = nativeEvent.wheel.y;
         break;
 
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP: {
+        if (nativeEvent.type == SDL_EVENT_FINGER_DOWN) {
+            event.type = EventType::TouchDown;
+        } else if (nativeEvent.type == SDL_EVENT_FINGER_MOTION) {
+            event.type = EventType::TouchMotion;
+        } else {
+            event.type = EventType::TouchUp;
+        }
+        // SDL reports touch positions normalized to the window dimensions.
+        event.touchX = nativeEvent.tfinger.x;
+        event.touchY = nativeEvent.tfinger.y;
+        event.touchPressure = nativeEvent.tfinger.pressure;
+        event.touchId = static_cast<std::int64_t>(nativeEvent.tfinger.touchID);
+        event.fingerId = static_cast<std::int64_t>(nativeEvent.tfinger.fingerID);
+        break;
+    }
+
     default:
         event.type = EventType::None;
         break;
@@ -158,9 +177,15 @@ void Window::setTitle(const std::string& title) noexcept {
 }
 
 void Window::setRelativeMouseMode(bool enabled) noexcept {
+#if defined(__ANDROID__)
+    // Android provides direct touch coordinates; relative mouse capture is not
+    // part of the touchscreen interaction model.
+    (void)enabled;
+#else
     if (impl_ != nullptr && impl_->handle != nullptr) {
         (void)SDL_SetWindowRelativeMouseMode(impl_->handle, enabled);
     }
+#endif
 }
 
 void Window::destroy() noexcept {
