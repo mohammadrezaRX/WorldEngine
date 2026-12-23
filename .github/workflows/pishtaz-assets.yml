@@ -5,12 +5,18 @@ on:
     branches: [Pishtaz]
     paths:
       - 'Pishtaz/Tools/install-cc0-assets.ps1'
+      - 'Pishtaz/Tools/install-kenney-ui-pack.ps1'
       - 'Pishtaz/Assets/README.md'
       - '.github/workflows/pishtaz-assets.yml'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+# Prevent two asset jobs from racing while committing generated files to Pishtaz.
+concurrency:
+  group: pishtaz-cc0-asset-install
+  cancel-in-progress: false
 
 jobs:
   install-cc0-assets:
@@ -22,21 +28,59 @@ jobs:
         with:
           ref: Pishtaz
           lfs: true
+
       - name: Install ambientCG PBR maps
         shell: pwsh
         run: ./Pishtaz/Tools/install-cc0-assets.ps1
-      - name: Commit imported CC0 maps
+
+      - name: Commit ambientCG maps
         shell: pwsh
         run: |
           git lfs install
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add Pishtaz/Assets/Imported/Textures Pishtaz/Assets/Imported/UI
+          git add -- Pishtaz/Assets/Imported/Textures
           git diff --cached --quiet
-          if ($LASTEXITCODE -eq 0) {
-            Write-Host 'CC0 maps are already present; no commit is needed.'
-            exit 0
+          $diffExit = $LASTEXITCODE
+          if ($diffExit -eq 0) {
+            Write-Host 'ambientCG maps are already present; no commit is needed.'
           }
-          git commit -m 'Install CC0 road PBR texture maps'
-          git lfs push origin HEAD
-          git push origin HEAD:Pishtaz
+          elseif ($diffExit -eq 1) {
+            git commit -m 'Install CC0 road PBR texture maps'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit ambientCG maps.' }
+            git lfs push origin HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload ambientCG LFS objects.' }
+            git push origin HEAD:Pishtaz
+            if ($LASTEXITCODE -ne 0) { throw 'Could not push ambientCG maps to Pishtaz.' }
+          }
+          else {
+            throw "git diff failed with exit code $diffExit."
+          }
+
+      - name: Install Kenney UI Pack
+        shell: pwsh
+        run: ./Pishtaz/Tools/install-kenney-ui-pack.ps1
+
+      - name: Commit Kenney UI Pack
+        shell: pwsh
+        run: |
+          git lfs install
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- Pishtaz/Assets/Imported/UI
+          git diff --cached --quiet
+          $diffExit = $LASTEXITCODE
+          if ($diffExit -eq 0) {
+            Write-Host 'Kenney UI Pack is already present; no commit is needed.'
+          }
+          elseif ($diffExit -eq 1) {
+            git commit -m 'Install Kenney CC0 UI Pack'
+            if ($LASTEXITCODE -ne 0) { throw 'Could not commit Kenney UI Pack.' }
+            git lfs push origin HEAD
+            if ($LASTEXITCODE -ne 0) { throw 'Could not upload Kenney LFS objects.' }
+            git push origin HEAD:Pishtaz
+            if ($LASTEXITCODE -ne 0) { throw 'Could not push Kenney UI Pack to Pishtaz.' }
+          }
+          else {
+            throw "git diff failed with exit code $diffExit."
+          }
