@@ -37,19 +37,34 @@ android {
     sourceSets {
         main {
             java.srcDirs = ["../../../AndroidTemplate/app/src/main/java"]
-            assets.srcDirs = ["src/main/assets", "../../../Assets"]
+            // Pishtaz currently generates its scene procedurally and needs only
+            // the SPIR-V files copied here by the native CMake build.
+            // Do not package the engine-wide Assets tree (high-res source textures,
+            // authoring files and unrelated particle packs).
+            assets.srcDirs = ["src/main/assets"]
         }
     }
 
     buildTypes {
-        debug { debuggable true }
-        release { minifyEnabled false }
+        debug {
+            debuggable true
+        }
+        release {
+            debuggable false
+            minifyEnabled false
+            ndk {
+                debugSymbolLevel "none"
+            }
+        }
     }
 
     packaging {
-        jniLibs { useLegacyPackaging = true }
+        jniLibs {
+            // Let APK packaging compress native libraries rather than storing
+            // every shared object uncompressed in the APK.
+            useLegacyPackaging = false
+        }
     }
-
 }
 
 androidComponents {
