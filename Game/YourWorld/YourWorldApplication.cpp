@@ -860,10 +860,12 @@ public:
             if (axis.lengthSquared() <= 1.0e-8f) axis = {1.0f, 0.0f, 0.0f};
             const std::size_t addCount = std::min<std::size_t>(
                 4U, branchBudget - branchCount);
-            if (addSandSupportNodes(hottest->position, addCount, axis)) {
+            const Vec3 hotspotPosition = hottest->position;
+            const float hotspotActivity = hottest->activity;
+            if (addSandSupportNodes(hotspotPosition, addCount, axis)) {
                 std::cout << "[BPS] Adaptive local branching"
                           << " | branch count=" << sandBps.branchCount()
-                          << " | local activity=" << hottest->activity
+                          << " | local activity=" << hotspotActivity
                           << "\n";
             }
         }
