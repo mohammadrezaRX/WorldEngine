@@ -202,7 +202,7 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
                 imported.mesh.vertices[a].position;
             const yw::Vec3 edgeB = imported.mesh.vertices[c].position -
                 imported.mesh.vertices[a].position;
-            const yw::Vec3 face = edgeA.cross(edgeB);
+            const yw::Vec3 face = yw::cross(edgeA, edgeB);
             accumulated[a] += face;
             accumulated[b] += face;
             accumulated[c] += face;
@@ -244,42 +244,36 @@ bool loadGlbModel(
     error.clear();
 
     std::size_t fileSize = 0;
-    void* fileData = SDL_LoadFile(path.c_str(), &fileSize);
+    std::unique_ptr<void, decltype(&SDL_free)> fileData(
+        SDL_LoadFile(path.c_str(), &fileSize), &SDL_free);
     if (fileData == nullptr || fileSize < 20) {
-        if (fileData != nullptr) SDL_free(fileData);
         error = "Could not read GLB file: " + path;
         return false;
     }
 
     cgltf_options options{};
     cgltf_data* rawData = nullptr;
-    const cgltf_result parsed = cgltf_parse(&options, fileData, fileSize, &rawData);
+    const cgltf_result parsed = cgltf_parse(&options, fileData.get(), fileSize, &rawData);
     CgltfPtr data(rawData);
     if (parsed != cgltf_result_success || data == nullptr ||
         data->file_type != cgltf_file_type_glb) {
-        SDL_free(fileData);
         error = "File is not a valid binary glTF 2.0 model: " + path;
         return false;
     }
 
     const cgltf_result buffers = cgltf_load_buffers(&options, data.get(), path.c_str());
     if (buffers != cgltf_result_success) {
-        SDL_free(fileData);
         error = "Could not load GLB binary buffers: " + path;
         return false;
     }
 
-    if (!decodeMeshoptViews(*data, error)) {
-        SDL_free(fileData);
-        return false;
-    }
+    if (!decodeMeshoptViews(*data, error)) return false;
 
     bool foundSceneNode = false;
     if (data->scene != nullptr) {
         for (cgltf_size i = 0; i < data->scene->nodes_count; ++i) {
             foundSceneNode = true;
             if (!appendNode(data->scene->nodes[i], output, error)) {
-                SDL_free(fileData);
                 output.clear();
                 return false;
             }
@@ -289,7 +283,6 @@ bool loadGlbModel(
             if (data->nodes[i].parent == nullptr) {
                 foundSceneNode = true;
                 if (!appendNode(&data->nodes[i], output, error)) {
-                    SDL_free(fileData);
                     output.clear();
                     return false;
                 }
@@ -304,7 +297,6 @@ bool loadGlbModel(
         for (cgltf_size i = 0; i < data->meshes_count; ++i) {
             for (cgltf_size p = 0; p < data->meshes[i].primitives_count; ++p) {
                 if (!appendPrimitive(data->meshes[i].primitives[p], identity, output, error)) {
-                    SDL_free(fileData);
                     output.clear();
                     return false;
                 }
@@ -312,7 +304,6 @@ bool loadGlbModel(
         }
     }
 
-    SDL_free(fileData);
     if (output.empty()) {
         error = "GLB contains no supported triangle meshes: " + path;
         return false;
