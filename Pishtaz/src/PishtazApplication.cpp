@@ -220,7 +220,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     }
 
     yw::Transform3D chassisTransform;
-    chassisTransform.position = {0.0f, 0.66f, 0.0f};
+    chassisTransform.position = {0.0f, 0.74f, 0.0f};
     auto& chassis = physicsWorld_.createObject(
         "Pishtaz Vehicle Chassis", cubeMesh_, chassisTransform,
         material({0.78f, 0.055f, 0.035f}, 0.30f, 0.28f));
@@ -262,7 +262,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
 }
 
 void PishtazApplication::resetCar() noexcept {
-    carPosition_ = {0.0f, 0.66f, 0.0f};
+    carPosition_ = {0.0f, 0.74f, 0.0f};
     carYaw_ = 0.0f;
     speedMetersPerSecond_ = 0.0f;
     steering_ = 0.0f;
