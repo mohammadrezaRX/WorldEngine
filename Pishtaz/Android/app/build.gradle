@@ -50,6 +50,9 @@ android {
             debuggable true
         }
         release {
+            // Use the automatically generated debug keystore for installable CI/test builds.
+            // Replace this with the project's private release keystore before store publication.
+            signingConfig signingConfigs.debug
             debuggable false
             minifyEnabled false
             ndk {
