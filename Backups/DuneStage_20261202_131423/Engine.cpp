@@ -1,0 +1,784 @@
+#include "YourWorld/Core/Engine.hpp"
+#include "YourWorld/Core/Application.hpp"
+
+#include "Platform/Window.hpp"
+#include "YourWorld/Physics/PhysicsWorld3D.hpp"
+#include "YourWorld/Sand/SandWorld.hpp"
+#include "YourWorld/Renderer/Material3D.hpp"
+#include "YourWorld/Renderer/Mesh3D.hpp"
+#include "YourWorld/Renderer/Renderer3D.hpp"
+#include "YourWorld/World/World3D.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <fstream>
+#include <limits>
+#include <thread>
+#include <vector>
+
+namespace yw {
+namespace {
+using Clock = std::chrono::steady_clock;
+
+constexpr int windowWidth = 1280;
+constexpr int windowHeight = 720;
+constexpr float fixedPhysicsStep = 1.0f / 60.0f;
+constexpr float cameraMouseSensitivity = 0.0024f;
+constexpr float targetFrameSeconds = 1.0f / 60.0f;
+// Place the game sun in the initial camera's forward sky so it is clearly visible.
+constexpr Vec3 sceneSunDirection{0.12f, 0.22f, -0.968f};
+}
+
+class Engine::Impl final {
+public:
+    platform::Window window;
+    renderer::Renderer3D renderer;
+    PhysicsWorld3D physics;
+
+    struct DustParticle final {
+        Vec3 position{};
+        Vec3 velocity{};
+        float age = 0.0f;
+        float lifetime = 3.0f;
+        float size = 0.018f;
+        float seed = 0.0f;
+    };
+    World3D world;
+    sand::SandWorld sandWorld;
+    std::vector<sand::SandVisualParticle> sandVisualParticles;
+    std::vector<renderer::SandRenderInstance> sandRenderInstances;
+    std::vector<renderer::MeshVertex3D> sandSurfaceVertices;
+    std::vector<DustParticle> dustParticles;
+    float dustSpawnAccumulator = 0.0f;
+    std::uint32_t dustRandomState = 0xA341316CU;
+    sand::SandToolState tool;
+    renderer::Camera3D camera;
+
+    int selectedTool = 0;
+    bool leftDragging = false;
+    float toolYaw = 0.0f;
+    float sandMetricsTimer = 0.0f;
+    float skyTimeSeconds = 0.0f;
+
+    renderer::MeshHandle cubeMesh = 0;
+    renderer::MeshHandle sphereMesh = 0;
+    renderer::MeshHandle planeMesh = 0;
+
+    bool initialized = false;
+    bool running = false;
+    bool simulationPaused = false;
+    bool gravityEnabled = true;
+
+    // First-person free-fly camera input state.
+    bool cameraLookActive = false;
+    bool moveForward = false;
+    bool moveBackward = false;
+    bool moveLeft = false;
+    bool moveRight = false;
+    bool moveUp = false;
+    bool moveDown = false;
+    bool moveFast = false;
+    bool moveSlow = false;
+    float cameraYaw = 0.0f;
+    float cameraPitch = -0.18f;
+    float cameraMoveSpeed = 14.0f;
+    float physicsAccumulator = 0.0f;
+
+    std::size_t grainCount = 0;
+
+    [[nodiscard]] Vec3 cameraForward() const noexcept {
+        const float cp = std::cos(cameraPitch);
+        return Vec3{
+            std::sin(cameraYaw) * cp,
+            std::sin(cameraPitch),
+            -std::cos(cameraYaw) * cp
+        }.normalized();
+    }
+
+    [[nodiscard]] Vec3 cameraRight() const noexcept {
+        // Build the horizontal right axis from yaw only. This remains stable
+        // near the upper/lower pitch limits and prevents camera roll/flips.
+        return Vec3{std::cos(cameraYaw), 0.0f, std::sin(cameraYaw)};
+    }
+
+    void updateCamera() noexcept {
+        constexpr float pitchLimit = 1.48352986f; // 85 degrees; avoid the vertical look singularity
+        cameraPitch = std::clamp(cameraPitch, -pitchLimit, pitchLimit);
+        const Vec3 forward = cameraForward();
+        camera.target = camera.position + forward;
+        camera.up = {0.0f, 1.0f, 0.0f};
+        camera.verticalFovRadians = 1.30899694f; // 75 degrees, open-world default
+        camera.nearPlane = 0.05f;
+        camera.farPlane = 3000.0f;
+
+        int width = 0;
+        int height = 0;
+        window.getSize(width, height);
+        if (width > 0 && height > 0) {
+            camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+        }
+    }
+
+    void setCameraCapture(bool enabled) noexcept {
+        cameraLookActive = enabled;
+        window.setRelativeMouseMode(enabled);
+        if (!enabled) {
+            moveForward = moveBackward = moveLeft = moveRight = false;
+            moveUp = moveDown = moveFast = moveSlow = false;
+        }
+    }
+
+    void resetCamera() noexcept {
+        camera.position = {0.0f, 5.0f, 18.0f};
+        cameraYaw = 0.0f;
+        cameraPitch = 0.10f;
+        cameraMoveSpeed = 14.0f;
+        updateCamera();
+    }
+
+    void updateCameraMovement(float deltaTime) noexcept {
+        if (!cameraLookActive || deltaTime <= 0.0f) return;
+        const Vec3 forward = cameraForward();
+        const Vec3 right = cameraRight();
+        Vec3 movement{};
+        if (moveForward) movement += forward;
+        if (moveBackward) movement -= forward;
+        if (moveRight) movement += right;
+        if (moveLeft) movement -= right;
+        if (moveUp) movement.y += 1.0f;
+        if (moveDown) movement.y -= 1.0f;
+
+        const float magnitudeSquared = movement.lengthSquared();
+        if (magnitudeSquared <= 1.0e-8f) return;
+
+        float speed = cameraMoveSpeed;
+        if (moveFast) speed *= 4.0f;
+        if (moveSlow) speed *= 0.25f;
+        movement *= 1.0f / std::sqrt(magnitudeSquared);
+        camera.position += movement * (speed * deltaTime);
+        updateCamera();
+    }
+
+    void setMovementKey(platform::KeyCode key, bool pressed) noexcept {
+        switch (key) {
+        case platform::KeyCode::W: moveForward = pressed; break;
+        case platform::KeyCode::S: moveBackward = pressed; break;
+        case platform::KeyCode::A: moveLeft = pressed; break;
+        case platform::KeyCode::D: moveRight = pressed; break;
+        case platform::KeyCode::E:
+        case platform::KeyCode::Space: moveUp = pressed; break;
+        case platform::KeyCode::Q:
+        case platform::KeyCode::C: moveDown = pressed; break;
+        case platform::KeyCode::Shift: moveFast = pressed; break;
+        case platform::KeyCode::Control: moveSlow = pressed; break;
+        default: break;
+        }
+    }
+
+    [[nodiscard]] Vec3 screenToSandPoint(float mouseX, float mouseY) const noexcept {
+        int width = 0;
+        int height = 0;
+        window.getSize(width, height);
+        if (width <= 0 || height <= 0) return {tool.position.x, 0.0f, tool.position.z};
+
+        const float ndcX = (mouseX / static_cast<float>(width)) * 2.0f - 1.0f;
+        const float ndcY = 1.0f - (mouseY / static_cast<float>(height)) * 2.0f;
+        const Vec3 forward = (camera.target - camera.position).normalized();
+        const Vec3 worldUp{0.0f, 1.0f, 0.0f};
+        const Vec3 right = cross(forward, worldUp).normalized();
+        const Vec3 up = cross(right, forward).normalized();
+        const float tangent = std::tan(camera.verticalFovRadians * 0.5f);
+        const float aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+        const Vec3 direction = (forward +
+            right * (ndcX * tangent * aspectRatio) +
+            up * (ndcY * tangent)).normalized();
+
+        // First intersect the visible DEM grain surface, then fall back to the
+        // level y=0 platform. This keeps shovel/tamper interaction on top of dunes.
+        float nearestDistance = std::numeric_limits<float>::max();
+        Vec3 hitPoint{tool.position.x, 0.0f, tool.position.z};
+        bool hasHit = false;
+
+        if (direction.y < -1.0e-4f) {
+            const float floorDistance = -camera.position.y / direction.y;
+            if (floorDistance > 0.0f) {
+                nearestDistance = floorDistance;
+                hitPoint = camera.position + direction * floorDistance;
+                hasHit = true;
+            }
+        }
+
+        for (const sand::SandParticle& particle : sandWorld.particles()) {
+            const Vec3 originToCenter = camera.position - particle.position;
+            const float b = dot(originToCenter, direction);
+            const float boundRadius = particle.radius * std::max({
+                particle.shapeScale.x, particle.shapeScale.y, particle.shapeScale.z});
+            const float c = originToCenter.lengthSquared() - boundRadius * boundRadius;
+            const float discriminant = b * b - c;
+            if (discriminant < 0.0f) continue;
+            const float root = std::sqrt(discriminant);
+            float hitDistance = -b - root;
+            if (hitDistance <= 0.0f) hitDistance = -b + root;
+            if (hitDistance > 0.0f && hitDistance < nearestDistance) {
+                nearestDistance = hitDistance;
+                hitPoint = camera.position + direction * hitDistance;
+                hasHit = true;
+            }
+        }
+
+        if (!hasHit) return {tool.position.x, 0.0f, tool.position.z};
+        hitPoint.x = std::clamp(hitPoint.x, -13.7f, 13.7f);
+        hitPoint.z = std::clamp(hitPoint.z, -13.7f, 13.7f);
+        return hitPoint;
+    }
+
+    [[nodiscard]] GameObject3D& createBoxObject(
+        const std::string& name,
+        Vec3 position,
+        Vec3 scale,
+        renderer::Material3D material,
+        bool isStatic = false) {
+        Transform3D transform;
+        transform.position = position;
+        transform.scale = scale;
+
+        GameObject3D& object = world.createObject(
+            name, cubeMesh, transform, material);
+        object.collider = Collider3D::makeBox({0.5f, 0.5f, 0.5f});
+        object.body.isStatic = isStatic;
+        object.body.mass = isStatic ? 0.0f : 1.0f;
+        object.body.friction = 0.72f;
+        object.body.restitution = 0.08f;
+        if (!physics.createBody(object)) {
+            std::cerr << "[Scene3D] Failed to create rigid body for " << name << ".\n";
+        }
+        return object;
+    }
+
+    [[nodiscard]] GameObject3D& createSphereObject(
+        const std::string& name,
+        Vec3 position,
+        Vec3 scale,
+        renderer::Material3D material,
+        float mass = 1.0f,
+        float radius = 0.5f) {
+        Transform3D transform;
+        transform.position = position;
+        transform.scale = scale;
+
+        GameObject3D& object = world.createObject(
+            name, sphereMesh, transform, material);
+        object.collider = Collider3D::makeSphere(radius);
+        object.body.mass = mass;
+        object.body.friction = 0.62f;
+        object.body.restitution = 0.16f;
+        if (!physics.createBody(object)) {
+            std::cerr << "[Scene3D] Failed to create rigid body for " << name << ".\n";
+        }
+        return object;
+    }
+
+    void createGranularPile() {
+        // First 3D granular prototype: individual spherical grains collide in full 3D via Jolt.
+        constexpr int countX = 4;
+        constexpr int countY = 4;
+        constexpr int countZ = 4;
+        constexpr float radius = 0.105f;
+        constexpr float spacing = 0.205f;
+
+        for (int layer = 0; layer < countY; ++layer) {
+            for (int z = 0; z < countZ; ++z) {
+                for (int x = 0; x < countX; ++x) {
+                    const float stagger = (layer % 2 == 0) ? 0.0f : spacing * 0.5f;
+                    const Vec3 position{
+                        -0.34f + static_cast<float>(x) * spacing + stagger,
+                        -0.55f + static_cast<float>(layer) * spacing,
+                        2.45f + static_cast<float>(z) * spacing
+                    };
+
+                    const float shade = static_cast<float>((x + 2 * z + layer) % 4) * 0.025f;
+                    renderer::Material3D sandMaterial;
+                    sandMaterial.baseColor = {
+                        0.72f + shade, 0.49f + shade, 0.25f + shade * 0.5f
+                    };
+                    sandMaterial.roughness = 0.94f;
+                    sandMaterial.metallic = 0.0f;
+
+                    (void)createSphereObject(
+                        "Sand Grain " + std::to_string(grainCount + 1),
+                        position,
+                        {radius / 0.5f, radius / 0.5f, radius / 0.5f},
+                        sandMaterial,
+                        0.025f,
+                        0.5f);
+                    ++grainCount;
+                }
+            }
+        }
+    }
+
+    [[nodiscard]] float dustRandom01() noexcept {
+        dustRandomState ^= dustRandomState << 13U;
+        dustRandomState ^= dustRandomState >> 17U;
+        dustRandomState ^= dustRandomState << 5U;
+        return static_cast<float>(dustRandomState & 0x00FFFFFFU) / 16777215.0f;
+    }
+
+    void emitDustParticle() {
+        if (dustParticles.size() >= 220U) return;
+        DustParticle dust;
+        const float angle = dustRandom01() * 6.28318530718f;
+        const float radius = std::sqrt(dustRandom01()) * 1.05f;
+        dust.position = {
+            std::cos(angle) * radius,
+            0.0f,
+            std::sin(angle) * radius
+        };
+        float localSurface = 0.0f;
+        for (const sand::SandParticle& grain : sandWorld.particles()) {
+            const float rx = std::max(0.025f, grain.radius * grain.shapeScale.x);
+            const float rz = std::max(0.025f, grain.radius * grain.shapeScale.z);
+            const float dx = (dust.position.x - grain.position.x) / rx;
+            const float dz = (dust.position.z - grain.position.z) / rz;
+            const float radial2 = dx * dx + dz * dz;
+            if (radial2 <= 1.0f) {
+                const float top = grain.position.y + grain.radius * grain.shapeScale.y *
+                    std::sqrt(std::max(0.0f, 1.0f - radial2));
+                localSurface = std::max(localSurface, top);
+            }
+        }
+        dust.position.y = localSurface + 0.035f + dustRandom01() * 0.32f;
+        const Vec3 wind = sandWorld.wind().enabled
+            ? sandWorld.wind().direction * (0.18f + sandWorld.wind().speed * 0.055f)
+            : Vec3{};
+        dust.velocity = wind + Vec3{
+            (dustRandom01() - 0.5f) * 0.16f,
+            0.10f + dustRandom01() * 0.20f,
+            (dustRandom01() - 0.5f) * 0.16f
+        };
+        dust.lifetime = 2.8f + dustRandom01() * 3.2f;
+        dust.size = 0.012f + dustRandom01() * 0.014f;
+        dust.seed = dustRandom01();
+        dustParticles.push_back(dust);
+    }
+
+    void updateDust(float dt) {
+        dustSpawnAccumulator += dt * (sandWorld.wind().enabled ? 22.0f : 8.0f);
+        if (tool.active) dustSpawnAccumulator += dt * 30.0f;
+        while (dustSpawnAccumulator >= 1.0f) {
+            emitDustParticle();
+            dustSpawnAccumulator -= 1.0f;
+        }
+        for (DustParticle& dust : dustParticles) {
+            dust.age += dt;
+            const Vec3 wind = sandWorld.wind().enabled
+                ? sandWorld.wind().direction * (0.30f + sandWorld.wind().speed * 0.075f)
+                : Vec3{};
+            const float flutter = std::sin(dust.age * 3.1f + dust.seed * 17.0f);
+            dust.velocity += (wind + Vec3{flutter * 0.018f, 0.025f, -flutter * 0.013f}) * dt;
+            dust.velocity *= std::exp(-0.18f * dt);
+            dust.position += dust.velocity * dt;
+        }
+        dustParticles.erase(std::remove_if(dustParticles.begin(), dustParticles.end(),
+            [](const DustParticle& dust) {
+                return dust.age >= dust.lifetime || dust.position.y > 2.8f ||
+                    std::abs(dust.position.x) > 2.2f || std::abs(dust.position.z) > 2.2f;
+            }), dustParticles.end());
+
+        sandRenderInstances.clear();
+        sandRenderInstances.reserve(dustParticles.size());
+        for (const DustParticle& dust : dustParticles) {
+            const float fade = std::clamp(1.0f - dust.age / dust.lifetime, 0.0f, 1.0f);
+            const float diameter = dust.size * (0.45f + 0.55f * fade) * 2.0f;
+            renderer::SandRenderInstance instance;
+            instance.position = dust.position;
+            instance.scale = {diameter, diameter * 0.82f, diameter};
+            instance.tint = {0.72f + dust.seed * 0.12f, 0.68f + dust.seed * 0.10f, 0.58f + dust.seed * 0.08f};
+            instance.textureScale = 1.0f;
+            instance.rotationSeed = dust.seed;
+            sandRenderInstances.push_back(instance);
+        }
+        (void)renderer.updateSandInstances(sandRenderInstances);
+    }
+
+    void rebuildSandSurface() {
+        constexpr int gridSize = 80;
+        constexpr float minX = -1.60f;
+        constexpr float minZ = -1.60f;
+        constexpr float extent = 3.20f;
+        constexpr float step = extent / static_cast<float>(gridSize - 1);
+        std::vector<float> heights(static_cast<std::size_t>(gridSize * gridSize), 0.0f);
+        for (const sand::SandParticle& particle : sandWorld.particles()) {
+            const float rx = std::max(0.025f, particle.radius * particle.shapeScale.x);
+            const float rz = std::max(0.025f, particle.radius * particle.shapeScale.z);
+            const float ry = particle.radius * particle.shapeScale.y;
+            const int x0 = std::clamp(static_cast<int>(std::floor((particle.position.x - rx - minX) / step)), 0, gridSize - 1);
+            const int x1 = std::clamp(static_cast<int>(std::ceil((particle.position.x + rx - minX) / step)), 0, gridSize - 1);
+            const int z0 = std::clamp(static_cast<int>(std::floor((particle.position.z - rz - minZ) / step)), 0, gridSize - 1);
+            const int z1 = std::clamp(static_cast<int>(std::ceil((particle.position.z + rz - minZ) / step)), 0, gridSize - 1);
+            for (int z = z0; z <= z1; ++z) {
+                const float wz = minZ + static_cast<float>(z) * step;
+                for (int x = x0; x <= x1; ++x) {
+                    const float wx = minX + static_cast<float>(x) * step;
+                    const float dx = (wx - particle.position.x) / rx;
+                    const float dz = (wz - particle.position.z) / rz;
+                    const float radial2 = dx * dx + dz * dz;
+                    if (radial2 > 1.0f) continue;
+                    const float top = particle.position.y + ry * std::sqrt(std::max(0.0f, 1.0f - radial2));
+                    float& height = heights[static_cast<std::size_t>(z * gridSize + x)];
+                    height = std::max(height, top);
+                }
+            }
+        }
+
+        std::vector<float> smooth = heights;
+        for (int z = 1; z < gridSize - 1; ++z) {
+            for (int x = 1; x < gridSize - 1; ++x) {
+                const std::size_t i = static_cast<std::size_t>(z * gridSize + x);
+                smooth[i] = (heights[i] * 4.0f +
+                    heights[i - 1] * 2.0f + heights[i + 1] * 2.0f +
+                    heights[i - gridSize] * 2.0f + heights[i + gridSize] * 2.0f +
+                    heights[i - gridSize - 1] + heights[i - gridSize + 1] +
+                    heights[i + gridSize - 1] + heights[i + gridSize + 1]) / 16.0f;
+            }
+        }
+        sandSurfaceVertices.clear();
+        sandSurfaceVertices.reserve(79U * 79U * 6U);
+        const auto vertexAt = [&](int x, int z) {
+            const std::size_t i = static_cast<std::size_t>(z * gridSize + x);
+            const float left = smooth[static_cast<std::size_t>(z * gridSize + std::max(0, x - 1))];
+            const float right = smooth[static_cast<std::size_t>(z * gridSize + std::min(gridSize - 1, x + 1))];
+            const float back = smooth[static_cast<std::size_t>(std::max(0, z - 1) * gridSize + x)];
+            const float front = smooth[static_cast<std::size_t>(std::min(gridSize - 1, z + 1) * gridSize + x)];
+            const Vec3 normal = Vec3{-(right - left) / (2.0f * step), 1.0f, -(front - back) / (2.0f * step)}.normalized();
+            const float px = minX + static_cast<float>(x) * step;
+            const float pz = minZ + static_cast<float>(z) * step;
+            return renderer::MeshVertex3D{{px, smooth[i], pz}, normal, {px * 5.0f, pz * 5.0f}};
+        };
+        for (int z = 0; z < gridSize - 1; ++z) {
+            for (int x = 0; x < gridSize - 1; ++x) {
+                const std::size_t i = static_cast<std::size_t>(z * gridSize + x);
+                const float maximum = std::max({smooth[i], smooth[i + 1], smooth[i + gridSize], smooth[i + gridSize + 1]});
+                if (maximum < 0.018f) continue;
+                const auto a = vertexAt(x, z);
+                const auto b = vertexAt(x, z + 1);
+                const auto c = vertexAt(x + 1, z);
+                const auto d = vertexAt(x + 1, z + 1);
+                sandSurfaceVertices.insert(sandSurfaceVertices.end(), {a, b, c, c, b, d});
+            }
+        }
+        if (!sandSurfaceVertices.empty()) (void)renderer.updateSandSurface(sandSurfaceVertices);
+    }
+
+    [[nodiscard]] bool createDemoScene() {
+        // Ground-only stage: the DEM, dust, tools, and camera controls remain in
+        // the project, but are deliberately inactive in this scene.
+        physics.removeAllBodies();
+        world.clear();
+        physicsAccumulator = 0.0f;
+
+        cubeMesh = renderer.createMesh(renderer::Mesh3D::makeCube());
+        planeMesh = renderer.createMesh(renderer::Mesh3D::makePlane());
+        if (cubeMesh == 0 || planeMesh == 0) {
+            std::cerr << "[Ground] Could not upload the ground meshes.\n";
+            return false;
+        }
+
+#ifndef YW_ASSET_DIR
+#define YW_ASSET_DIR "Assets"
+#endif
+        const std::string sandAssetDirectory =
+            std::string(YW_ASSET_DIR) + "/Materials/Sand";
+        if (!renderer.createSandResources(sandAssetDirectory)) {
+            std::cerr << "[Ground] Existing PBR sand/ground texture resources failed to load.\n";
+            return false;
+        }
+
+        physics.setGravity({0.0f, -9.81f, 0.0f});
+
+        // Invisible Jolt collider: 80 x 1 x 80, with its top exactly at y=0.
+        Transform3D colliderTransform;
+        colliderTransform.position = {0.0f, -0.5f, 0.0f};
+        colliderTransform.scale = {80.0f, 1.0f, 80.0f};
+        GameObject3D& groundCollider = world.createObject(
+            "Ground Collider", cubeMesh, colliderTransform);
+        groundCollider.collider = Collider3D::makeBox({0.5f, 0.5f, 0.5f});
+        groundCollider.body.isStatic = true;
+        groundCollider.body.friction = 0.90f;
+        groundCollider.body.restitution = 0.0f;
+        groundCollider.visible = false;
+        if (!physics.createBody(groundCollider)) {
+            std::cerr << "[Ground] Failed to create the static physics floor.\n";
+            return false;
+        }
+
+        resetCamera();
+        setCameraCapture(true);
+        std::cout << "[Ground] Flat 80 x 80 plane at y=0.\n";
+        std::cout << "[Ground] Static Jolt collider active; top surface is exactly y=0.\n";
+        std::cout << "[Camera] Free-fly FPS camera enabled; crosshair HUD active.\n";
+        std::cout << "[Camera] WASD move | Mouse look | Space/E up | Q/C down | Shift boost | Ctrl precision.\n";
+        std::cout << "[Camera] Tab capture/release | Esc release | Wheel speed | [ ] speed fine-tune | R reset.\n";
+        std::cout << "[Scene] Sand DEM, dust, and tools remain inactive.\n";
+        return true;
+    }
+
+    void handleEvent(const platform::WindowEvent& event) {
+        if (event.type == platform::EventType::Quit) {
+            setCameraCapture(false);
+            running = false;
+            return;
+        }
+        if (event.type == platform::EventType::FocusLost) {
+            setCameraCapture(false);
+            return;
+        }
+
+        if (event.type == platform::EventType::KeyDown ||
+            event.type == platform::EventType::KeyUp) {
+            const bool pressed = event.type == platform::EventType::KeyDown;
+            setMovementKey(event.key, pressed);
+            if (!pressed || event.repeat) return;
+
+            switch (event.key) {
+            case platform::KeyCode::Escape:
+                setCameraCapture(false);
+                break;
+            case platform::KeyCode::Tab:
+                setCameraCapture(!cameraLookActive);
+                break;
+            case platform::KeyCode::R:
+                resetCamera();
+                break;
+            case platform::KeyCode::LeftBracket:
+                cameraMoveSpeed = std::max(2.0f, cameraMoveSpeed / 1.25f);
+                std::cout << "[Camera] Move speed: " << cameraMoveSpeed << " m/s\n";
+                break;
+            case platform::KeyCode::RightBracket:
+                cameraMoveSpeed = std::min(200.0f, cameraMoveSpeed * 1.25f);
+                std::cout << "[Camera] Move speed: " << cameraMoveSpeed << " m/s\n";
+                break;
+            default:
+                break;
+            }
+            return;
+        }
+
+        if (event.type == platform::EventType::MouseMotion && cameraLookActive) {
+            cameraYaw += event.mouseDeltaX * cameraMouseSensitivity;
+            cameraPitch -= event.mouseDeltaY * cameraMouseSensitivity;
+            cameraYaw = std::remainder(cameraYaw, 6.28318530718f);
+            updateCamera();
+            return;
+        }
+
+        if (event.type == platform::EventType::MouseWheel) {
+            cameraMoveSpeed = std::clamp(
+                cameraMoveSpeed * std::exp(event.wheelY * 0.12f), 2.0f, 200.0f);
+            std::cout << "[Camera] Move speed: " << cameraMoveSpeed << " m/s\n";
+        }
+    }
+
+    void update(float deltaTime) {
+        const float safeDelta = std::clamp(deltaTime, 0.0f, 0.05f);
+        skyTimeSeconds += safeDelta;
+        updateCameraMovement(safeDelta);
+        if (simulationPaused) return;
+        physicsAccumulator += safeDelta;
+
+        // Fixed-step Jolt updates prevent frame-rate-dependent contact instability.
+        int substeps = 0;
+        while (physicsAccumulator >= fixedPhysicsStep && substeps < 4) {
+            physics.step(world, fixedPhysicsStep, 1);
+            physicsAccumulator -= fixedPhysicsStep;
+            ++substeps;
+        }
+        if (substeps == 4) {
+            physicsAccumulator = std::min(physicsAccumulator, fixedPhysicsStep);
+        }
+    }
+
+    void renderWorld() {
+        if (planeMesh == 0) return;
+
+        // Draw the procedural atmosphere first, then the existing textured PBR ground.
+        // Both use the same fixed sun direction for consistent illumination.
+        renderer.drawSky(skyTimeSeconds, sceneSunDirection);
+        renderer.drawSandGround();
+
+        // Render ordinary world objects above the ground. The invisible collider
+        // is deliberately excluded; it exists only for physical contact.
+        for (const GameObject3D& object : world.objects()) {
+            if (!object.visible || object.mesh == 0) continue;
+            renderer.drawMesh(object.mesh, object.transform, object.material);
+        }
+
+        // Screen-locked four-segment crosshair, rendered through the HUD pipeline
+        // so world depth never hides it.
+        if (cameraLookActive && cubeMesh != 0) {
+            const Vec3 forward = cameraForward();
+            const Vec3 right = cameraRight();
+            const Vec3 up = cross(right, forward).normalized();
+            constexpr float reticleDistance = 1.5f;
+            const Vec3 center = camera.position + forward * reticleDistance;
+            const Vec3 reticleRotation{cameraPitch, -cameraYaw, 0.0f};
+
+            int viewportWidth = 0;
+            int viewportHeight = 0;
+            window.getSize(viewportWidth, viewportHeight);
+            if (viewportHeight > 0) {
+                const float worldPerPixel =
+                    (2.0f * reticleDistance * std::tan(camera.verticalFovRadians * 0.5f)) /
+                    static_cast<float>(viewportHeight);
+
+                const auto drawReticleSet = [&](float armPixels, float gapPixels,
+                    float thicknessPixels, float depthPixels,
+                    const renderer::Material3D& material) {
+                    const float arm = armPixels * worldPerPixel;
+                    const float gap = gapPixels * worldPerPixel;
+                    const float thickness = thicknessPixels * worldPerPixel;
+                    const float offset = gap * 0.5f + arm * 0.5f;
+                    const float depth = depthPixels * worldPerPixel;
+
+                    const auto drawBar = [&](const Vec3& position, bool horizontal) {
+                        Transform3D bar;
+                        bar.position = position;
+                        bar.rotation = reticleRotation;
+                        bar.scale = horizontal
+                            ? Vec3{arm, thickness, depth}
+                            : Vec3{thickness, arm, depth};
+                        renderer.drawMeshOverlay(cubeMesh, bar, material);
+                    };
+
+                    drawBar(center + right * offset, true);
+                    drawBar(center - right * offset, true);
+                    drawBar(center + up * offset, false);
+                    drawBar(center - up * offset, false);
+                };
+
+                renderer::Material3D outline;
+                outline.baseColor = {0.015f, 0.018f, 0.022f};
+                outline.roughness = 1.0f;
+                renderer::Material3D core;
+                core.baseColor = {0.96f, 0.97f, 1.0f};
+                core.roughness = 1.0f;
+
+                drawReticleSet(10.0f, 4.0f, 3.2f, 2.4f, outline);
+                drawReticleSet(7.0f, 5.0f, 1.25f, 1.1f, core);
+            }
+        }
+    }
+    int runLoop(Application* application) {
+        if (!initialized) {
+            std::cerr << "[Core] Cannot run: engine is not initialized.\n";
+            return 1;
+        }
+
+        if (application != nullptr) application->onStart();
+        running = true;
+        auto previousTime = Clock::now();
+
+        while (running) {
+            const auto frameStart = Clock::now();
+            const auto now = frameStart;
+            const float deltaTime = std::clamp(
+                std::chrono::duration<float>(now - previousTime).count(), 0.0f, 0.1f);
+            previousTime = now;
+
+            platform::WindowEvent event;
+            while (window.pollEvent(event)) handleEvent(event);
+            if (!running) break;
+            if (application != nullptr) application->onUpdate(deltaTime);
+            else update(deltaTime);
+            renderer.beginFrame({16, 21, 30, 255});
+            renderer.setCamera(camera);
+            if (application != nullptr) application->onRender(renderer);
+            else renderWorld();
+            renderer.endFrame();
+
+            const auto frameWork = Clock::now() - frameStart;
+            const auto frameBudget = std::chrono::duration<double>(targetFrameSeconds);
+            if (!renderer.isVSyncEnabled() && frameWork < frameBudget) {
+                std::this_thread::sleep_for(frameBudget - frameWork);
+            }
+        }
+
+        if (application != nullptr) application->onShutdown();
+        std::cout << "[Core] 3D render loop stopped.\n";
+        return 0;
+    }
+};
+
+Engine::Engine()
+    : impl_(std::make_unique<Impl>()) {
+}
+
+Engine::~Engine() {
+    shutdown();
+}
+
+bool Engine::initialize() {
+    if (impl_->initialized) return true;
+
+    std::cout << "================================================\n";
+    std::cout << "          YOUR WORLD ENGINE - GROUND STAGE      \n";
+    std::cout << "================================================\n";
+    std::cout << "[Core] Initializing Vulkan renderer and ground physics...\n";
+
+    if (!impl_->window.create(
+        "Your World Engine - Ground Stage", windowWidth, windowHeight, true)) {
+        std::cerr << "[Core] Vulkan-capable window initialization failed.\n";
+        return false;
+    }
+    if (!impl_->renderer.create(impl_->window.nativeHandle())) {
+        std::cerr << "[Core] Vulkan renderer initialization failed.\n";
+        impl_->window.destroy();
+        return false;
+    }
+    if (!impl_->physics.initialize(8192, 1)) {
+        std::cerr << "[Core] Jolt 3D physics initialization failed.\n";
+        impl_->renderer.destroy();
+        impl_->window.destroy();
+        return false;
+    }
+    if (!impl_->createDemoScene()) {
+        std::cerr << "[Core] 3D demo scene initialization failed.\n";
+        impl_->physics.shutdown();
+        impl_->renderer.destroy();
+        impl_->window.destroy();
+        return false;
+    }
+    impl_->initialized = true;
+    std::cout << "[Core] 3D engine initialized successfully.\n";
+    std::cout << "[Renderer] Vulkan via SDL GPU, SPIR-V shaders, GPU meshes and depth target.\n";
+    std::cout << "[Physics] Jolt 5.7.0: 3D broadphase, rigid-body contacts, friction and gravity.\n";
+    std::cout << "[Scene] Ground-only stage; granular simulation is retained but inactive.\n";
+    std::cout << "[Input] Camera controls, sand tools, and wind controls are inactive in this stage.\n";
+    std::cout << "[Physics] Jolt ground contact is stepped at a fixed 60 Hz.\n";
+    std::cout << "[Legacy] 2D renderer, Box2D and 2D material solver remain isolated for compatibility.\n";
+    return true;
+}
+
+int Engine::run() {
+    return impl_ != nullptr ? impl_->runLoop(nullptr) : 1;
+}
+
+int Engine::run(Application& application) {
+    return impl_ != nullptr ? impl_->runLoop(&application) : 1;
+}
+
+void Engine::shutdown() noexcept {
+    if (impl_ == nullptr) return;
+    impl_->physics.shutdown();
+    impl_->renderer.destroy();
+    impl_->window.destroy();
+    if (impl_->initialized) {
+        std::cout << "[Core] 3D engine shutdown complete.\n";
+    }
+    impl_->initialized = false;
+}
+
+} // namespace yw

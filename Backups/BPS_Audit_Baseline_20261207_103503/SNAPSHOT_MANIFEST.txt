@@ -1,0 +1,8 @@
+﻿Your World Engine baseline snapshot
+Created: 2026-12-07T10:35:06.9469770+03:30
+Source: E:\World Engine
+Included: Engine, Game, Tests, Docs, Tools, Assets, External, and root build metadata.
+Excluded intentionally: Build and Backups (to avoid generated files and recursive backups).
+Files: 1493
+Total bytes: 1200247473
+

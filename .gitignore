@@ -1,0 +1,12 @@
+/Build/
+/.vs/
+*.user
+*.suo
+*.VC.db
+*.VC.VC.opendb
+.vs/
+.idea/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

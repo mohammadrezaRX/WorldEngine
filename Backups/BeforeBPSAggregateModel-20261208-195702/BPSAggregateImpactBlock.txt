@@ -1,0 +1,107 @@
+    [[nodiscard]] bool findSandSurfaceHit(
+        const Vec3& origin, const Vec3& direction, Vec3& hitPoint) const {
+        const std::vector<float>& field = sandWorkingHeightField.empty()
+            ? sandCommittedHeightField : sandWorkingHeightField;
+        if (field.empty() || direction.lengthSquared() <= 1.0e-8f) return false;
+
+        constexpr float marchStep = 0.035f;
+        constexpr float maximumDistance = 100.0f;
+        float previousDistance = 0.0f;
+        for (float distance = marchStep;
+             distance <= maximumDistance; distance += marchStep) {
+            const Vec3 point = origin + direction * distance;
+            if (point.x < sandSurfaceMinX || point.x > sandSurfaceMaxX ||
+                point.z < sandSurfaceMinZ || point.z > sandSurfaceMaxZ) {
+                previousDistance = distance;
+                continue;
+            }
+
+            const float surfaceHeight =
+                sampleSandHeight(field, point.x, point.z);
+            if (point.y <= surfaceHeight) {
+                float low = previousDistance;
+                float high = distance;
+                for (int iteration = 0; iteration < 12; ++iteration) {
+                    const float middle = 0.5f * (low + high);
+                    const Vec3 candidate = origin + direction * middle;
+                    const float candidateHeight = sampleSandHeight(
+                        field, candidate.x, candidate.z);
+                    if (candidate.y > candidateHeight) low = middle;
+                    else high = middle;
+                }
+                const float hitDistance = 0.5f * (low + high);
+                hitPoint = origin + direction * hitDistance;
+                hitPoint.y = sampleSandHeight(
+                    field, hitPoint.x, hitPoint.z);
+                return true;
+            }
+            previousDistance = distance;
+        }
+        return false;
+    }
+
+    [[nodiscard]] bool trySandImpact() {
+        using namespace ::yw::physics::bpsnext;
+        const Vec3 direction = screenRay(
+            static_cast<float>(windowWidth) * 0.5f,
+            static_cast<float>(windowHeight) * 0.5f);
+        Vec3 hitPoint{};
+        if (!findSandSurfaceHit(camera.position, direction, hitPoint)) {
+            return false;
+        }
+
+        Vec3 branchAxis{direction.x, 0.0f, direction.z};
+        if (branchAxis.lengthSquared() <= 1.0e-8f) {
+            branchAxis = {1.0f, 0.0f, 0.0f};
+        }
+        branchAxis = branchAxis.normalized();
+
+        if (sandSupportNodes.empty()) {
+            if (!addSandSupportNodes(
+                    hitPoint, initialSandSupportParticleCount, branchAxis)) {
+                std::cerr << "[BPSNext] Could not activate a support network at the impact point.\n";
+                return false;
+            }
+        } else if (sandSupportNodes.size() < maximumSandParticleCount) {
+            const std::size_t extraCount = std::min<std::size_t>(
+                2U, maximumSandParticleCount - sandSupportNodes.size());
+            (void)addSandSupportNodes(hitPoint, extraCount, branchAxis);
+        }
+
+        std::uint64_t nearestId = 0U;
+        float nearestDistanceSquared = std::numeric_limits<float>::max();
+        for (const auto& [id, node] : sandSupportNodes) {
+            (void)node;
+            const BPSNetworkParticle* particle = sandParticles.findParticle(id);
+            if (particle == nullptr) continue;
+            const float distanceSquared =
+                (particle->state.position - hitPoint).lengthSquared();
+            if (distanceSquared < nearestDistanceSquared) {
+                nearestDistanceSquared = distanceSquared;
+                nearestId = id;
+            }
+        }
+        if (nearestId == 0U) return false;
+
+        // The impact excites only the hidden support network. The visible sand
+        // remains one mesh and is deformed by the linked markers' motion.
+        constexpr float strikeImpulse = 0.035f;
+        const Vec3 impulse =
+            direction * strikeImpulse + Vec3{0.0f, 0.055f, 0.0f};
+        if (!sandBridge.applyImpulseAtPoint(
+                nearestId, impulse, hitPoint)) {
+            return false;
+        }
+
+        sandSupportQuietSeconds = 0.0f;
+        sandSurfaceRebuildAccumulator = 0.10f;
+        rebuildSandSurface();
+        updateSandDustRenderData();
+        std::cout << "[BPSNext] Aggregate impact at ("
+                  << hitPoint.x << ", " << hitPoint.y << ", " << hitPoint.z
+                  << ") | hidden support markers=" << sandSupportNodes.size()
+                  << " | branch links=" << sandParticles.network().linkCount()
+                  << " | unified sand mesh retained\n";
+        return true;
+    }
+
