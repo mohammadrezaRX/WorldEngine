@@ -231,10 +231,10 @@ bool PhysicsWorld3D::createBody(const GameObject3D& object) {
 
     if (object.body.centerOfMassOffset.lengthSquared() > 1.0e-8f) {
         const auto offsetShape = JPH::OffsetCenterOfMassShapeSettings(
-            toJolt(object.body.centerOfMassOffset), shape.Get()).Create();
+            toJolt(object.body.centerOfMassOffset), shape.GetPtr()).Create();
         if (offsetShape.HasError()) {
             std::cerr << "[Physics3D] Could not create center-of-mass offset shape: "
-                      << offsetShape.GetError().c_str() << '\\n';
+                      << offsetShape.GetError().c_str() << '\n';
             return false;
         }
         shape = offsetShape.Get();
