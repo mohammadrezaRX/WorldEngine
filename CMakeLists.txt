@@ -17,8 +17,14 @@ include(FetchContent)
 
 # SDL3 owns the window/event layer and its GPU API uses the Vulkan backend.
 # Public engine interfaces do not expose SDL, Vulkan or Jolt types.
-set(SDL_SHARED OFF CACHE BOOL "Build SDL3 as a shared library" FORCE)
-set(SDL_STATIC ON CACHE BOOL "Build SDL3 as a static library" FORCE)
+if(ANDROID)
+    # SDLActivity loads libSDL3.so before libmain.so on Android.
+    set(SDL_SHARED ON CACHE BOOL "Build SDL3 as a shared library on Android" FORCE)
+    set(SDL_STATIC OFF CACHE BOOL "Do not build static SDL3 on Android" FORCE)
+else()
+    set(SDL_SHARED OFF CACHE BOOL "Build SDL3 as a shared library" FORCE)
+    set(SDL_STATIC ON CACHE BOOL "Build SDL3 as a static library" FORCE)
+endif()
 set(SDL_TESTS OFF CACHE BOOL "Do not build SDL3 tests" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "Do not build SDL3 examples" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "Do not build SDL3 test library" FORCE)
@@ -185,9 +191,33 @@ target_include_directories(WorldEngine
 )
 target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
+if(ANDROID)
+    # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
+    set(WORLDENGINE_SHADER_RUNTIME_DIR "Shaders")
+    set(WORLDENGINE_ASSET_RUNTIME_DIR "Assets")
+    set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_SOURCE_DIR}/Android/app/src/main/assets")
+    add_custom_target(WorldEngineAndroidAssets
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_3d.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_3d.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SAND_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/sand_instanced.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SAND_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/sand_pbr.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SKY_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/sky_fullscreen.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SKY_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/sky_atmosphere.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.frag.spv"
+        DEPENDS WorldEngineShaders
+        VERBATIM
+    )
+    add_dependencies(WorldEngine WorldEngineAndroidAssets)
+else()
+    set(WORLDENGINE_SHADER_RUNTIME_DIR "${YW_SHADER_BINARY_DIR}")
+    set(WORLDENGINE_ASSET_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
+endif()
+
 target_compile_definitions(WorldEngine PRIVATE
-    YW_SHADER_DIR="${YW_SHADER_BINARY_DIR}"
-    YW_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets"
+    YW_SHADER_DIR="${WORLDENGINE_SHADER_RUNTIME_DIR}"
+    YW_ASSET_DIR="${WORLDENGINE_ASSET_RUNTIME_DIR}"
 )
 
 if(WORLDENGINE_BUILD_TESTS)

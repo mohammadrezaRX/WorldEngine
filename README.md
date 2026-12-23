@@ -10,7 +10,8 @@ game project, not to this repository's `main` branch.
 - **Rendering:** SDL3 GPU with the Vulkan backend and SPIR-V shaders.
 - **Physics:** Jolt for 3D rigid bodies and Box2D through the 2D adapter.
 - **Simulation:** reusable BPS/BPSNext modules.
-- **Android/APK:** not implemented or validated yet.
+- **Android/APK:** an ARM64 SDL3/Gradle packaging path is being established;
+  device compatibility and APK builds still need CI/device validation.
 
 ## Requirements
 
@@ -23,8 +24,6 @@ SDL3 and Box2D are fetched by CMake. Jolt is pinned as a Git submodule.
 
 ## Get the source
 
-For a fresh clone:
-
 ```powershell
 git clone --recurse-submodules https://github.com/mohammadrezaRX/WorldEngine.git
 cd WorldEngine
@@ -33,25 +32,13 @@ git lfs pull
 git submodule update --init --recursive
 ```
 
-For an existing checkout, run the last three commands from the repository root.
 Set `VULKAN_SDK` to your Vulkan SDK installation directory.
 
 ## Build and test on Windows
 
-The build script detects an installed Visual Studio CMake generator:
-
 ```powershell
 ./Tools/build.ps1 -Configuration Release -Test
 ```
-
-To remove the repository's `Build` directory before rebuilding:
-
-```powershell
-./Tools/build.ps1 -Configuration Release -Clean -Test
-```
-
-The `windows-ci` CMake preset is used by GitHub Actions and targets Visual Studio
-2022 on GitHub's Windows runner.
 
 ## Use WorldEngine from a game project
 
@@ -65,19 +52,32 @@ target_link_libraries(MyGame PRIVATE WorldEngine::Engine)
 
 Implement `yw::Application` in the game project. The Engine owns the window,
 renderer and frame loop; the game owns its scene, gameplay, physics-world
-instances and save data. The application receives input events and frame
-updates, supplies its camera, and renders through the engine's renderer.
+instances and save data. The application receives keyboard, mouse and normalized
+multi-touch events, frame updates, and rendering access through ApplicationContext.
+
+## Android
+
+The shared SDL 3.4.20 Java bridge is under `AndroidTemplate`. The two game
+branches contain independent Gradle app projects:
+
+- Your World: `Android/`
+- Pishtaz: `Pishtaz/Android/`
+
+They target ARM64, Android API 24+, NDK r28c and Gradle/AGP 9.6/9.5.
+Build locally with the project's `gradlew.bat assembleDebug`. The renderer
+requires Vulkan 1.2 and packages the compiled SPIR-V and game assets into APK
+assets. APK generation and real-device validation are separate acceptance steps;
+this repository does not yet claim either has passed.
 
 ## Repository layout
 
 - `Engine/`: public headers and engine implementation
-- `Assets/Shaders/`: runtime shaders used by the renderer
-- `Assets/Materials/` and `Assets/Particles/`: engine runtime resources
+- `Assets/`: engine runtime textures and shaders
 - `External/`: pinned third-party source
 - `Tests/`: engine regression and integration tests
 - `Docs/`: engine architecture and subsystem documentation
 - `Tools/`: build and asset utilities
-- `.github/workflows/`: Windows build and test workflow
+- `AndroidTemplate/`: shared SDL 3.4.20 Android Java bridge and Gradle wrapper
+- `.github/workflows/`: build and test workflows
 
-Game projects use separate branches and consume the engine target rather than
-adding their own executable or gameplay code to this branch.
+Game projects use separate branches and consume the shared engine target.
