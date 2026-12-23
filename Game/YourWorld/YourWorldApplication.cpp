@@ -1182,11 +1182,6 @@ public:
         sandWorkingHeightField = sandCommittedHeightField;
         sandCollisionPatchCenter = hitPoint;
         sandCollisionRefinementActive = true;
-        if (!updateSandSurfaceCollision()) {
-            sandCollisionRefinementActive = false;
-            std::cerr << "[Sand] Local collision refinement failed.\n";
-            return false;
-        }
 
         const BPSProbeImpact observation{
             hitPoint, 1.15f, 0.30f, 1.80f, 3U, direction
@@ -1204,6 +1199,11 @@ public:
         rebuildSandSurface();
         sandSurfaceNeedsRebuild = false;
         updateSandDustRenderData();
+        if (!updateSandSurfaceCollision()) {
+            sandCollisionRefinementActive = false;
+            std::cerr << "[Sand] Collision refinement failed after surface commit.\n";
+            return false;
+        }
         const auto stats = sandBps.inspect();
         std::cout << "[BPS] Local impact observed"
                   << " | anchors=" << stats.anchorCount
