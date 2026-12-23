@@ -196,8 +196,12 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     // Every visible roadside barrier now has a matching static Jolt box collider.
     const auto barrierMaterial = material({0.76f, 0.16f, 0.08f}, 0.78f);
     for (std::size_t i = 0; i < barriers_.size(); ++i) {
+        yw::Transform3D colliderTransform = barriers_[i];
+        // Collider3D extents are already expressed in world units; do not
+        // multiply them by the visual mesh's full-size scale a second time.
+        colliderTransform.scale = {1.0f, 1.0f, 1.0f};
         auto& barrier = physicsWorld_.createObject(
-            "Road Barrier " + std::to_string(i), cubeMesh_, barriers_[i], barrierMaterial);
+            "Road Barrier " + std::to_string(i), cubeMesh_, colliderTransform, barrierMaterial);
         barrier.collider = yw::Collider3D::makeBox({0.24f, 0.55f, 4.0f});
         barrier.body.isStatic = true;
         barrier.body.friction = 0.82f;
