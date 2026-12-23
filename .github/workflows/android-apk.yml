@@ -55,7 +55,7 @@ jobs:
       - name: Install Android platform, NDK, CMake and Vulkan shader compiler
         shell: bash
         run: |
-          yes | sdkmanager --licenses
+          sdkmanager --licenses < <(yes)
           sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.31.6"
           sudo apt-get update
           sudo apt-get install -y glslc
