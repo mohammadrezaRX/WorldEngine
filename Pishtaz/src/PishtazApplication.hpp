@@ -58,6 +58,7 @@ private:
         yw::renderer::MeshHandle mesh = 0;
         yw::Transform3D transform{};
         yw::renderer::Material3D material{};
+        yw::renderer::TextureHandle baseColorTexture = 0;
     };
 
     void updateTouchControls() noexcept;
@@ -104,7 +105,20 @@ private:
     std::vector<RuntimeModelPart> billboardModelParts_;
     std::vector<RuntimeModelPart> grandStandModelParts_;
     std::vector<RuntimeModelPart> garageModelParts_;
+    std::vector<RuntimeModelPart> bannerTowerGreenModelParts_;
+    std::vector<RuntimeModelPart> bannerTowerRedModelParts_;
+    std::vector<RuntimeModelPart> barrierWallModelParts_;
+    std::vector<RuntimeModelPart> fenceModelParts_;
+    std::vector<RuntimeModelPart> grandStandAwningModelParts_;
+    std::vector<RuntimeModelPart> grandStandCoveredModelParts_;
+    std::vector<RuntimeModelPart> pitsOfficeRoofModelParts_;
+    std::vector<RuntimeModelPart> tentLongModelParts_;
+    std::vector<RuntimeModelPart> tentModelParts_;
+    std::vector<RuntimeModelPart> treePineModelParts_;
+    std::vector<RuntimeModelPart> treeSmallModelParts_;
+    std::vector<RuntimeModelPart> roadCornerModelParts_;
     std::vector<WorldModelInstance> worldModelInstances_;
+    std::vector<yw::renderer::TextureHandle> importedTextures_;
     std::vector<yw::renderer::TextureHandle> importedTextures_;
 
     yw::World3D physicsWorld_{};
