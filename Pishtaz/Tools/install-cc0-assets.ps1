@@ -35,17 +35,64 @@ Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
 
 # Kenney's official UI Pack (CC0 1.0).
-# Resolve the current archive URL from the official asset page instead of relying
-# only on a time-sensitive media URL. Keep the previous URL as a fallback.
+# Kenney's media URLs are versioned and can change. Resolve the free download
+# through the creator's official itch.io page instead of hard-coding a media URL.
 $uiZip = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack.zip'
 $uiExpanded = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack'
+if (Test-Path $uiZip) { Remove-Item $uiZip -Force }
 if (Test-Path $uiExpanded) { Remove-Item $uiExpanded -Recurse -Force }
 
 $uiUrls = [System.Collections.Generic.List[string]]::new()
+$itchPurchaseUrl = 'https://kenney-assets.itch.io/ui-pack/purchase'
+$webHeaders = @{
+    'User-Agent' = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36'
+}
+
 try {
-    $assetPage = Invoke-WebRequest -Uri 'https://kenney.nl/assets/ui-pack' -Headers @{
-        'User-Agent' = 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)'
-    } -MaximumRedirection 10
+    $purchasePage = Invoke-WebRequest -Uri $itchPurchaseUrl -Headers $webHeaders -MaximumRedirection 10
+    $anchorPattern = '(?is)<a\b[^>]*href\s*=\s*["''](?<href>[^"'']+)["''][^>]*>(?<text>.*?)</a>'
+    $noThanksUrl = $null
+    foreach ($match in [regex]::Matches($purchasePage.Content, $anchorPattern)) {
+        $anchorText = [System.Net.WebUtility]::HtmlDecode(($match.Groups['text'].Value -replace '<[^>]+>', ' ')).Trim()
+        if ($anchorText -match '(?i)no\s+thanks.*downloads') {
+            $noThanksUrl = [System.Net.WebUtility]::HtmlDecode($match.Groups['href'].Value)
+            break
+        }
+    }
+
+    if (-not $noThanksUrl) {
+        throw 'The official itch.io page did not expose its free "No thanks" download link.'
+    }
+
+    $downloadPageUri = [Uri]::new([Uri]$itchPurchaseUrl, $noThanksUrl)
+    Write-Host "Resolved official Kenney free-download page: $downloadPageUri"
+    $downloadPage = Invoke-WebRequest -Uri $downloadPageUri.AbsoluteUri -Headers $webHeaders -MaximumRedirection 10
+
+    foreach ($match in [regex]::Matches($downloadPage.Content, $anchorPattern)) {
+        $href = [System.Net.WebUtility]::HtmlDecode($match.Groups['href'].Value)
+        if ($href -match '(?i)\.zip(?:[?#]|$)|itch\.zone/.+/(?:download|file)') {
+            $candidate = [Uri]::new($downloadPageUri, $href).AbsoluteUri
+            if (-not $uiUrls.Contains($candidate)) { $uiUrls.Add($candidate) }
+        }
+    }
+
+    # Some itch.io download pages expose the file as a form action rather than
+    # an anchor. Include only download/file actions, never payment actions.
+    $formPattern = '(?is)<form\b[^>]*action\s*=\s*["''](?<action>[^"'']+)["'']'
+    foreach ($match in [regex]::Matches($downloadPage.Content, $formPattern)) {
+        $action = [System.Net.WebUtility]::HtmlDecode($match.Groups['action'].Value)
+        if ($action -match '(?i)download|file') {
+            $candidate = [Uri]::new($downloadPageUri, $action).AbsoluteUri
+            if (-not $uiUrls.Contains($candidate)) { $uiUrls.Add($candidate) }
+        }
+    }
+} catch {
+    Write-Warning "Could not resolve Kenney's official itch.io download page: $($_.Exception.Message)"
+}
+
+# Keep the current official Kenney page as a final source of versioned URLs.
+try {
+    $assetPage = Invoke-WebRequest -Uri 'https://kenney.nl/assets/ui-pack' -Headers $webHeaders -MaximumRedirection 10
     $archiveMatches = [regex]::Matches(
         $assetPage.Content,
         'https://kenney\.nl/media/pages/assets/ui-pack/[^"''\s<>]+/kenney_ui-pack\.zip'
@@ -54,23 +101,21 @@ try {
         if (-not $uiUrls.Contains($match.Value)) { $uiUrls.Add($match.Value) }
     }
 } catch {
-    Write-Warning "Could not resolve the current Kenney archive URL from its asset page: $($_.Exception.Message)"
-}
-$legacyUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
-$stableUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/kenney_ui-pack.zip'
-foreach ($candidateUrl in @($legacyUiUrl, $stableUiUrl)) {
-    if (-not $uiUrls.Contains($candidateUrl)) { $uiUrls.Add($candidateUrl) }
+    Write-Warning "Could not inspect Kenney's asset page: $($_.Exception.Message)"
 }
 
 $uiDownloaded = $false
 foreach ($uiUrl in $uiUrls) {
     if (Test-Path $uiZip) { Remove-Item $uiZip -Force }
     Write-Host "Trying Kenney UI Pack source: $uiUrl"
-    & curl.exe --location --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 2 --user-agent 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)' --output $uiZip $uiUrl
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uiZip)) {
-        Write-Warning "Download attempt failed for $uiUrl"
+    try {
+        Invoke-WebRequest -Uri $uiUrl -Headers $webHeaders -OutFile $uiZip -MaximumRedirection 10
+    } catch {
+        Write-Warning "Download attempt failed for $uiUrl : $($_.Exception.Message)"
         continue
     }
+
+    if (-not (Test-Path $uiZip)) { continue }
     $uiInfo = Get-Item -LiteralPath $uiZip
     $signature = [System.IO.File]::ReadAllBytes($uiZip)
     if ($uiInfo.Length -lt 50000 -or $signature.Length -lt 4 -or
@@ -82,8 +127,9 @@ foreach ($uiUrl in $uiUrls) {
     $uiDownloaded = $true
     break
 }
+
 if (-not $uiDownloaded) {
-    throw 'Kenney UI Pack could not be downloaded as a valid ZIP from the official sources.'
+    throw "Kenney UI Pack download failed. Resolved $($uiUrls.Count) candidate URL(s) from the official Kenney/itch.io pages, but none returned a valid ZIP."
 }
 
 Expand-Archive -LiteralPath $uiZip -DestinationPath $uiExpanded -Force
@@ -102,7 +148,7 @@ foreach ($file in $uiFiles) {
 @'
 Kenney UI Pack.
 Source: https://kenney.nl/assets/ui-pack
-Official download mirror: https://kenney-assets.itch.io/ui-pack
+Official creator download page: https://kenney-assets.itch.io/ui-pack
 License: CC0 1.0 Universal.
 '@ | Set-Content -LiteralPath (Join-Path $uiDestination 'LICENSES.txt') -Encoding UTF8
 Write-Host "Installed $($uiFiles.Count) Kenney UI files."
