@@ -9,7 +9,8 @@ $packs = @(
     @{ Id = 'RoadLines033A'; Url = 'https://ambientcg.com/get?file=RoadLines033A_1K-JPG.zip' },
     @{ Id = 'Grass001'; Url = 'https://ambientcg.com/get?file=Grass001_1K-JPG.zip' },
     @{ Id = 'Plaster001'; Url = 'https://ambientcg.com/get?file=Plaster001_1K-JPG.zip' },
-    @{ Id = 'Concrete034'; Url = 'https://ambientcg.com/get?file=Concrete034_1K-JPG.zip' }
+    @{ Id = 'Concrete034'; Url = 'https://ambientcg.com/get?file=Concrete034_1K-JPG.zip' },
+    @{ Id = 'PaintedMetal004'; Url = 'https://ambientcg.com/get?file=PaintedMetal004_1K-JPG.zip' }
 )
 
 foreach ($pack in $packs) {
@@ -46,5 +47,6 @@ Imported from ambientCG, all licensed CC0 1.0 Universal:
 - Grass 001: https://ambientcg.com/view?id=Grass001
 - Plaster 001: https://ambientcg.com/view?id=Plaster001
 - Concrete 034: https://ambientcg.com/view?id=Concrete034
+- Painted Metal 004: https://ambientcg.com/view?id=PaintedMetal004
 Resolution: 1K JPG. The Android build packages the maps used by the runtime renderer.
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
