@@ -1,20 +1,46 @@
 #pragma once
+
 #include "YourWorld/Core/InputEvent.hpp"
 #include "YourWorld/Renderer/Camera3D.hpp"
 #include "YourWorld/Renderer/Renderer3D.hpp"
 
+#include <string>
+
 namespace yw {
-// Implement this interface in each consuming game project.
-// The engine owns the native window, Vulkan-backed renderer, and frame loop;
-// the application owns its scene, gameplay, and simulation state.
+
+// Narrow application-facing access to engine services. The concrete window
+// implementation remains private to the engine.
+class ApplicationContext {
+public:
+    virtual ~ApplicationContext() = default;
+
+    [[nodiscard]] virtual renderer::Renderer3D& renderer() noexcept = 0;
+    virtual void getWindowSize(int& width, int& height) const noexcept = 0;
+    virtual void setWindowTitle(const std::string& title) noexcept = 0;
+    virtual void setRelativeMouseMode(bool enabled) noexcept = 0;
+    virtual void requestStop() noexcept = 0;
+};
+
+// Implemented by a game project. Game state and gameplay stay outside Engine.
 class Application {
 public:
     virtual ~Application() = default;
-    virtual void onStart() {}
-    virtual void onEvent(const InputEvent& event) { (void)event; }
-    virtual void onUpdate(float deltaTime) { (void)deltaTime; }
+
+    [[nodiscard]] virtual bool onStart(ApplicationContext& context) {
+        (void)context;
+        return true;
+    }
+    virtual void onEvent(const InputEvent& event, ApplicationContext& context) {
+        (void)event;
+        (void)context;
+    }
+    virtual void onUpdate(float deltaTime, ApplicationContext& context) {
+        (void)deltaTime;
+        (void)context;
+    }
     [[nodiscard]] virtual renderer::Camera3D getCamera() const { return {}; }
-    virtual void onRender(renderer::Renderer3D& renderer) = 0;
-    virtual void onShutdown() {}
+    virtual void onRender(ApplicationContext& context) = 0;
+    virtual void onShutdown(ApplicationContext& context) { (void)context; }
 };
+
 } // namespace yw
