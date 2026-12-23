@@ -119,7 +119,6 @@ private:
     std::vector<RuntimeModelPart> roadCornerModelParts_;
     std::vector<WorldModelInstance> worldModelInstances_;
     std::vector<yw::renderer::TextureHandle> importedTextures_;
-    std::vector<yw::renderer::TextureHandle> importedTextures_;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};
