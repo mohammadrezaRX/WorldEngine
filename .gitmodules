@@ -1,3 +1,7 @@
 [submodule "External/JoltPhysics"]
 	path = External/JoltPhysics
 	url = https://github.com/jrouwe/JoltPhysics.git
+
+[submodule "Backups/BPS_Audit_Baseline_20261207_103503/External/JoltPhysics"]
+	path = Backups/BPS_Audit_Baseline_20261207_103503/External/JoltPhysics
+	url = https://github.com/jrouwe/JoltPhysics.git
