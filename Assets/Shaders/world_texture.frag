@@ -50,7 +50,8 @@ void main() {
     float roughness = clamp(material.materialParameters.x *
         texture(roughnessMap,tiledUv).r,0.045,1.0);
     float metallic = clamp(material.materialParameters.y,0.0,1.0);
-    float ao = clamp(texture(ambientOcclusionMap,tiledUv).r,0.0,1.0);
+    float ao = material.materialParameters.w > 0.5
+        ? clamp(texture(ambientOcclusionMap,tiledUv).r,0.0,1.0) : 1.0;
 
     vec3 geometricNormal = normalize(worldNormal);
     vec3 tangentNormal = normalize(texture(normalMap,tiledUv).xyz * 2.0 - 1.0);

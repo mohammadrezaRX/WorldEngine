@@ -1918,7 +1918,9 @@ void Renderer3D::drawPbrTexturedMesh(
     const auto baseColorIt = impl_->uiTextures.find(textures.baseColor);
     const auto normalIt = impl_->uiTextures.find(textures.normal);
     const auto roughnessIt = impl_->uiTextures.find(textures.roughness);
-    const auto aoIt = impl_->uiTextures.find(textures.ambientOcclusion);
+    const auto aoIt = impl_->uiTextures.find(
+        textures.ambientOcclusion != 0 ? textures.ambientOcclusion : textures.roughness);
+    const bool hasAmbientOcclusion = textures.ambientOcclusion != 0;
     if (meshIt == impl_->meshes.end() || baseColorIt == impl_->uiTextures.end() ||
         normalIt == impl_->uiTextures.end() || roughnessIt == impl_->uiTextures.end() ||
         aoIt == impl_->uiTextures.end() || meshIt->second.vertexBuffer == nullptr ||
@@ -1950,7 +1952,7 @@ void Renderer3D::drawPbrTexturedMesh(
     fragmentUniforms.materialParameters[1] =
         std::clamp(material.metallic, 0.0f, 1.0f);
     fragmentUniforms.materialParameters[2] = 0.16f;
-    fragmentUniforms.materialParameters[3] = 0.0f;
+    fragmentUniforms.materialParameters[3] = hasAmbientOcclusion ? 1.0f : 0.0f;
     fragmentUniforms.textureScale[0] = std::max(tilingU, 0.001f);
     fragmentUniforms.textureScale[1] = std::max(tilingV, 0.001f);
 

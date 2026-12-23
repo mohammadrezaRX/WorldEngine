@@ -66,7 +66,7 @@ std::string textureAssetPath(const std::string& pack, const std::string& fileNam
 
 yw::renderer::PbrTextureSet3D loadPbrTextureSet(
     yw::renderer::Renderer3D& renderer, const std::string& pack,
-    std::uint32_t maxDimension) {
+    std::uint32_t maxDimension, bool hasAmbientOcclusionMap) {
     const std::string prefix = pack + "_1K-JPG_";
     yw::renderer::PbrTextureSet3D result;
     result.baseColor = renderer.createWorldTexture(
@@ -75,14 +75,16 @@ yw::renderer::PbrTextureSet3D loadPbrTextureSet(
         textureAssetPath(pack, prefix + "NormalGL.jpg"), maxDimension);
     result.roughness = renderer.createWorldTexture(
         textureAssetPath(pack, prefix + "Roughness.jpg"), maxDimension);
-    result.ambientOcclusion = renderer.createWorldTexture(
-        textureAssetPath(pack, prefix + "AmbientOcclusion.jpg"), maxDimension);
+    if (hasAmbientOcclusionMap) {
+        result.ambientOcclusion = renderer.createWorldTexture(
+            textureAssetPath(pack, prefix + "AmbientOcclusion.jpg"), maxDimension);
+    }
     return result;
 }
 
 bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures) noexcept {
     return textures.baseColor != 0 && textures.normal != 0 &&
-        textures.roughness != 0 && textures.ambientOcclusion != 0;
+        textures.roughness != 0;
 }
 
 yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
@@ -267,10 +269,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
     }
 
-    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024);
-    groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512);
-    buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512);
-    sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512);
+    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
+    groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
+    buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512, false);
+    sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
               << ", buildings=" << hasPbrTextureSet(buildingTextures_)

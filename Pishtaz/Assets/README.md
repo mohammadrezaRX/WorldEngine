@@ -9,7 +9,7 @@ The CC0 installer downloads 1K ambientCG PBR maps for:
 - Plaster 001: https://ambientcg.com/view?id=Plaster001
 - Concrete 034: https://ambientcg.com/view?id=Concrete034
 
-All maps are CC0 1.0 Universal. The live world renderer samples color, tangent-space normal, roughness and ambient-occlusion maps, with repeat addressing and GPU mipmaps. Asphalt is applied to the road, grass to terrain, plaster to larger building facades and concrete to sidewalks.
+All maps are CC0 1.0 Universal. The live world renderer samples color, tangent-space normal and roughness maps, plus ambient-occlusion maps where the source pack provides them. Materials use repeat addressing and GPU mipmaps. Asphalt is applied to the road, grass to terrain, plaster to larger building facades and concrete to sidewalks. Materials without an AO map use a neutral AO value.
 
 ## Existing assets
 
