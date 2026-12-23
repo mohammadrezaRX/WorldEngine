@@ -9,6 +9,11 @@ on:
       - '.gitattributes'
       - 'Pishtaz/Tools/install-kenney-ui-pack.ps1'
       - 'Pishtaz/Assets/README.md'
+      - 'Pishtaz/src/**'
+      - 'Pishtaz/CMakeLists.txt'
+      - 'Engine/src/Renderer/Renderer3D.cpp'
+      - 'Engine/include/YourWorld/Renderer/Renderer3D.hpp'
+      - 'CMakeLists.txt'
       - '.github/workflows/pishtaz-assets.yml'
   workflow_dispatch:
 
@@ -16,7 +21,7 @@ permissions:
   contents: write
   actions: write
 
-# Prevent two asset jobs from racing while committing generated files to Pishtaz.
+# Prevent two asset jobs from racing while committing generated files to the active Pishtaz branch.
 concurrency:
   group: pishtaz-cc0-asset-install
   cancel-in-progress: false
