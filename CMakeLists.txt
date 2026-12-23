@@ -248,6 +248,8 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
         COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazModels"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Models" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazModels"
         DEPENDS WorldEngineShaders
         VERBATIM
     )
