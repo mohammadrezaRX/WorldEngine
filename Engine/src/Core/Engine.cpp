@@ -64,8 +64,8 @@ int Engine::run(Application& application) {
         return 1;
     }
 
-    application.onStart();
     impl_->running = true;
+    application.onStart();
     auto previousFrame = Clock::now();
 
     while (impl_->running) {
