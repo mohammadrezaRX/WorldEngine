@@ -18,3 +18,7 @@ Kenney UI Pack is imported under Imported/UI/Kenney and is CC0. The Sand Lab atm
 ## Model import status
 
 The current game still creates the vehicle and city props from procedural meshes. KayKit City Builder Bits and Forest Nature Pack are CC0 sources, but the current engine does not yet include a GLTF/FBX model importer; they are not represented as active in-game assets by this texture-only change. The Peugeot 405 Sketchfab candidate is CC BY and requires creator attribution; it is not redistributed in this repository. No Samand or Pride model is included.
+
+## Automated installation
+
+The `Pishtaz CC0 Asset Install` GitHub Actions workflow verifies and installs the pinned Kenney CC0 UI Pack and the 1K ambientCG PBR texture sets listed above. It commits the imported files with Git LFS and dispatches the Android release build after installation. These imports do not add GLTF vehicle or environment models; those remain procedural until a supported model-import pipeline is implemented.
