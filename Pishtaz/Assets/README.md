@@ -15,6 +15,14 @@ The current renderer still uses flat materials and does not yet sample external
 texture files. These maps are imported into the project for the next renderer
 texture-import step; they are not yet shown in-game.
 
+## UI pack
+
+The installer also imports Kenney UI Pack's PNG assets and fonts under
+`Pishtaz/Assets/Imported/UI/Kenney`. The pack contains 430+ sprites and is
+licensed CC0 1.0 Universal. The current renderer does not yet load these PNGs,
+so the existing HUD remains procedural until texture/sprite rendering is added.
+Source: https://kenney.nl/assets/ui-pack.
+
 ## Verified UI and environment packs (queued)
 
 - Kenney UI Pack (400+ sprites, CC0): https://kenney-assets.itch.io/ui-pack

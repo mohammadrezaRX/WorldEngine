@@ -33,3 +33,33 @@ Imported from ambientCG, licensed CC0 1.0 Universal:
 - Road Lines 033 A: https://ambientcg.com/view?id=RoadLines033A
 Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow.
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
+
+# Kenney's official 430-piece UI pack (CC0 1.0).
+$uiZip = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack.zip'
+$uiExpanded = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack'
+if (Test-Path $uiExpanded) { Remove-Item $uiExpanded -Recurse -Force }
+$uiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
+Invoke-WebRequest -Uri $uiUrl -OutFile $uiZip
+if (-not (Test-Path $uiZip) -or (Get-Item $uiZip).Length -lt 50000) {
+    throw 'Kenney UI Pack download was missing or unexpectedly small.'
+}
+Expand-Archive -LiteralPath $uiZip -DestinationPath $uiExpanded -Force
+$uiFiles = Get-ChildItem -LiteralPath $uiExpanded -Recurse -File |
+    Where-Object { $_.Extension.ToLowerInvariant() -in @('.png', '.ttf', '.txt') }
+if (-not $uiFiles) { throw 'No PNG/font/license files were found in Kenney UI Pack.' }
+$uiDestination = Join-Path $env:GITHUB_WORKSPACE 'Pishtaz/Assets/Imported/UI/Kenney'
+New-Item -ItemType Directory -Force -Path $uiDestination | Out-Null
+foreach ($file in $uiFiles) {
+    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\', '/')
+    $target = Join-Path $uiDestination $relative
+    $targetDirectory = Split-Path -Parent $target
+    New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
+    Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+}
+@'
+Kenney UI Pack, 430+ sprites.
+Source: https://kenney.nl/assets/ui-pack
+Direct source archive: https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip
+License: CC0 1.0 Universal.
+'@ | Set-Content -LiteralPath (Join-Path $uiDestination 'LICENSES.txt') -Encoding UTF8
+Write-Host "Installed $($uiFiles.Count) Kenney UI files."

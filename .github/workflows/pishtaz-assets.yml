@@ -31,7 +31,7 @@ jobs:
           git lfs install
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add Pishtaz/Assets/Imported/Textures
+          git add Pishtaz/Assets/Imported/Textures Pishtaz/Assets/Imported/UI
           git diff --cached --quiet
           if ($LASTEXITCODE -eq 0) {
             Write-Host 'CC0 maps are already present; no commit is needed.'
