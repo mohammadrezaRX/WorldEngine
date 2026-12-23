@@ -209,35 +209,82 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             }
         }
 
-        std::size_t dynamicWheelParts = 0;
-        for (const ImportedGlbPrimitive& primitive : imported) {
-            auto mesh = primitive.mesh;
-            yw::Vec3 minimum{
+        struct PrimitiveBounds final {
+            yw::Vec3 minimum{};
+            yw::Vec3 maximum{};
+            yw::Vec3 center{};
+            yw::Vec3 extent{};
+            bool wheel = false;
+        };
+        std::vector<PrimitiveBounds> primitiveBounds(imported.size());
+        yw::Vec3 modelMinimum{
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max(),
+            std::numeric_limits<float>::max()};
+        yw::Vec3 modelMaximum{
+            std::numeric_limits<float>::lowest(),
+            std::numeric_limits<float>::lowest(),
+            std::numeric_limits<float>::lowest()};
+
+        for (std::size_t i = 0; i < imported.size(); ++i) {
+            const auto& mesh = imported[i].mesh;
+            auto& bounds = primitiveBounds[i];
+            bounds.minimum = {
                 std::numeric_limits<float>::max(),
                 std::numeric_limits<float>::max(),
                 std::numeric_limits<float>::max()};
-            yw::Vec3 maximum{
+            bounds.maximum = {
                 std::numeric_limits<float>::lowest(),
                 std::numeric_limits<float>::lowest(),
                 std::numeric_limits<float>::lowest()};
             for (const auto& vertex : mesh.vertices) {
-                minimum.x = std::min(minimum.x, vertex.position.x);
-                minimum.y = std::min(minimum.y, vertex.position.y);
-                minimum.z = std::min(minimum.z, vertex.position.z);
-                maximum.x = std::max(maximum.x, vertex.position.x);
-                maximum.y = std::max(maximum.y, vertex.position.y);
-                maximum.z = std::max(maximum.z, vertex.position.z);
+                bounds.minimum.x = std::min(bounds.minimum.x, vertex.position.x);
+                bounds.minimum.y = std::min(bounds.minimum.y, vertex.position.y);
+                bounds.minimum.z = std::min(bounds.minimum.z, vertex.position.z);
+                bounds.maximum.x = std::max(bounds.maximum.x, vertex.position.x);
+                bounds.maximum.y = std::max(bounds.maximum.y, vertex.position.y);
+                bounds.maximum.z = std::max(bounds.maximum.z, vertex.position.z);
             }
-            const yw::Vec3 extent = maximum - minimum;
-            const yw::Vec3 center = (maximum + minimum) * 0.5f;
-            const float radialRatio = std::min(extent.y, extent.z) /
-                std::max(std::max(extent.y, extent.z), 0.0001f);
-            const bool isWheel = detectVehicleWheels &&
-                extent.x > 0.045f && extent.x < 0.19f &&
-                extent.y > 0.12f && extent.y < 0.38f &&
-                extent.z > 0.12f && extent.z < 0.38f &&
-                radialRatio > 0.68f && std::abs(center.x) > 0.16f &&
-                std::abs(center.z) > 0.24f && center.y < 0.25f;
+            bounds.center = (bounds.maximum + bounds.minimum) * 0.5f;
+            bounds.extent = bounds.maximum - bounds.minimum;
+            modelMinimum.x = std::min(modelMinimum.x, bounds.minimum.x);
+            modelMinimum.y = std::min(modelMinimum.y, bounds.minimum.y);
+            modelMinimum.z = std::min(modelMinimum.z, bounds.minimum.z);
+            modelMaximum.x = std::max(modelMaximum.x, bounds.maximum.x);
+            modelMaximum.y = std::max(modelMaximum.y, bounds.maximum.y);
+            modelMaximum.z = std::max(modelMaximum.z, bounds.maximum.z);
+        }
+
+        // Kenney's GLB root pivot is offset from the chassis center. Normalize
+        // the complete vehicle once so the body aligns with the physics origin.
+        const yw::Vec3 modelCenter = detectVehicleWheels
+            ? (modelMaximum + modelMinimum) * 0.5f
+            : yw::Vec3{};
+        float wheelZMinimum = std::numeric_limits<float>::max();
+        float wheelZMaximum = std::numeric_limits<float>::lowest();
+        for (auto& bounds : primitiveBounds) {
+            const yw::Vec3 localCenter = bounds.center - modelCenter;
+            const float radialRatio = std::min(bounds.extent.y, bounds.extent.z) /
+                std::max(std::max(bounds.extent.y, bounds.extent.z), 0.0001f);
+            bounds.wheel = detectVehicleWheels &&
+                bounds.extent.x > 0.045f && bounds.extent.x < 0.19f &&
+                bounds.extent.y > 0.12f && bounds.extent.y < 0.38f &&
+                bounds.extent.z > 0.12f && bounds.extent.z < 0.38f &&
+                radialRatio > 0.68f && std::abs(localCenter.x) > 0.16f &&
+                std::abs(localCenter.z) > 0.24f && localCenter.y < 0.25f;
+            if (bounds.wheel) {
+                wheelZMinimum = std::min(wheelZMinimum, localCenter.z);
+                wheelZMaximum = std::max(wheelZMaximum, localCenter.z);
+            }
+        }
+        const float wheelZMidpoint = (wheelZMinimum + wheelZMaximum) * 0.5f;
+
+        std::size_t dynamicWheelParts = 0;
+        for (std::size_t i = 0; i < imported.size(); ++i) {
+            const ImportedGlbPrimitive& primitive = imported[i];
+            auto mesh = primitive.mesh;
+            const PrimitiveBounds& bounds = primitiveBounds[i];
+            const yw::Vec3 localCenter = bounds.center - modelCenter;
 
             RuntimeModelPart part;
             part.material = primitive.material;
@@ -252,15 +299,21 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 primitive.material.roughness > 0.18f &&
                 primitive.material.metallic < 0.65f;
 
-            if (isWheel) {
-                part.wheelLocalCenter = center;
-                const bool leftSide = center.x > 0.0f;
-                const bool frontAxle = center.z > 0.0f;
+            if (bounds.wheel) {
+                part.wheelLocalCenter = localCenter;
+                const bool leftSide = localCenter.x > 0.0f;
+                // The GLB pivot is offset, so axle selection uses the midpoint
+                // of the four detected wheel centers, not the sign of raw Z.
+                const bool frontAxle = localCenter.z > wheelZMidpoint;
                 part.wheelIndex = frontAxle
                     ? (leftSide ? 0 : 1)
                     : (leftSide ? 2 : 3);
-                for (auto& vertex : mesh.vertices) vertex.position = vertex.position - center;
+                for (auto& vertex : mesh.vertices)
+                    vertex.position = vertex.position - bounds.center;
                 ++dynamicWheelParts;
+            } else if (detectVehicleWheels) {
+                for (auto& vertex : mesh.vertices)
+                    vertex.position = vertex.position - modelCenter;
             }
 
             part.mesh = renderer.createMesh(mesh);
@@ -269,7 +322,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                     if (existing.mesh != 0) renderer.destroyMesh(existing.mesh);
                 destination.clear();
                 std::cerr << "[Pishtaz] GPU mesh creation failed for "
-                          << relativePath << '\n';
+                          << relativePath << '\\n';
                 return false;
             }
             destination.push_back(part);
