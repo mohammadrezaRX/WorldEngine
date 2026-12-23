@@ -377,10 +377,10 @@ void PishtazApplication::updateTouchControls() noexcept {
 
     for (const auto& [fingerId, touch] : activeTouches_) {
         (void)fingerId;
-        leftTouchPressed_ = leftTouchPressed_ || inside(touch, 0.12f, 0.82f);
-        rightTouchPressed_ = rightTouchPressed_ || inside(touch, 0.32f, 0.82f);
-        brakeTouchPressed_ = brakeTouchPressed_ || inside(touch, 0.68f, 0.82f);
-        gasTouchPressed_ = gasTouchPressed_ || inside(touch, 0.88f, 0.82f);
+        leftTouchPressed_ = leftTouchPressed_ || inside(touch, 0.12f, 0.78f);
+        rightTouchPressed_ = rightTouchPressed_ || inside(touch, 0.32f, 0.78f);
+        brakeTouchPressed_ = brakeTouchPressed_ || inside(touch, 0.68f, 0.78f);
+        gasTouchPressed_ = gasTouchPressed_ || inside(touch, 0.88f, 0.78f);
     }
 
     // SDL finger coordinates are normalized, so the controls scale with every phone resolution.
@@ -536,13 +536,13 @@ void PishtazApplication::drawTouchControls(
     yw::renderer::Renderer3D& renderer) const noexcept {
 #if defined(__ANDROID__)
     // All hit areas and visuals share normalized coordinates, independent of DPI/resolution.
-    drawTouchButton(renderer, 0.12f, 0.82f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.12f, 0.78f, 0.095f, 0.16f,
         kPi * 0.5f, {0.12f, 0.35f, 0.66f}, leftTouchPressed_);
-    drawTouchButton(renderer, 0.32f, 0.82f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.32f, 0.78f, 0.095f, 0.16f,
         -kPi * 0.5f, {0.12f, 0.35f, 0.66f}, rightTouchPressed_);
-    drawTouchButton(renderer, 0.68f, 0.82f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.68f, 0.78f, 0.095f, 0.16f,
         kPi, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
-    drawTouchButton(renderer, 0.88f, 0.82f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.88f, 0.78f, 0.095f, 0.16f,
         0.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
 #else
     (void)renderer;
