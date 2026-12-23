@@ -1,4 +1,5 @@
 #include "PishtazApplication.hpp"
+#include "GlbModelLoader.hpp"
 
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
@@ -61,6 +62,14 @@ std::string textureAssetPath(const std::string& pack, const std::string& fileNam
     return "PishtazTextures/" + pack + "/" + fileName;
 #else
     return std::string(PISHTAZ_TEXTURE_ASSET_DIR) + "/" + pack + "/" + fileName;
+#endif
+}
+
+std::string modelAssetPath(const std::string& relativePath) {
+#if defined(__ANDROID__)
+    return "PishtazModels/" + relativePath;
+#else
+    return std::string(PISHTAZ_MODEL_ASSET_DIR) + "/" + relativePath;
 #endif
 }
 
@@ -273,6 +282,49 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512, false);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
+    carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
+
+    const auto importModel = [&](const std::string& relativePath,
+        std::vector<RuntimeModelPart>& destination) {
+        std::vector<ImportedGlbPrimitive> imported;
+        std::string error;
+        if (!loadGlbModel(modelAssetPath(relativePath), imported, error)) {
+            std::cerr << "[Pishtaz] Model import skipped (" << relativePath
+                      << "): " << error << '\\n';
+            return false;
+        }
+        for (const ImportedGlbPrimitive& primitive : imported) {
+            const auto handle = renderer.createMesh(primitive.mesh);
+            if (handle == 0) {
+                for (const RuntimeModelPart& part : destination)
+                    if (part.mesh != 0) renderer.destroyMesh(part.mesh);
+                destination.clear();
+                std::cerr << "[Pishtaz] GPU mesh creation failed for "
+                          << relativePath << '\\n';
+                return false;
+            }
+            RuntimeModelPart part;
+            part.mesh = handle;
+            part.material = primitive.material;
+            part.paintedBody = primitive.material.baseColor.x > 0.45f &&
+                primitive.material.baseColor.y < 0.38f &&
+                primitive.material.baseColor.z < 0.38f &&
+                primitive.material.roughness > 0.18f &&
+                primitive.material.metallic < 0.65f;
+            destination.push_back(part);
+        }
+        std::cout << "[Pishtaz] Imported " << destination.size()
+                  << " GLB primitives from " << relativePath << '\\n';
+        return !destination.empty();
+    };
+
+    (void)importModel("Vehicles/race-car-red.glb", vehicleModelParts_);
+    (void)importModel("Environment/tree-large.glb", treeModelParts_);
+    (void)importModel("Environment/light-post-modern.glb", lightPostModelParts_);
+    (void)importModel("Environment/billboard-low.glb", billboardModelParts_);
+    (void)importModel("Environment/grand-stand.glb", grandStandModelParts_);
+    (void)importModel("Environment/pits-garage.glb", garageModelParts_);
+
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
               << ", buildings=" << hasPbrTextureSet(buildingTextures_)
@@ -363,21 +415,71 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                     z - 4.2f + static_cast<float>(window) * 4.2f},
                     {0.055f, 0.72f, 1.15f}, windowMaterial, false);
             }
+            const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
+                yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
+                for (const RuntimeModelPart& part : parts) {
+                    WorldModelInstance instance;
+                    instance.mesh = part.mesh;
+                    instance.material = part.material;
+                    instance.transform.position = position;
+                    instance.transform.scale = scale;
+                    instance.transform.rotation = rotation;
+                    worldModelInstances_.push_back(instance);
+                }
+            };
             if (i % 2 == 0) {
-                addCityProp({side * 8.35f, 2.6f, z + 6.0f},
-                    {0.12f, 5.2f, 0.12f}, poleMaterial, false);
-                addCityProp({side * 7.85f, 5.05f, z + 6.0f},
-                    {1.05f, 0.12f, 0.12f}, poleMaterial, false);
-                addCityProp({side * 7.38f, 4.92f, z + 6.0f},
-                    {0.34f, 0.16f, 0.34f}, material({0.88f, 0.77f, 0.48f}, 0.3f), true);
+                if (!lightPostModelParts_.empty()) {
+                    addImportedInstances(lightPostModelParts_,
+                        {side * 8.35f, 0.0f, z + 6.0f}, {6.0f, 6.0f, 6.0f});
+                } else {
+                    addCityProp({side * 8.35f, 2.6f, z + 6.0f},
+                        {0.12f, 5.2f, 0.12f}, poleMaterial, false);
+                    addCityProp({side * 7.85f, 5.05f, z + 6.0f},
+                        {1.05f, 0.12f, 0.12f}, poleMaterial, false);
+                    addCityProp({side * 7.38f, 4.92f, z + 6.0f},
+                        {0.34f, 0.16f, 0.34f}, material({0.88f, 0.77f, 0.48f}, 0.3f), true);
+                }
             } else {
-                addCityProp({side * 9.55f, 0.85f, z + 5.0f},
-                    {0.24f, 1.7f, 0.24f}, trunkMaterial, false);
-                addCityProp({side * 9.55f, 2.0f, z + 5.0f},
-                    {1.35f, 1.45f, 1.35f}, foliageMaterial, true);
+                if (!treeModelParts_.empty()) {
+                    addImportedInstances(treeModelParts_,
+                        {side * 9.55f, 0.0f, z + 5.0f}, {4.5f, 4.5f, 4.5f});
+                } else {
+                    addCityProp({side * 9.55f, 0.85f, z + 5.0f},
+                        {0.24f, 1.7f, 0.24f}, trunkMaterial, false);
+                    addCityProp({side * 9.55f, 2.0f, z + 5.0f},
+                        {1.35f, 1.45f, 1.35f}, foliageMaterial, true);
+                }
             }
         }
     }
+
+    const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
+        yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
+        for (const RuntimeModelPart& part : parts) {
+            WorldModelInstance instance;
+            instance.mesh = part.mesh;
+            instance.material = part.material;
+            instance.transform.position = position;
+            instance.transform.scale = scale;
+            instance.transform.rotation = rotation;
+            worldModelInstances_.push_back(instance);
+        }
+    };
+    if (!billboardModelParts_.empty()) {
+        for (int i = 0; i < 5; ++i) {
+            const float z = 12.0f + static_cast<float>(i) * 58.0f;
+            for (const float side : {-1.0f, 1.0f})
+                addImportedInstances(billboardModelParts_,
+                    {side * 9.3f, 1.6f, z}, {3.0f, 3.0f, 3.0f},
+                    {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
+        }
+    }
+    if (!grandStandModelParts_.empty())
+        addImportedInstances(grandStandModelParts_, {-14.0f, 0.0f, 132.0f},
+            {8.0f, 8.0f, 8.0f});
+    if (!garageModelParts_.empty())
+        addImportedInstances(garageModelParts_, {14.0f, 0.0f, 214.0f},
+            {8.0f, 8.0f, 8.0f});
 
     if (!createPhysicsScene()) {
         physics_.shutdown();
