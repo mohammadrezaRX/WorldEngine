@@ -4,7 +4,7 @@ on:
   push:
     branches: [Pishtaz]
     paths:
-      - "Pishtaz/Android/**"
+      - "Pishtaz/**"
       - "AndroidTemplate/**"
       - "Engine/**"
       - "Assets/**"
@@ -15,7 +15,7 @@ on:
   pull_request:
     branches: [Pishtaz]
     paths:
-      - "Pishtaz/Android/**"
+      - "Pishtaz/**"
       - "AndroidTemplate/**"
       - "Engine/**"
       - "Assets/**"
