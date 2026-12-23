@@ -176,6 +176,9 @@ public:
 
     // First-person free-fly camera input state.
     bool cameraLookActive = false;
+    bool touchActive = false;
+    float lastTouchX = 0.0f;
+    float lastTouchY = 0.0f;
     bool moveForward = false;
     bool moveBackward = false;
     bool moveLeft = false;
@@ -1983,8 +1986,44 @@ bool YourWorldApplication::onStart(ApplicationContext& context) {
 
 void YourWorldApplication::onEvent(
     const InputEvent& event, ApplicationContext& context) {
-    (void)context;
-    if (impl_ != nullptr) impl_->handleEvent(event);
+    if (impl_ == nullptr) return;
+
+    int width = 0;
+    int height = 0;
+    context.getWindowSize(width, height);
+
+    if (event.type == InputEventType::TouchDown) {
+        impl_->touchActive = true;
+        impl_->lastTouchX = event.touchX;
+        impl_->lastTouchY = event.touchY;
+        InputEvent pointer = event;
+        pointer.type = InputEventType::MouseButtonDown;
+        pointer.leftMouseButton = true;
+        pointer.mouseX = event.touchX * static_cast<float>(std::max(width, 1));
+        pointer.mouseY = event.touchY * static_cast<float>(std::max(height, 1));
+        impl_->handleEvent(pointer);
+        return;
+    }
+
+    if (event.type == InputEventType::TouchMotion && impl_->touchActive) {
+        InputEvent pointer = event;
+        pointer.type = InputEventType::MouseMotion;
+        pointer.mouseDeltaX = (event.touchX - impl_->lastTouchX) *
+            static_cast<float>(std::max(width, 1));
+        pointer.mouseDeltaY = (event.touchY - impl_->lastTouchY) *
+            static_cast<float>(std::max(height, 1));
+        impl_->lastTouchX = event.touchX;
+        impl_->lastTouchY = event.touchY;
+        impl_->handleEvent(pointer);
+        return;
+    }
+
+    if (event.type == InputEventType::TouchUp) {
+        impl_->touchActive = false;
+        return;
+    }
+
+    impl_->handleEvent(event);
 }
 
 void YourWorldApplication::onUpdate(

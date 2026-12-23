@@ -1,0 +1,57 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "org.worldengine.yourworld"
+    compileSdk 36
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "org.worldengine.yourworld"
+        minSdk 24
+        targetSdk 36
+        versionCode 1
+        versionName "0.1.0"
+        ndk { abiFilters "arm64-v8a" }
+
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_PLATFORM=android-24",
+                    "-DANDROID_STL=c++_shared",
+                    "-DWORLDENGINE_BUILD_TESTS=OFF",
+                    "-DBUILD_TESTING=OFF"
+                cppFlags "-std=c++20"
+                targets "main"
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path file("../../CMakeLists.txt")
+            version "3.31.6"
+        }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = ["../../AndroidTemplate/app/src/main/java"]
+            assets.srcDirs = ["src/main/assets", "../../Assets"]
+        }
+    }
+
+    buildTypes {
+        debug { debuggable true }
+        release { minifyEnabled false }
+    }
+
+    packaging {
+        jniLibs { useLegacyPackaging = true }
+    }
+
+    applicationVariants.all { variant ->
+        def variantName = variant.name.capitalize()
+        tasks["merge${variantName}Assets"].dependsOn("externalNativeBuild${variantName}")
+    }
+}
