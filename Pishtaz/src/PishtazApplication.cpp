@@ -381,8 +381,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         }
     }
 
-    // Lightweight procedural city props keep the scene self-contained while
-    // the renderer's external GLTF/texture import path is still being added.
+    // Buildings retain the tiled PBR facade fallback; imported CC0 props replace
+    // the former primitive trees and streetlights when their GLB files are present.
     const auto addCityProp = [this](yw::Vec3 position, yw::Vec3 scale,
         yw::renderer::Material3D propMaterial, bool sphere) {
         SceneProp prop;
@@ -989,6 +989,10 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         }
     }
 
+    for (const WorldModelInstance& instance : worldModelInstances_) {
+        renderer.drawMesh(instance.mesh, instance.transform, instance.material);
+    }
+
     const auto white = material({0.90f, 0.89f, 0.79f}, 0.9f);
     for (const auto& marking : roadMarkings_) {
         renderer.drawMesh(cubeMesh_, marking, white);
@@ -999,13 +1003,27 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         renderer.drawMesh(cubeMesh_, barrier, barrierColor);
     }
 
-    for (const Part& part : carParts_) {
-        drawPart(renderer, part, carPosition_, carRotation_);
+    if (!vehicleModelParts_.empty()) {
+        yw::Transform3D vehicleTransform;
+        vehicleTransform.position = carPosition_;
+        vehicleTransform.rotation = carRotation_;
+        vehicleTransform.scale = {2.35f, 2.1f, 3.2f};
+        for (const RuntimeModelPart& part : vehicleModelParts_) {
+            if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
+                renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
+                    part.material, carPaintTextures_, 2.0f, 2.0f);
+            } else {
+                renderer.drawMesh(part.mesh, vehicleTransform, part.material);
+            }
+        }
+    } else {
+        for (const Part& part : carParts_)
+            drawPart(renderer, part, carPosition_, carRotation_);
     }
 
-    // Render the four independently simulated wheels at Jolt's suspension transforms.
+    // Keep the live Jolt suspension and wheel visuals for the procedural fallback.
     const auto tire = material({0.025f, 0.028f, 0.032f}, 0.98f);
-    for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
+    if (vehicleModelParts_.empty()) for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
         yw::VehicleWheelState3D wheelState;
         if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
         // The spring is a separate rendered component following the live
@@ -1059,7 +1077,9 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         buildingTextures_.baseColor, buildingTextures_.normal,
         buildingTextures_.roughness, buildingTextures_.ambientOcclusion,
         sidewalkTextures_.baseColor, sidewalkTextures_.normal,
-        sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion
+        sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion,
+        carPaintTextures_.baseColor, carPaintTextures_.normal,
+        carPaintTextures_.roughness, carPaintTextures_.ambientOcclusion
     };
     for (const auto texture : worldTextures) {
         if (texture != 0) renderer.destroyUiTexture(texture);
@@ -1068,7 +1088,21 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     groundTextures_ = {};
     buildingTextures_ = {};
     sidewalkTextures_ = {};
+    carPaintTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
+
+    const auto destroyModelParts = [&](std::vector<RuntimeModelPart>& parts) {
+        for (const RuntimeModelPart& part : parts)
+            if (part.mesh != 0) renderer.destroyMesh(part.mesh);
+        parts.clear();
+    };
+    destroyModelParts(vehicleModelParts_);
+    destroyModelParts(treeModelParts_);
+    destroyModelParts(lightPostModelParts_);
+    destroyModelParts(billboardModelParts_);
+    destroyModelParts(grandStandModelParts_);
+    destroyModelParts(garageModelParts_);
+    worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
         arrowMesh_ = sphereMesh_ = 0;
