@@ -286,6 +286,218 @@ bool PhysicsWorld3D::createBody(const GameObject3D& object) {
     return true;
 }
 
+bool PhysicsWorld3D::createVehicle(
+    ObjectId3D chassisId, const VehiclePhysicsSettings3D& requestedSettings) {
+    if (!impl_->initialized || impl_->vehicleConstraint != nullptr ||
+        chassisId == 0) {
+        return false;
+    }
+
+    const auto bodyIt = impl_->bodyIds.find(chassisId);
+    if (bodyIt == impl_->bodyIds.end()) return false;
+
+    VehiclePhysicsSettings3D settings = requestedSettings;
+    settings.halfTrackWidth = std::clamp(settings.halfTrackWidth, 0.35f, 2.0f);
+    settings.wheelRadius = std::clamp(settings.wheelRadius, 0.12f, 0.8f);
+    settings.wheelWidth = std::clamp(settings.wheelWidth, 0.08f, 0.65f);
+    settings.suspensionMinLength = std::max(0.0f, settings.suspensionMinLength);
+    settings.suspensionMaxLength = std::max(
+        settings.suspensionMinLength + 0.01f,
+        settings.suspensionMaxLength);
+    settings.suspensionFrequency = std::clamp(settings.suspensionFrequency, 0.2f, 6.0f);
+    settings.suspensionDamping = std::clamp(settings.suspensionDamping, 0.0f, 2.0f);
+    settings.maxSteeringAngle = std::clamp(settings.maxSteeringAngle, 0.05f, 1.0f);
+    settings.maxEngineTorque = std::clamp(settings.maxEngineTorque, 50.0f, 3000.0f);
+    settings.maxBrakeTorque = std::clamp(settings.maxBrakeTorque, 100.0f, 6000.0f);
+    settings.maxHandBrakeTorque = std::clamp(settings.maxHandBrakeTorque, 100.0f, 8000.0f);
+    settings.maxPitchRollAngle = std::clamp(settings.maxPitchRollAngle, 0.2f, 1.45f);
+
+    JPH::VehicleConstraintSettings vehicleSettings;
+    vehicleSettings.mUp = JPH::Vec3::sAxisY();
+    vehicleSettings.mForward = JPH::Vec3::sAxisZ();
+    vehicleSettings.mMaxPitchRollAngle = settings.maxPitchRollAngle;
+
+    const auto makeWheel = [&settings](
+        float x, float z, bool front) -> JPH::WheelSettingsWV* {
+        auto* wheel = new JPH::WheelSettingsWV();
+        wheel->mPosition = JPH::Vec3(x, settings.wheelAttachmentY, z);
+        wheel->mSuspensionDirection = JPH::Vec3(0.0f, -1.0f, 0.0f);
+        wheel->mSteeringAxis = JPH::Vec3::sAxisY();
+        wheel->mWheelUp = JPH::Vec3::sAxisY();
+        wheel->mWheelForward = JPH::Vec3::sAxisZ();
+        wheel->mSuspensionMinLength = settings.suspensionMinLength;
+        wheel->mSuspensionMaxLength = settings.suspensionMaxLength;
+        wheel->mSuspensionSpring.mFrequency = settings.suspensionFrequency;
+        wheel->mSuspensionSpring.mDamping = settings.suspensionDamping;
+        wheel->mRadius = settings.wheelRadius;
+        wheel->mWidth = settings.wheelWidth;
+        wheel->mMaxSteerAngle = front ? settings.maxSteeringAngle : 0.0f;
+        wheel->mMaxBrakeTorque = settings.maxBrakeTorque;
+        wheel->mMaxHandBrakeTorque = front ? 0.0f : settings.maxHandBrakeTorque;
+        return wheel;
+    };
+
+    // Wheel order is front-left, front-right, rear-left, rear-right.
+    vehicleSettings.mWheels = {
+        makeWheel(settings.halfTrackWidth, settings.frontAxleZ, true),
+        makeWheel(-settings.halfTrackWidth, settings.frontAxleZ, true),
+        makeWheel(settings.halfTrackWidth, settings.rearAxleZ, false),
+        makeWheel(-settings.halfTrackWidth, settings.rearAxleZ, false)
+    };
+
+    auto* controllerSettings = new JPH::WheeledVehicleControllerSettings();
+    controllerSettings->mEngine.mMaxTorque = settings.maxEngineTorque;
+    controllerSettings->mEngine.mMaxRPM = 6200.0f;
+    controllerSettings->mEngine.mMinRPM = 850.0f;
+    controllerSettings->mTransmission.mMode = JPH::ETransmissionMode::Auto;
+    controllerSettings->mDifferentials.resize(settings.allWheelDrive ? 2 : 1);
+
+    if (settings.allWheelDrive) {
+        controllerSettings->mDifferentials[0].mLeftWheel = 0;
+        controllerSettings->mDifferentials[0].mRightWheel = 1;
+        controllerSettings->mDifferentials[0].mEngineTorqueRatio = 0.5f;
+        controllerSettings->mDifferentials[1].mLeftWheel = 2;
+        controllerSettings->mDifferentials[1].mRightWheel = 3;
+        controllerSettings->mDifferentials[1].mEngineTorqueRatio = 0.5f;
+    } else {
+        controllerSettings->mDifferentials[0].mLeftWheel = 2;
+        controllerSettings->mDifferentials[0].mRightWheel = 3;
+        controllerSettings->mDifferentials[0].mEngineTorqueRatio = 1.0f;
+    }
+    for (auto& differential : controllerSettings->mDifferentials) {
+        differential.mDifferentialRatio = 3.42f;
+        differential.mLimitedSlipRatio = 1.4f;
+    }
+    vehicleSettings.mController = controllerSettings;
+
+    if (settings.enableAntiRollBars) {
+        vehicleSettings.mAntiRollBars.resize(2);
+        vehicleSettings.mAntiRollBars[0].mLeftWheel = 0;
+        vehicleSettings.mAntiRollBars[0].mRightWheel = 1;
+        vehicleSettings.mAntiRollBars[0].mStiffness = settings.antiRollBarStiffness;
+        vehicleSettings.mAntiRollBars[1].mLeftWheel = 2;
+        vehicleSettings.mAntiRollBars[1].mRightWheel = 3;
+        vehicleSettings.mAntiRollBars[1].mStiffness = settings.antiRollBarStiffness;
+    }
+
+    JPH::Ref<JPH::VehicleConstraint> constraint;
+    {
+        JPH::BodyLockWrite bodyLock(
+            impl_->physicsSystem->GetBodyLockInterface(), bodyIt->second);
+        if (!bodyLock.Succeeded()) return false;
+        if (bodyLock.GetBody().GetMotionType() != JPH::EMotionType::Dynamic) {
+            std::cerr << "[Physics3D] A vehicle chassis must be a dynamic body.\n";
+            return false;
+        }
+        constraint = new JPH::VehicleConstraint(bodyLock.GetBody(), vehicleSettings);
+    }
+
+    JPH::Ref<JPH::VehicleCollisionTester> collisionTester =
+        new JPH::VehicleCollisionTesterCastCylinder(Layers::Moving, 0.1f);
+    constraint->SetVehicleCollisionTester(collisionTester);
+
+    impl_->vehicleConstraint = constraint;
+    impl_->vehicleCollisionTester = collisionTester;
+    impl_->vehicleChassisId = chassisId;
+    impl_->physicsSystem->AddConstraint(constraint);
+    impl_->physicsSystem->AddStepListener(constraint);
+    return true;
+}
+
+bool PhysicsWorld3D::setVehicleInput(
+    ObjectId3D chassisId,
+    float forward,
+    float steering,
+    float brake,
+    float handBrake) noexcept {
+    if (!impl_->initialized || impl_->vehicleConstraint == nullptr ||
+        impl_->vehicleChassisId != chassisId) {
+        return false;
+    }
+
+    auto* controller = static_cast<JPH::WheeledVehicleController*>(
+        impl_->vehicleConstraint->GetController());
+    if (controller == nullptr) return false;
+
+    controller->SetDriverInput(
+        std::clamp(forward, -1.0f, 1.0f),
+        std::clamp(steering, -1.0f, 1.0f),
+        std::clamp(brake, 0.0f, 1.0f),
+        std::clamp(handBrake, 0.0f, 1.0f));
+
+    if (forward != 0.0f || steering != 0.0f || brake != 0.0f || handBrake != 0.0f) {
+        const auto bodyIt = impl_->bodyIds.find(chassisId);
+        if (bodyIt != impl_->bodyIds.end()) {
+            impl_->physicsSystem->GetBodyInterface().ActivateBody(bodyIt->second);
+        }
+    }
+    return true;
+}
+
+bool PhysicsWorld3D::getVehicleWheelState(
+    ObjectId3D chassisId,
+    std::size_t wheelIndex,
+    VehicleWheelState3D& outState) const noexcept {
+    if (!impl_->initialized || impl_->vehicleConstraint == nullptr ||
+        impl_->vehicleChassisId != chassisId || wheelIndex >= 4) {
+        return false;
+    }
+
+    const JPH::Wheel* wheel = impl_->vehicleConstraint->GetWheel(
+        static_cast<JPH::uint>(wheelIndex));
+    if (wheel == nullptr) return false;
+
+    const JPH::RMat44 matrix = impl_->vehicleConstraint->GetWheelWorldTransform(
+        static_cast<JPH::uint>(wheelIndex),
+        JPH::Vec3::sAxisX(),
+        JPH::Vec3::sAxisY());
+    const JPH::Vec3 axisX = matrix.GetAxisX();
+    const JPH::Vec3 axisY = matrix.GetAxisY();
+    const JPH::Vec3 axisZ = matrix.GetAxisZ();
+    const float sinYaw = std::clamp(-axisX.GetZ(), -1.0f, 1.0f);
+    const float yaw = std::asin(sinYaw);
+    const float cosYaw = std::cos(yaw);
+
+    outState.transform.position = {
+        static_cast<float>(matrix.GetTranslation().GetX()),
+        static_cast<float>(matrix.GetTranslation().GetY()),
+        static_cast<float>(matrix.GetTranslation().GetZ())
+    };
+    if (std::abs(cosYaw) > 1.0e-4f) {
+        outState.transform.rotation = {
+            std::atan2(axisY.GetZ(), axisZ.GetZ()),
+            yaw,
+            std::atan2(axisX.GetY(), axisX.GetX())
+        };
+    } else {
+        outState.transform.rotation = {
+            std::atan2(-axisZ.GetY(), axisY.GetY()),
+            yaw,
+            0.0f
+        };
+    }
+    outState.hasContact = wheel->HasContact();
+    outState.angularVelocity = wheel->GetAngularVelocity();
+    outState.rotationAngle = wheel->GetRotationAngle();
+    outState.steeringAngle = wheel->GetSteerAngle();
+    outState.suspensionLength = wheel->GetSuspensionLength();
+    return true;
+}
+
+bool PhysicsWorld3D::removeVehicle(ObjectId3D chassisId) noexcept {
+    if (!impl_->initialized || impl_->vehicleConstraint == nullptr ||
+        impl_->vehicleChassisId != chassisId) {
+        return false;
+    }
+
+    impl_->physicsSystem->RemoveStepListener(impl_->vehicleConstraint.GetPtr());
+    impl_->physicsSystem->RemoveConstraint(impl_->vehicleConstraint.GetPtr());
+    impl_->vehicleConstraint = nullptr;
+    impl_->vehicleCollisionTester = nullptr;
+    impl_->vehicleChassisId = 0;
+    return true;
+}
+
 bool PhysicsWorld3D::setPositionAndRotation(
     ObjectId3D objectId, Vec3 position, Vec3 rotation, bool activate) noexcept {
     if (!impl_->initialized) return false;
