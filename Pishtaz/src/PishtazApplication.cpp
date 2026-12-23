@@ -12,11 +12,7 @@
 namespace pishtaz {
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kMaximumForwardSpeed = 34.0f;
-constexpr float kMaximumReverseSpeed = 8.0f;
 constexpr float kVehicleMass = 1250.0f;
-constexpr float kWheelBase = 2.75f;
-constexpr float kMaximumSteeringAngle = 0.52f;
 constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 constexpr float kMaximumFrameDelta = 0.05f;
 
@@ -219,12 +215,34 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     chassis.body.friction = 0.78f;
     chassis.body.restitution = 0.025f;
     chassis.body.gravityFactor = 1.0f;
+    chassis.body.centerOfMassOffset = {0.0f, -0.14f, 0.0f};
     chassis.body.linearDamping = 0.035f;
     chassis.body.angularDamping = 0.18f;
     chassis.body.continuousCollisionDetection = true;
     chassis.body.allowSleep = false;
     carBodyId_ = chassis.id;
     if (!physics_.createBody(chassis)) return false;
+
+    yw::VehiclePhysicsSettings3D vehicleSettings;
+    vehicleSettings.halfTrackWidth = 0.98f;
+    vehicleSettings.frontAxleZ = 1.25f;
+    vehicleSettings.rearAxleZ = -1.25f;
+    vehicleSettings.wheelAttachmentY = -0.30f;
+    vehicleSettings.wheelRadius = 0.34f;
+    vehicleSettings.wheelWidth = 0.30f;
+    vehicleSettings.suspensionMinLength = 0.015f;
+    vehicleSettings.suspensionMaxLength = 0.20f;
+    vehicleSettings.suspensionFrequency = 2.2f;
+    vehicleSettings.suspensionDamping = 0.72f;
+    vehicleSettings.maxSteeringAngle = 0.52f;
+    vehicleSettings.maxEngineTorque = 720.0f;
+    vehicleSettings.maxBrakeTorque = 1800.0f;
+    vehicleSettings.maxHandBrakeTorque = 3200.0f;
+    vehicleSettings.antiRollBarStiffness = 3000.0f;
+    vehicleSettings.maxPitchRollAngle = 0.70f;
+    vehicleSettings.allWheelDrive = true;
+    vehicleSettings.enableAntiRollBars = true;
+    if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
 
     return physics_.bodyCount() == barriers_.size() + 2U;
 }
@@ -354,71 +372,31 @@ void PishtazApplication::updateVehiclePhysics(float deltaTime) noexcept {
 
     const float yaw = chassis->transform.rotation.y;
     const yw::Vec3 forward{std::sin(yaw), 0.0f, std::cos(yaw)};
-    const yw::Vec3 right{std::cos(yaw), 0.0f, -std::sin(yaw)};
     const yw::Vec3 velocity = chassis->body.linearVelocity;
-    const yw::Vec3 horizontalVelocity{velocity.x, 0.0f, velocity.z};
-    const float forwardSpeed = yw::dot(horizontalVelocity, forward);
-    const float horizontalSpeed = horizontalVelocity.length();
+    const float forwardSpeed = yw::dot(velocity, forward);
 
-    yw::Vec3 totalForce{};
-
-    if (throttle_ > 0.0f) {
-        const float engineFade = std::clamp(
-            (kMaximumForwardSpeed - forwardSpeed) / 8.0f, 0.0f, 1.0f);
-        totalForce += forward * (9500.0f * throttle_ * engineFade);
-    } else if (throttle_ < 0.0f) {
-        if (forwardSpeed > 0.65f) {
-            totalForce -= forward * (13000.0f * std::min(1.0f, -throttle_));
-        } else {
-            const float reverseFade = std::clamp(
-                (kMaximumReverseSpeed + forwardSpeed) / 4.0f, 0.0f, 1.0f);
-            totalForce -= forward * (5200.0f * -throttle_ * reverseFade);
-        }
-    }
-
+    // When the requested direction opposes the current motion, brake first.
+    // Once nearly stopped, the automatic transmission can engage reverse.
+    float appliedForward = throttle_;
     float appliedBrake = brake_;
-    if (handbrake_) appliedBrake = std::max(appliedBrake, 0.9f);
-    if (appliedBrake > 0.0f && horizontalSpeed > 0.08f) {
-        totalForce -= horizontalVelocity.normalized() * (13500.0f * appliedBrake);
+    if (appliedForward * forwardSpeed < -0.55f) {
+        appliedForward = 0.0f;
+        appliedBrake = std::max(appliedBrake, 1.0f);
     }
 
-    // Aerodynamic drag and rolling resistance act against the horizontal velocity.
-    if (horizontalSpeed > 0.02f) {
-        totalForce -= horizontalVelocity * (0.42f * horizontalSpeed);
-        totalForce -= horizontalVelocity.normalized() * 125.0f;
-    }
-
-    // Lateral tyre grip resists sideways sliding, with a lower limit while handbraking.
-    const float lateralSpeed = yw::dot(horizontalVelocity, right);
-    const float gripLimit = kVehicleMass * 9.81f * (handbrake_ ? 0.48f : 0.92f);
-    const float lateralForce = std::clamp(
-        -lateralSpeed * (kVehicleMass / 0.16f), -gripLimit, gripLimit);
-    totalForce += right * lateralForce;
-    (void)physics_.addForce(carBodyId_, totalForce);
-
-    // Bicycle-model steering target, stabilized by the chassis yaw inertia.
-    float targetYawRate = forwardSpeed / kWheelBase *
-        std::tan(kMaximumSteeringAngle * steering_);
-    targetYawRate = std::clamp(targetYawRate, -1.25f, 1.25f);
-    if (horizontalSpeed < 0.7f) targetYawRate = 0.0f;
-    const float yawInertia = (kVehicleMass / 12.0f) *
-        (3.85f * 3.85f + 1.95f * 1.95f);
-    const float yawError = targetYawRate - chassis->body.angularVelocity.y;
-    const float steeringTorque = std::clamp(
-        yawError * yawInertia / 0.20f, -14000.0f, 14000.0f);
-    (void)physics_.addTorque(carBodyId_, {0.0f, steeringTorque, 0.0f});
-
-    physics_.step(physicsWorld_, deltaTime, 1);
+    (void)physics_.setVehicleInput(
+        carBodyId_, appliedForward, steering_, appliedBrake,
+        handbrake_ ? 1.0f : 0.0f);
+    physics_.step(physicsWorld_, deltaTime, 2);
 
     chassis = physicsWorld_.find(carBodyId_);
     if (chassis == nullptr) return;
+
     carPosition_ = chassis->transform.position;
     carYaw_ = chassis->transform.rotation.y;
     const yw::Vec3 updatedForward{
         std::sin(carYaw_), 0.0f, std::cos(carYaw_)};
     speedMetersPerSecond_ = yw::dot(chassis->body.linearVelocity, updatedForward);
-    wheelRotation_ = std::remainder(
-        wheelRotation_ + speedMetersPerSecond_ * deltaTime / 0.34f, 2.0f * kPi);
 }
 
 void PishtazApplication::onUpdate(
@@ -573,21 +551,14 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         drawPart(renderer, part, carPosition_, carYaw_);
     }
 
-    // Four individual cylindrical tyres, with steering on the front axle and wheel spin.
+    // Render the four independently simulated wheels at Jolt's suspension transforms.
     const auto tire = material({0.025f, 0.028f, 0.032f}, 0.98f);
-    for (const float x : {-0.98f, 0.98f}) {
-        for (const float z : {-1.25f, 1.25f}) {
-            const bool frontWheel = z > 0.0f;
-            yw::Transform3D wheel;
-            wheel.position = carPosition_ + rotateLocal({x, -0.30f, z}, carYaw_);
-            wheel.rotation = {
-                wheelRotation_,
-                carYaw_ + (frontWheel ? steering_ * kMaximumSteeringAngle : 0.0f),
-                0.0f
-            };
-            wheel.scale = {0.34f, 0.66f, 0.66f};
-            renderer.drawMesh(wheelMesh_, wheel, tire);
-        }
+    for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
+        yw::VehicleWheelState3D wheelState;
+        if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
+        yw::Transform3D wheel = wheelState.transform;
+        wheel.scale = {0.30f, 0.68f, 0.68f};
+        renderer.drawMesh(wheelMesh_, wheel, tire);
     }
 
     drawTouchControls(renderer);
