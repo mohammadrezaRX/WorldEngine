@@ -127,8 +127,6 @@ public:
     std::uint64_t nextSandProbeId = 1U;
     std::vector<float> sandCommittedHeightField;
     std::vector<float> sandWorkingHeightField;
-    std::uint64_t nextSandParticleId = 1U;
-    std::size_t sandMaximumActiveParticles = maximumSandParticleCount;
     float sandSupportDetailCooldown = 0.0f;
     bool sandCollisionRefinementActive = false;
     Vec3 sandCollisionPatchCenter{};
@@ -651,6 +649,7 @@ public:
         sandGranularFlowRadius = std::max(4.0f, craterRadius * 5.5f);
         sandGranularUnsettled = relaxGranularHeightField(
             sandCommittedHeightField, hitPoint, sandGranularFlowRadius, 24);
+        sandSurfaceNeedsRebuild = sandGranularUnsettled;
         sandWorkingHeightField = sandCommittedHeightField;
     }
 
@@ -811,31 +810,6 @@ public:
         sandBps.clearActivity();
     }
 
-    void rebaseSandAnchorReferences() {
-        for (auto& [id, node] : sandSupportNodes) {
-            if (!node.isAnchor) continue;
-            const auto* body = sandBridge.findBody(id);
-            if (body == nullptr) continue;
-            node.referencePosition = body->motion.position;
-            node.lastObservedVelocity = body->motion.linearVelocity;
-        }
-    }
-
-    void removeSandSupportBranches() {
-        if (sandBps.branchCount() == 0U) return;
-        if (!sandBps.pruneTemporaryBranches()) {
-            std::cerr << "[BPS] Temporary guide pruning failed.\n";
-            return;
-        }
-        sandCollisionRefinementActive = false;
-        sandSupportDetailCooldown = 0.0f;
-        sandWorkingHeightField = sandCommittedHeightField;
-        sandSurfaceNeedsRebuild = true;
-        std::cout << "[BPS] Material stable | temporary guide branches pruned"
-                  << " | anchors retained=" << sandBps.anchorCount()
-                  << " | material geometry unchanged\n";
-    }
-
     void updateSandSupportLifecycle(float deltaTime) {
         if (sandBps.probes().empty()) return;
         const float safeDelta = std::clamp(deltaTime, 0.0f, 0.25f);
@@ -844,12 +818,18 @@ public:
             0.0f, sandSupportDetailCooldown - safeDelta);
 
         // Physical settling is decided by the material solver, not by BPS
-        // probe movement or a wall-clock timeout. BPS only waits for both the
+        // probe movement or a wall-clock timeout. BPS waits for both the
         // material and its own guide activity to remain stable.
         const bool pruned = sandBps.update(
             safeDelta, !sandGranularUnsettled);
         if (pruned) {
-            removeSandSupportBranches();
+            sandCollisionRefinementActive = false;
+            sandSupportDetailCooldown = 0.0f;
+            sandWorkingHeightField = sandCommittedHeightField;
+            sandSurfaceNeedsRebuild = true;
+            std::cout << "[BPS] Settled | temporary probes pruned"
+                      << " | retained anchors=" << sandBps.anchorCount()
+                      << " | sand volume/surface ownership unchanged\n";
         }
     }
 
@@ -1279,8 +1259,8 @@ public:
             return false;
         }
 
-        // Preserve the legacy SandLab scene, but source all sand state from
-        // the continuous material field with DEM static collision and sparse BPS guides.
+        // Sand is a continuous material field; DEM owns static collision,
+        // while BPS is only a sparse non-physical guide network.
         if (!initializeSandAndBps()) return false;
         rebuildSandSurface();
         updateSandDustRenderData();
