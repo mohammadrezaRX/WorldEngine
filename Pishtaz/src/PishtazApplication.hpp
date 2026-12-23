@@ -96,6 +96,11 @@ private:
     yw::renderer::PbrTextureSet3D carPaintTextures_{};
 
     std::vector<RuntimeModelPart> vehicleModelParts_;
+    std::vector<RuntimeModelPart> treeModelParts_;
+    std::vector<RuntimeModelPart> lightPostModelParts_;
+    std::vector<RuntimeModelPart> billboardModelParts_;
+    std::vector<RuntimeModelPart> grandStandModelParts_;
+    std::vector<RuntimeModelPart> garageModelParts_;
     std::vector<WorldModelInstance> worldModelInstances_;
 
     yw::World3D physicsWorld_{};
