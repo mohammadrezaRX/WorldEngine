@@ -214,7 +214,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             yw::Vec3 maximum{};
             yw::Vec3 center{};
             yw::Vec3 extent{};
+            yw::Vec3 wheelOffset{};
+            std::int32_t wheelIndex = -1;
             bool wheel = false;
+            bool tire = false;
         };
         std::vector<PrimitiveBounds> primitiveBounds(imported.size());
         yw::Vec3 modelMinimum{
@@ -266,25 +269,53 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             const yw::Vec3 localCenter = bounds.center - modelCenter;
             const float radialRatio = std::min(bounds.extent.y, bounds.extent.z) /
                 std::max(std::max(bounds.extent.y, bounds.extent.z), 0.0001f);
-            bounds.wheel = detectVehicleWheels &&
-                bounds.extent.x > 0.045f && bounds.extent.x < 0.19f &&
+            const bool radialWheelShape =
                 bounds.extent.y > 0.12f && bounds.extent.y < 0.38f &&
                 bounds.extent.z > 0.12f && bounds.extent.z < 0.38f &&
                 radialRatio > 0.68f && std::abs(localCenter.x) > 0.16f &&
                 std::abs(localCenter.z) > 0.24f && localCenter.y < 0.25f;
-            if (bounds.wheel) {
+            bounds.wheel = detectVehicleWheels && radialWheelShape &&
+                bounds.extent.x > 0.02f && bounds.extent.x < 0.19f;
+            bounds.tire = bounds.wheel && bounds.extent.x > 0.045f;
+            if (bounds.tire) {
                 wheelZMinimum = std::min(wheelZMinimum, localCenter.z);
                 wheelZMaximum = std::max(wheelZMaximum, localCenter.z);
             }
         }
         const float wheelZMidpoint = (wheelZMinimum + wheelZMaximum) * 0.5f;
 
+        std::array<yw::Vec3, 4> canonicalWheelCenters{};
+        std::array<bool, 4> canonicalWheelFound{};
+        for (auto& bounds : primitiveBounds) {
+            if (!bounds.wheel) continue;
+            const yw::Vec3 localCenter = bounds.center - modelCenter;
+            const bool leftSide = localCenter.x > 0.0f;
+            // The GLB pivot is offset, so axle selection uses the midpoint
+            // of tire centers, not the sign of raw Z.
+            const bool frontAxle = localCenter.z > wheelZMidpoint;
+            bounds.wheelIndex = frontAxle
+                ? (leftSide ? 0 : 1)
+                : (leftSide ? 2 : 3);
+            if (bounds.tire) {
+                const auto index = static_cast<std::size_t>(bounds.wheelIndex);
+                canonicalWheelCenters[index] = localCenter;
+                canonicalWheelFound[index] = true;
+            }
+        }
+        for (auto& bounds : primitiveBounds) {
+            if (!bounds.wheel) continue;
+            const auto index = static_cast<std::size_t>(bounds.wheelIndex);
+            if (index < canonicalWheelCenters.size() && canonicalWheelFound[index]) {
+                bounds.wheelOffset =
+                    (bounds.center - modelCenter) - canonicalWheelCenters[index];
+            }
+        }
+
         std::size_t dynamicWheelParts = 0;
         for (std::size_t i = 0; i < imported.size(); ++i) {
             const ImportedGlbPrimitive& primitive = imported[i];
             auto mesh = primitive.mesh;
             const PrimitiveBounds& bounds = primitiveBounds[i];
-            const yw::Vec3 localCenter = bounds.center - modelCenter;
 
             RuntimeModelPart part;
             part.material = primitive.material;
@@ -300,14 +331,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 primitive.material.metallic < 0.65f;
 
             if (bounds.wheel) {
-                part.wheelLocalCenter = localCenter;
-                const bool leftSide = localCenter.x > 0.0f;
-                // The GLB pivot is offset, so axle selection uses the midpoint
-                // of the four detected wheel centers, not the sign of raw Z.
-                const bool frontAxle = localCenter.z > wheelZMidpoint;
-                part.wheelIndex = frontAxle
-                    ? (leftSide ? 0 : 1)
-                    : (leftSide ? 2 : 3);
+                part.wheelLocalOffset = bounds.wheelOffset;
+                part.wheelIndex = bounds.wheelIndex;
                 for (auto& vertex : mesh.vertices)
                     vertex.position = vertex.position - bounds.center;
                 ++dynamicWheelParts;
