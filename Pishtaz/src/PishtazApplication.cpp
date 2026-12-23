@@ -88,6 +88,20 @@ yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
     return mesh;
 }
 
+yw::renderer::Mesh3D makeHudPanelMesh() {
+    using yw::renderer::Mesh3D;
+    using yw::renderer::MeshVertex3D;
+    Mesh3D mesh;
+    mesh.vertices = {
+        {{-0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}},
+        {{ 0.5f, -0.5f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}},
+        {{ 0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f}},
+        {{-0.5f,  0.5f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f}}
+    };
+    mesh.indices = {0, 2, 1, 0, 3, 2};
+    return mesh;
+}
+
 yw::renderer::Mesh3D makeArrowMesh() {
     using yw::renderer::Mesh3D;
     using yw::renderer::MeshVertex3D;
@@ -122,10 +136,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
-    sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(20, 12));
+    hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
-    if (cubeMesh_ == 0 || planeMesh_ == 0 || sphereMesh_ == 0 ||
+    if (cubeMesh_ == 0 || planeMesh_ == 0 || hudPanelMesh_ == 0 ||
         wheelMesh_ == 0 || arrowMesh_ == 0) {
         return false;
     }
@@ -474,16 +488,16 @@ void PishtazApplication::drawTouchButton(
     bool pressed) const noexcept {
     const yw::Vec3 forward = (camera_.target - camera_.position).normalized();
     const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
-    const yw::Vec3 right = yw::cross(forward, worldUp).normalized();
-    const yw::Vec3 up = yw::cross(right, forward).normalized();
+    const yw::Vec3 right = yw::cross(worldUp, forward).normalized();
+    const yw::Vec3 up = yw::cross(forward, right).normalized();
 
     const float distance = 3.1f;
     const float halfHeight = std::tan(camera_.verticalFovRadians * 0.5f) * distance;
     const float halfWidth = halfHeight * camera_.aspectRatio;
     const float ndcX = centerX * 2.0f - 1.0f;
     const float ndcY = 1.0f - centerY * 2.0f;
-    const float buttonWidth = halfWidth * radiusX * 2.0f;
-    const float buttonHeight = halfHeight * radiusY * 2.0f;
+    const float buttonWidth = halfWidth * radiusX * 4.0f;
+    const float buttonHeight = halfHeight * radiusY * 4.0f;
     const float cameraYaw = std::atan2(forward.x, forward.z);
     const float cameraPitch = -std::asin(std::clamp(forward.y, -1.0f, 1.0f));
     const yw::Vec3 center = camera_.position + forward * distance +
@@ -495,7 +509,7 @@ void PishtazApplication::drawTouchButton(
     button.scale = {buttonWidth, buttonHeight, 0.12f};
     const yw::Vec3 inactiveColor = color * 0.68f;
     renderer.drawMeshOverlay(
-        sphereMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
+        hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
 
     yw::Transform3D arrow;
     arrow.position = center - forward * 0.075f;
@@ -571,10 +585,10 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     if (cubeMesh_ != 0) renderer.destroyMesh(cubeMesh_);
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
-    if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
+    if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
-    cubeMesh_ = planeMesh_ = sphereMesh_ = wheelMesh_ = arrowMesh_ = 0;
+    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = arrowMesh_ = 0;
     carBodyId_ = 0;
 }
 
