@@ -290,7 +290,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         std::string error;
         if (!loadGlbModel(modelAssetPath(relativePath), imported, error)) {
             std::cerr << "[Pishtaz] Model import skipped (" << relativePath
-                      << "): " << error << '\\n';
+                      << "): " << error << '\n';
             return false;
         }
         for (const ImportedGlbPrimitive& primitive : imported) {
@@ -300,7 +300,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                     if (part.mesh != 0) renderer.destroyMesh(part.mesh);
                 destination.clear();
                 std::cerr << "[Pishtaz] GPU mesh creation failed for "
-                          << relativePath << '\\n';
+                          << relativePath << '\n';
                 return false;
             }
             RuntimeModelPart part;
@@ -314,7 +314,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             destination.push_back(part);
         }
         std::cout << "[Pishtaz] Imported " << destination.size()
-                  << " GLB primitives from " << relativePath << '\\n';
+                  << " GLB primitives from " << relativePath << '\n';
         return !destination.empty();
     };
 
