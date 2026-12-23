@@ -157,6 +157,19 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return false;
     }
 
+#if defined(__ANDROID__)
+    const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
+#else
+    const std::string uiRoot = std::string(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
+#endif
+    touchButtonNormalTexture_ = renderer.createUiTexture(
+        uiRoot + "button_round_depth_flat.png");
+    touchButtonPressedTexture_ = renderer.createUiTexture(
+        uiRoot + "button_round_depth_gloss.png");
+    if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
+        std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
+    }
+
     const auto bodyPaint = material({0.72f, 0.045f, 0.028f}, 0.28f, 0.32f);
     const auto glass = material({0.018f, 0.085f, 0.13f}, 0.18f, 0.32f);
     const auto trim = material({0.055f, 0.060f, 0.065f}, 0.72f, 0.12f);
@@ -594,8 +607,14 @@ void PishtazApplication::drawTouchButton(
     button.rotation = {cameraPitch, cameraYaw, 0.0f};
     button.scale = {buttonWidth, buttonHeight, 0.12f};
     const yw::Vec3 inactiveColor = color * 0.68f;
-    renderer.drawMeshOverlay(
-        hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
+    const auto sprite = pressed ? touchButtonPressedTexture_ : touchButtonNormalTexture_;
+    if (sprite != 0) {
+        renderer.drawTexturedMeshOverlay(hudPanelMesh_, button, sprite,
+            pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.86f, 0.91f, 1.0f});
+    } else {
+        renderer.drawMeshOverlay(
+            hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
+    }
 
     yw::Transform3D arrow;
     arrow.position = center - forward * 0.075f;
@@ -694,6 +713,9 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
+    if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
+    if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
+    touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
     cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = arrowMesh_ = sphereMesh_ = 0;
     carBodyId_ = 0;
 }

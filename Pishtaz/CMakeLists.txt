@@ -31,6 +31,8 @@ else()
 endif()
 
 target_link_libraries(${PISHTAZ_TARGET} PRIVATE WorldEngine::Engine SDL3::SDL3)
+target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
+    PISHTAZ_UI_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/UI/Kenney")
 
 if(MSVC)
     target_compile_options(${PISHTAZ_TARGET} PRIVATE /W4 /permissive- /Zc:preprocessor)

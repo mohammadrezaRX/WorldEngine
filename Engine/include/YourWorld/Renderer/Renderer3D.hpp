@@ -13,6 +13,7 @@
 namespace yw::renderer {
 
 using MeshHandle = std::uint32_t;
+using TextureHandle = std::uint32_t;
 
 struct SandRenderInstance final {
     Vec3 position{};
@@ -42,6 +43,10 @@ public:
     [[nodiscard]] bool create(void* nativeWindow);
     [[nodiscard]] MeshHandle createMesh(const Mesh3D& mesh);
     void destroyMesh(MeshHandle handle) noexcept;
+    [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
+    void destroyUiTexture(TextureHandle handle) noexcept;
+    void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
+        TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f}) noexcept;
 
     [[nodiscard]] bool createSandResources(const std::string& textureDirectory);
     [[nodiscard]] bool updateSandInstances(const std::vector<SandRenderInstance>& instances);

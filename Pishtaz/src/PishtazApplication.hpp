@@ -70,6 +70,8 @@ private:
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle arrowMesh_ = 0;
     yw::renderer::MeshHandle sphereMesh_ = 0;
+    yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
+    yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};
