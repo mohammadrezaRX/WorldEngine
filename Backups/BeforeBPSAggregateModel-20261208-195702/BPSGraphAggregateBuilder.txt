@@ -1,0 +1,125 @@
+    [[nodiscard]] bool buildSandAggregateFromSupportGraph(
+        float peakHeightMeters) {
+        if (sandSupportNodes.size() < minimumSandSupportParticleCount ||
+            sandBranchRestLengths.empty() ||
+            !std::isfinite(peakHeightMeters) || peakHeightMeters <= 0.0f) {
+            return false;
+        }
+
+        constexpr float nodeSigma = 1.55f;
+        constexpr float branchSigma = 0.62f;
+        constexpr float branchEnvelopeScale = 0.88f;
+        const float stepX = (sandSurfaceMaxX - sandSurfaceMinX) /
+            static_cast<float>(sandSurfaceGridSizeX - 1);
+        const float stepZ = (sandSurfaceMaxZ - sandSurfaceMinZ) /
+            static_cast<float>(sandSurfaceGridSizeZ - 1);
+        const std::size_t sampleCount =
+            static_cast<std::size_t>(sandSurfaceGridSizeX * sandSurfaceGridSizeZ);
+        std::vector<float> heights(sampleCount, 0.0f);
+
+        // Each node contributes a smooth local envelope. Every explicit branch
+        // contributes a continuous capsule-like ridge between its endpoints.
+        // Taking their envelope creates one connected aggregate surface.
+        for (int z = 0; z < sandSurfaceGridSizeZ; ++z) {
+            const float worldZ = sandSurfaceMinZ + static_cast<float>(z) * stepZ;
+            for (int x = 0; x < sandSurfaceGridSizeX; ++x) {
+                const float worldX = sandSurfaceMinX + static_cast<float>(x) * stepX;
+                float height = 0.0f;
+
+                for (const auto& [id, node] : sandSupportNodes) {
+                    (void)id;
+                    const float dx = worldX - node.referencePosition.x;
+                    const float dz = worldZ - node.referencePosition.z;
+                    const float distanceSquared = dx * dx + dz * dz;
+                    const float sigma = std::max(node.influenceRadius, nodeSigma);
+                    const float nodeHeight = peakHeightMeters * std::exp(
+                        -0.5f * distanceSquared / (sigma * sigma));
+                    height = std::max(height, nodeHeight);
+                }
+
+                for (const auto& [key, restLength] : sandBranchRestLengths) {
+                    (void)restLength;
+                    const auto aIt = sandSupportNodes.find(key.first);
+                    const auto bIt = sandSupportNodes.find(key.second);
+                    if (aIt == sandSupportNodes.end() ||
+                        bIt == sandSupportNodes.end()) {
+                        continue;
+                    }
+                    const Vec3 a = aIt->second.referencePosition;
+                    const Vec3 b = bIt->second.referencePosition;
+                    const float abX = b.x - a.x;
+                    const float abZ = b.z - a.z;
+                    const float segmentLengthSquared = abX * abX + abZ * abZ;
+                    const float projection = segmentLengthSquared > 1.0e-8f
+                        ? std::clamp(((worldX - a.x) * abX +
+                                      (worldZ - a.z) * abZ) /
+                                     segmentLengthSquared, 0.0f, 1.0f)
+                        : 0.0f;
+                    const float closestX = a.x + projection * abX;
+                    const float closestZ = a.z + projection * abZ;
+                    const float dx = worldX - closestX;
+                    const float dz = worldZ - closestZ;
+                    const float distanceSquared = dx * dx + dz * dz;
+                    const float branchHeight =
+                        peakHeightMeters * branchEnvelopeScale *
+                        std::exp(-0.5f * distanceSquared /
+                            (branchSigma * branchSigma));
+                    height = std::max(height, branchHeight);
+                }
+
+                heights[static_cast<std::size_t>(
+                    z * sandSurfaceGridSizeX + x)] =
+                    height >= 0.008f ? height : 0.0f;
+            }
+        }
+
+        // Smooth the joined node/branch envelopes into one continuous skin.
+        constexpr float weights[5] = {
+            1.0f / 16.0f, 4.0f / 16.0f, 6.0f / 16.0f,
+            4.0f / 16.0f, 1.0f / 16.0f
+        };
+        std::vector<float> filtered(sampleCount, 0.0f);
+        for (int pass = 0; pass < 3; ++pass) {
+            for (int z = 0; z < sandSurfaceGridSizeZ; ++z) {
+                for (int x = 0; x < sandSurfaceGridSizeX; ++x) {
+                    float sum = 0.0f;
+                    for (int offset = -2; offset <= 2; ++offset) {
+                        const int sx = std::clamp(
+                            x + offset, 0, sandSurfaceGridSizeX - 1);
+                        sum += heights[static_cast<std::size_t>(
+                            z * sandSurfaceGridSizeX + sx)] *
+                            weights[offset + 2];
+                    }
+                    filtered[static_cast<std::size_t>(
+                        z * sandSurfaceGridSizeX + x)] = sum;
+                }
+            }
+            heights.swap(filtered);
+            for (int z = 0; z < sandSurfaceGridSizeZ; ++z) {
+                for (int x = 0; x < sandSurfaceGridSizeX; ++x) {
+                    float sum = 0.0f;
+                    for (int offset = -2; offset <= 2; ++offset) {
+                        const int sz = std::clamp(
+                            z + offset, 0, sandSurfaceGridSizeZ - 1);
+                        sum += heights[static_cast<std::size_t>(
+                            sz * sandSurfaceGridSizeX + x)] *
+                            weights[offset + 2];
+                    }
+                    filtered[static_cast<std::size_t>(
+                        z * sandSurfaceGridSizeX + x)] = sum;
+                }
+            }
+            heights.swap(filtered);
+        }
+
+        float maximumHeight = 0.0f;
+        for (float height : heights) maximumHeight = std::max(maximumHeight, height);
+        if (!std::isfinite(maximumHeight) || maximumHeight <= 0.01f) {
+            return false;
+        }
+
+        sandCommittedHeightField = heights;
+        sandWorkingHeightField = heights;
+        return true;
+    }
+

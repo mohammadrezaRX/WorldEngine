@@ -1,0 +1,486 @@
+cmake_minimum_required(VERSION 3.26)
+
+project(WorldEngine
+    VERSION 1.0.0
+    DESCRIPTION "Reusable C++20 engine with SDL3/Vulkan rendering, Jolt 3D physics and simulation modules"
+    LANGUAGES C CXX
+)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+option(WORLDENGINE_BUILD_TESTS "Build WorldEngine regression tests" ${PROJECT_IS_TOP_LEVEL})
+include(CTest)
+
+include(FetchContent)
+
+# SDL3 owns the window/event layer and its GPU API uses the Vulkan backend.
+# Public engine interfaces do not expose SDL, Vulkan or Jolt types.
+set(SDL_SHARED OFF CACHE BOOL "Build SDL3 as a shared library" FORCE)
+set(SDL_STATIC ON CACHE BOOL "Build SDL3 as a static library" FORCE)
+set(SDL_TESTS OFF CACHE BOOL "Do not build SDL3 tests" FORCE)
+set(SDL_EXAMPLES OFF CACHE BOOL "Do not build SDL3 examples" FORCE)
+set(SDL_TEST_LIBRARY OFF CACHE BOOL "Do not build SDL3 test library" FORCE)
+set(SDL_INSTALL OFF CACHE BOOL "Do not install SDL3" FORCE)
+
+FetchContent_Declare(
+    SDL3
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL.git
+    GIT_TAG release-3.4.20
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(SDL3)
+
+# Legacy 2D physics remains available for compatibility.
+set(BOX2D_SAMPLES OFF CACHE BOOL "Do not build Box2D samples" FORCE)
+set(BOX2D_BENCHMARKS OFF CACHE BOOL "Do not build Box2D benchmarks" FORCE)
+set(BOX2D_DOCS OFF CACHE BOOL "Do not build Box2D documentation" FORCE)
+set(BOX2D_UNIT_TESTS OFF CACHE BOOL "Do not build Box2D internal tests" FORCE)
+set(BOX2D_PROFILE OFF CACHE BOOL "Disable Box2D profiling integration" FORCE)
+
+FetchContent_Declare(
+    box2d
+    GIT_REPOSITORY https://github.com/erincatto/box2d.git
+    GIT_TAG v3.2.0
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(box2d)
+
+# Jolt Physics 5.7.0 is pinned as a Git submodule under External/ and built as a static library.
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/External/JoltPhysics/Build/CMakeLists.txt")
+    message(FATAL_ERROR "JoltPhysics submodule is missing. Run: git submodule update --init --recursive")
+endif()
+set(JPH_BUILD_SHARED_LIBS OFF CACHE BOOL "Build Jolt as a static library" FORCE)
+set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "Use the same dynamic MSVC runtime as the engine" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "Disable Jolt LTO in the first integration" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "Do not make third-party warnings fatal" FORCE)
+set(GENERATE_DEBUG_SYMBOLS OFF CACHE BOOL "Disable third-party debug symbols" FORCE)
+set(ENABLE_INSTALL OFF CACHE BOOL "Do not install Jolt from the engine build" FORCE)
+set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "Disable Jolt debug renderer" FORCE)
+set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "Disable Jolt profiler" FORCE)
+set(PROFILER_IN_DISTRIBUTION OFF CACHE BOOL "Disable Jolt profiler in distribution" FORCE)
+set(JPH_USE_DX12 OFF CACHE BOOL "Do not build Jolt GPU compute backend" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "Do not build Jolt GPU compute backend" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "Do not build Jolt GPU compute backend" FORCE)
+set(JPH_USE_CPU_COMPUTE ON CACHE BOOL "Keep Jolt CPU compute backend" FORCE)
+add_subdirectory(External/JoltPhysics/Build External/JoltPhysics/build)
+
+# Compile the Vulkan backend's SPIR-V shaders with the Vulkan SDK.
+find_program(YW_GLSLC_EXECUTABLE
+    NAMES glslc
+    HINTS
+        "$ENV{VULKAN_SDK}/Bin"
+        "E:/SDKs/VulkanSDK-1.4.363.1/Bin"
+)
+if(NOT YW_GLSLC_EXECUTABLE)
+    message(FATAL_ERROR "glslc was not found. Set VULKAN_SDK or YW_GLSLC_EXECUTABLE.")
+endif()
+
+set(YW_SHADER_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/Shaders")
+set(YW_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/world_3d.vert.spv")
+set(YW_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/world_3d.frag.spv")
+set(YW_SAND_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sand_instanced.vert.spv")
+set(YW_SAND_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sand_pbr.frag.spv")
+set(YW_SKY_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sky_fullscreen.vert.spv")
+set(YW_SKY_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sky_atmosphere.frag.spv")
+set(YW_DUST_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.vert.spv")
+set(YW_DUST_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.frag.spv")
+
+add_custom_command(
+    OUTPUT "${YW_VERTEX_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+            -o "${YW_VERTEX_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_SAND_VERTEX_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+            -o "${YW_SAND_VERTEX_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_SAND_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_SAND_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_SKY_VERTEX_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+            -o "${YW_SKY_VERTEX_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_SKY_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_SKY_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_DUST_VERTEX_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+            -o "${YW_DUST_VERTEX_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
+    VERBATIM
+)
+add_custom_command(
+    OUTPUT "${YW_DUST_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_DUST_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
+    VERBATIM
+)
+add_custom_target(WorldEngineShaders ALL
+    DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
+            "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
+            "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"
+            "${YW_DUST_VERTEX_SHADER_SPV}" "${YW_DUST_FRAGMENT_SHADER_SPV}"
+)
+
+file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/*.cpp"
+)
+
+add_library(WorldEngine STATIC ${YW_ENGINE_SOURCES})
+add_library(WorldEngine::Engine ALIAS WorldEngine)
+set_target_properties(WorldEngine PROPERTIES EXPORT_NAME Engine)
+add_dependencies(WorldEngine WorldEngineShaders)
+
+target_include_directories(WorldEngine
+    PUBLIC
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/include"
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
+target_compile_features(WorldEngine PUBLIC cxx_std_20)
+target_compile_definitions(WorldEngine PRIVATE
+    YW_SHADER_DIR="${YW_SHADER_BINARY_DIR}"
+    YW_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets"
+)
+
+if(WORLDENGINE_BUILD_TESTS)
+    add_executable(WorldEnginePhysicsTests Tests/Physics/Box2DPhysicsTests.cpp)
+    target_link_libraries(WorldEnginePhysicsTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEnginePhysicsRegression COMMAND WorldEnginePhysicsTests)
+
+    add_executable(WorldEngineWorldPhysicsIntegrationTests
+        Tests/Physics/WorldPhysicsIntegrationTests.cpp
+    )
+    target_link_libraries(WorldEngineWorldPhysicsIntegrationTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineWorldPhysicsIntegration COMMAND WorldEngineWorldPhysicsIntegrationTests)
+
+    add_executable(WorldEngineMaterialSimulationTests
+        Tests/World/MaterialSimulationTests.cpp
+    )
+    target_link_libraries(WorldEngineMaterialSimulationTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineMaterialSimulation COMMAND WorldEngineMaterialSimulationTests)
+
+    add_executable(WorldEngineMath3DTests Tests/Renderer/Math3DTests.cpp)
+    target_link_libraries(WorldEngineMath3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
+
+    add_executable(WorldEnginePhysics3DTests Tests/Physics/Physics3DTests.cpp)
+    target_link_libraries(WorldEnginePhysics3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEnginePhysics3D COMMAND WorldEnginePhysics3DTests)
+
+    add_executable(WorldEngineBPSTests Tests/Physics/BPSTests.cpp)
+    target_link_libraries(WorldEngineBPSTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineBPS COMMAND WorldEngineBPSTests)
+
+    add_executable(WorldEngineBPSClumpQuickTest Tests/Physics/BPSClumpQuickTest.cpp)
+    target_link_libraries(WorldEngineBPSClumpQuickTest PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineBPSClumpQuick COMMAND WorldEngineBPSClumpQuickTest)
+
+    add_executable(WorldEngineBPSNextMassPropertiesTests
+        Tests/Physics/BPSNextMassPropertiesTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextMassPropertiesTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextMassProperties
+        COMMAND WorldEngineBPSNextMassPropertiesTests
+    )
+
+    add_executable(WorldEngineBPSNextParticleGeometryTests
+        Tests/Physics/BPSNextParticleGeometryTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextParticleGeometryTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextParticleGeometry
+        COMMAND WorldEngineBPSNextParticleGeometryTests
+    )
+
+    add_executable(WorldEngineBPSNextConvexCollisionTests
+        Tests/Physics/BPSNextConvexCollisionTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextConvexCollisionTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextConvexCollision
+        COMMAND WorldEngineBPSNextConvexCollisionTests
+    )
+
+    add_executable(WorldEngineBPSNextBroadPhaseTests
+        Tests/Physics/BPSNextBroadPhaseTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextBroadPhaseTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextBroadPhase
+        COMMAND WorldEngineBPSNextBroadPhaseTests
+    )
+
+    add_executable(WorldEngineBPSNextContactManifoldTests
+        Tests/Physics/BPSNextContactManifoldTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextContactManifoldTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextContactManifold
+        COMMAND WorldEngineBPSNextContactManifoldTests
+    )
+
+    add_executable(WorldEngineBPSNextContactSolverTests
+        Tests/Physics/BPSNextContactSolverTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextContactSolverTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextContactSolver
+        COMMAND WorldEngineBPSNextContactSolverTests
+    )
+
+    add_executable(WorldEngineBPSNextContactPersistenceTests
+        Tests/Physics/BPSNextContactPersistenceTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextContactPersistenceTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextContactPersistence
+        COMMAND WorldEngineBPSNextContactPersistenceTests
+    )
+
+    add_executable(WorldEngineBPSNextSimulationWorldTests
+        Tests/Physics/BPSNextSimulationWorldTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextSimulationWorldTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextSimulationWorld
+        COMMAND WorldEngineBPSNextSimulationWorldTests
+    )
+
+    add_executable(WorldEngineBPSNextPhysicsValidationTests
+        Tests/Physics/BPSNextPhysicsValidationTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextPhysicsValidationTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextPhysicsValidation
+        COMMAND WorldEngineBPSNextPhysicsValidationTests
+    )
+
+    add_executable(WorldEngineBPSNextCcdTests
+        Tests/Physics/BPSNextCcdTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextCcdTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextCcd
+        COMMAND WorldEngineBPSNextCcdTests
+    )
+
+    add_executable(WorldEngineBPSNextParticleNetworkTests
+        Tests/Physics/BPSNextParticleNetworkTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextParticleNetworkTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextParticleNetwork
+        COMMAND WorldEngineBPSNextParticleNetworkTests
+    )
+
+    add_executable(WorldEngineBPSNextBranchingEngineTests
+        Tests/Physics/BPSNextBranchingEngineTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextBranchingEngineTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextBranchingEngine
+        COMMAND WorldEngineBPSNextBranchingEngineTests
+    )
+
+    add_executable(WorldEngineBPSNextDemBridgeTests
+        Tests/Physics/BPSNextDemBridgeTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextDemBridgeTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextDemBridge
+        COMMAND WorldEngineBPSNextDemBridgeTests
+    )
+
+    add_executable(WorldEngineBPSNextGrainPopulationTests
+        Tests/Physics/BPSNextGrainPopulationTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextGrainPopulationTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextGrainPopulation
+        COMMAND WorldEngineBPSNextGrainPopulationTests
+    )
+
+    add_executable(WorldEngineBPSNextAdaptiveResolutionTests
+        Tests/Physics/BPSNextAdaptiveResolutionTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextAdaptiveResolutionTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextAdaptiveResolution
+        COMMAND WorldEngineBPSNextAdaptiveResolutionTests
+    )
+
+    add_executable(WorldEngineBPSNextMergingEngineTests
+        Tests/Physics/BPSNextMergingEngineTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextMergingEngineTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextMergingEngine
+        COMMAND WorldEngineBPSNextMergingEngineTests
+    )
+
+    add_executable(WorldEngineBPSNextGranularContactTests
+        Tests/Physics/BPSNextGranularContactTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextGranularContactTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextGranularContact
+        COMMAND WorldEngineBPSNextGranularContactTests
+    )
+
+    add_executable(WorldEngineBPSNextParticleLifecycleTests
+        Tests/Physics/BPSNextParticleLifecycleTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextParticleLifecycleTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextParticleLifecycle
+        COMMAND WorldEngineBPSNextParticleLifecycleTests
+    )
+
+    add_executable(WorldEngineBPSNextSandWorldTests
+        Tests/Physics/BPSNextSandWorldTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextSandWorldTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextSandWorld
+        COMMAND WorldEngineBPSNextSandWorldTests
+    )
+
+    add_executable(WorldEngineBPSNextSandLabMigrationTests
+        Tests/Physics/BPSNextSandLabMigrationTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextSandLabMigrationTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextSandLabMigration
+        COMMAND WorldEngineBPSNextSandLabMigrationTests
+    )
+
+    add_executable(WorldEngineBPSNextRestingHeapDiagnostic
+        Tests/Physics/BPSNextRestingHeapDiagnostic.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextRestingHeapDiagnostic PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextRestingHeapDiagnostic
+        COMMAND WorldEngineBPSNextRestingHeapDiagnostic
+    )
+
+    add_executable(WorldEngineBPSNextValidationBenchmarkTests
+        Tests/Physics/BPSNextValidationBenchmarkTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSNextValidationBenchmarkTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSNextValidationBenchmark
+        COMMAND WorldEngineBPSNextValidationBenchmarkTests
+    )
+
+endif()
+
+if(MSVC)
+    foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSNextParticleGeometryTests
+                   WorldEngineBPSNextConvexCollisionTests
+                   WorldEngineBPSNextBroadPhaseTests
+                   WorldEngineBPSNextContactManifoldTests
+                   WorldEngineBPSNextContactSolverTests
+                   WorldEngineBPSNextContactPersistenceTests
+                   WorldEngineBPSNextSimulationWorldTests
+                   WorldEngineBPSNextPhysicsValidationTests
+                   WorldEngineBPSNextCcdTests
+                   WorldEngineBPSNextParticleNetworkTests
+                   WorldEngineBPSNextBranchingEngineTests
+                   WorldEngineBPSNextDemBridgeTests
+                   WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSNextAdaptiveResolutionTests
+                   WorldEngineBPSNextMergingEngineTests
+                   WorldEngineBPSNextGranularContactTests
+                   WorldEngineBPSNextParticleLifecycleTests
+                   WorldEngineBPSNextSandWorldTests
+                   WorldEngineBPSNextSandLabMigrationTests
+                   WorldEngineBPSNextValidationBenchmarkTests
+                   WorldEngineBPSNextRestingHeapDiagnostic)
+        if(TARGET ${target})
+            target_compile_options(${target} PRIVATE /W4 /permissive- /Zc:preprocessor)
+        endif()
+    endforeach()
+else()
+    foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSNextParticleGeometryTests
+                   WorldEngineBPSNextConvexCollisionTests
+                   WorldEngineBPSNextBroadPhaseTests
+                   WorldEngineBPSNextContactManifoldTests
+                   WorldEngineBPSNextContactSolverTests
+                   WorldEngineBPSNextContactPersistenceTests
+                   WorldEngineBPSNextSimulationWorldTests
+                   WorldEngineBPSNextPhysicsValidationTests
+                   WorldEngineBPSNextCcdTests
+                   WorldEngineBPSNextParticleNetworkTests
+                   WorldEngineBPSNextBranchingEngineTests
+                   WorldEngineBPSNextDemBridgeTests
+                   WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSNextAdaptiveResolutionTests
+                   WorldEngineBPSNextMergingEngineTests
+                   WorldEngineBPSNextGranularContactTests
+                   WorldEngineBPSNextParticleLifecycleTests
+                   WorldEngineBPSNextSandWorldTests
+                   WorldEngineBPSNextSandLabMigrationTests
+                   WorldEngineBPSNextValidationBenchmarkTests
+                   WorldEngineBPSNextRestingHeapDiagnostic)
+        if(TARGET ${target})
+            target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        endif()
+    endforeach()
+endif()

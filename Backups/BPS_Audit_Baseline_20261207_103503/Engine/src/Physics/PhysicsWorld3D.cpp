@@ -1,0 +1,338 @@
+#include "YourWorld/Physics/PhysicsWorld3D.hpp"
+
+#include "YourWorld/World/World3D.hpp"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/JobSystemThreadPool.h>
+#include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Collision/Shape/BoxShape.h>
+#include <Jolt/Physics/Collision/Shape/SphereShape.h>
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <fstream>
+#include <unordered_map>
+
+namespace yw {
+namespace {
+
+namespace Layers {
+constexpr JPH::ObjectLayer NonMoving = 0;
+constexpr JPH::ObjectLayer Moving = 1;
+}
+
+namespace BroadPhaseLayers {
+constexpr JPH::BroadPhaseLayer NonMoving{0};
+constexpr JPH::BroadPhaseLayer Moving{1};
+}
+
+class ObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter {
+public:
+    [[nodiscard]] bool ShouldCollide(
+        JPH::ObjectLayer first, JPH::ObjectLayer second) const override {
+        if (first == Layers::NonMoving) return second == Layers::Moving;
+        if (first == Layers::Moving) return true;
+        return false;
+    }
+};
+
+class BroadPhaseLayerInterface final : public JPH::BroadPhaseLayerInterface {
+public:
+    [[nodiscard]] JPH::uint GetNumBroadPhaseLayers() const override {
+        return 2;
+    }
+
+    [[nodiscard]] JPH::BroadPhaseLayer GetBroadPhaseLayer(
+        JPH::ObjectLayer layer) const override {
+        return layer == Layers::NonMoving
+            ? BroadPhaseLayers::NonMoving : BroadPhaseLayers::Moving;
+    }
+
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    [[nodiscard]] const char* GetBroadPhaseLayerName(
+        JPH::BroadPhaseLayer layer) const override {
+        return layer == BroadPhaseLayers::NonMoving ? "NON_MOVING" : "MOVING";
+    }
+#endif
+};
+
+class ObjectVsBroadPhaseLayerFilter final
+    : public JPH::ObjectVsBroadPhaseLayerFilter {
+public:
+    [[nodiscard]] bool ShouldCollide(
+        JPH::ObjectLayer objectLayer, JPH::BroadPhaseLayer broadPhaseLayer) const override {
+        if (objectLayer == Layers::NonMoving) {
+            return broadPhaseLayer == BroadPhaseLayers::Moving;
+        }
+        return objectLayer == Layers::Moving;
+    }
+};
+
+[[nodiscard]] JPH::Vec3 toJolt(Vec3 value) noexcept {
+    return {value.x, value.y, value.z};
+}
+
+[[nodiscard]] Vec3 fromJolt(JPH::Vec3 value) noexcept {
+    return {value.GetX(), value.GetY(), value.GetZ()};
+}
+
+[[nodiscard]] JPH::Quat toJoltRotation(Vec3 euler) noexcept {
+    const JPH::Quat x = JPH::Quat::sRotation(JPH::Vec3::sAxisX(), euler.x);
+    const JPH::Quat y = JPH::Quat::sRotation(JPH::Vec3::sAxisY(), euler.y);
+    const JPH::Quat z = JPH::Quat::sRotation(JPH::Vec3::sAxisZ(), euler.z);
+    return z * y * x;
+}
+
+[[nodiscard]] Vec3 fromJoltRotation(const JPH::Quat& q) noexcept {
+    const float x = q.GetX();
+    const float y = q.GetY();
+    const float z = q.GetZ();
+    const float w = q.GetW();
+
+    const float sinXCosY = 2.0f * (w * x + y * z);
+    const float cosXCosY = 1.0f - 2.0f * (x * x + y * y);
+    const float rotationX = std::atan2(sinXCosY, cosXCosY);
+
+    const float sinY = std::clamp(2.0f * (w * y - z * x), -1.0f, 1.0f);
+    const float rotationY = std::asin(sinY);
+
+    const float sinZCosY = 2.0f * (w * z + x * y);
+    const float cosZCosY = 1.0f - 2.0f * (y * y + z * z);
+    const float rotationZ = std::atan2(sinZCosY, cosZCosY);
+    return {rotationX, rotationY, rotationZ};
+}
+
+} // namespace
+
+class PhysicsWorld3D::Impl final {
+public:
+    std::unique_ptr<JPH::TempAllocator> tempAllocator;
+    std::unique_ptr<JPH::JobSystemThreadPool> jobSystem;
+    std::unique_ptr<JPH::PhysicsSystem> physicsSystem;
+
+    BroadPhaseLayerInterface broadPhaseLayerInterface;
+    ObjectVsBroadPhaseLayerFilter objectVsBroadPhaseLayerFilter;
+    ObjectLayerPairFilter objectLayerPairFilter;
+
+    std::unordered_map<ObjectId3D, JPH::BodyID> bodyIds;
+    Vec3 gravity{0.0f, -9.81f, 0.0f};
+    bool initialized = false;
+    bool ownsJoltFactory = false;
+};
+
+PhysicsWorld3D::PhysicsWorld3D()
+    : impl_(std::make_unique<Impl>()) {
+}
+
+PhysicsWorld3D::~PhysicsWorld3D() {
+    shutdown();
+}
+
+bool PhysicsWorld3D::initialize(std::size_t maxBodies, unsigned int workerThreads) {
+    if (impl_->initialized) return true;
+    if (maxBodies == 0 || maxBodies > JPH::PhysicsSystem::cMaxBodiesLimit) {
+        std::cerr << "[Physics3D] Invalid maximum body count.\n";
+        return false;
+    }
+
+    JPH::RegisterDefaultAllocator();
+    JPH::Factory::sInstance = new JPH::Factory();
+    impl_->ownsJoltFactory = true;
+    JPH::RegisterTypes();
+
+    impl_->tempAllocator = std::make_unique<JPH::TempAllocatorImplWithMallocFallback>(8 * 1024 * 1024);
+    const unsigned int threads = std::clamp(workerThreads, 1u, 4u);
+    impl_->jobSystem = std::make_unique<JPH::JobSystemThreadPool>(
+        JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers, static_cast<int>(threads));
+    impl_->physicsSystem = std::make_unique<JPH::PhysicsSystem>();
+
+    const JPH::uint bodyLimit = static_cast<JPH::uint>(maxBodies);
+    const JPH::uint maxBodyPairs = static_cast<JPH::uint>(
+        std::max<std::size_t>(4096, maxBodies * 4));
+    const JPH::uint maxContactConstraints = static_cast<JPH::uint>(
+        std::max<std::size_t>(2048, maxBodies * 2));
+
+    impl_->physicsSystem->Init(
+        bodyLimit,
+        0,
+        maxBodyPairs,
+        maxContactConstraints,
+        impl_->broadPhaseLayerInterface,
+        impl_->objectVsBroadPhaseLayerFilter,
+        impl_->objectLayerPairFilter);
+    impl_->physicsSystem->SetGravity(toJolt(impl_->gravity));
+    impl_->initialized = true;
+
+    std::cout << "[Physics3D] Jolt Physics 5.7.0 initialized. Bodies="
+              << bodyLimit << ", worker threads=" << threads << ".\n";
+    return true;
+}
+
+void PhysicsWorld3D::shutdown() noexcept {
+    if (impl_ == nullptr) return;
+
+    removeAllBodies();
+    impl_->physicsSystem.reset();
+    impl_->jobSystem.reset();
+    impl_->tempAllocator.reset();
+
+    if (impl_->ownsJoltFactory) {
+        JPH::UnregisterTypes();
+        delete JPH::Factory::sInstance;
+        JPH::Factory::sInstance = nullptr;
+        impl_->ownsJoltFactory = false;
+    }
+    impl_->initialized = false;
+}
+
+bool PhysicsWorld3D::createBody(const GameObject3D& object) {
+    if (!impl_->initialized || object.id == 0 ||
+        object.collider.type == Collider3DType::None) {
+        return false;
+    }
+    if (impl_->bodyIds.contains(object.id)) return false;
+
+    JPH::RefConst<JPH::Shape> shape;
+    const Vec3 scale{
+        std::max(std::abs(object.transform.scale.x), 0.001f),
+        std::max(std::abs(object.transform.scale.y), 0.001f),
+        std::max(std::abs(object.transform.scale.z), 0.001f)
+    };
+
+    if (object.collider.type == Collider3DType::Box) {
+        const Vec3 half{
+            object.collider.boxHalfExtents.x * scale.x,
+            object.collider.boxHalfExtents.y * scale.y,
+            object.collider.boxHalfExtents.z * scale.z
+        };
+        shape = new JPH::BoxShape(toJolt(half));
+    }
+    else if (object.collider.type == Collider3DType::Sphere) {
+        const float radius = object.collider.sphereRadius *
+            std::max({scale.x, scale.y, scale.z});
+        shape = new JPH::SphereShape(radius);
+    }
+    if (shape == nullptr) return false;
+
+    JPH::EMotionType motionType = JPH::EMotionType::Dynamic;
+    JPH::ObjectLayer layer = Layers::Moving;
+    if (object.body.isStatic) {
+        motionType = JPH::EMotionType::Static;
+        layer = Layers::NonMoving;
+    }
+    else if (object.body.isKinematic) {
+        motionType = JPH::EMotionType::Kinematic;
+        layer = Layers::Moving;
+    }
+
+    JPH::BodyCreationSettings settings(
+        shape,
+        JPH::RVec3(
+            static_cast<JPH::Real>(object.transform.position.x),
+            static_cast<JPH::Real>(object.transform.position.y),
+            static_cast<JPH::Real>(object.transform.position.z)),
+        toJoltRotation(object.transform.rotation),
+        motionType,
+        layer);
+    settings.mFriction = std::clamp(object.body.friction, 0.0f, 1.0f);
+    settings.mRestitution = std::clamp(object.body.restitution, 0.0f, 1.0f);
+    settings.mGravityFactor = object.body.gravityFactor;
+    settings.mAllowSleeping = object.body.allowSleep;
+    settings.mUserData = object.id;
+
+    if (!object.body.isStatic && !object.body.isKinematic) {
+        settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
+        settings.mMassPropertiesOverride.mMass = std::max(object.body.mass, 0.001f);
+    }
+
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    const JPH::EActivation activation = object.body.isStatic
+        ? JPH::EActivation::DontActivate : JPH::EActivation::Activate;
+    const JPH::BodyID bodyId = bodyInterface.CreateAndAddBody(settings, activation);
+    if (bodyId.IsInvalid()) {
+        std::cerr << "[Physics3D] Jolt could not allocate a body for object "
+                  << object.id << ".\n";
+        return false;
+    }
+
+    impl_->bodyIds.emplace(object.id, bodyId);
+    return true;
+}
+
+bool PhysicsWorld3D::removeBody(ObjectId3D objectId) noexcept {
+    if (!impl_->initialized) return false;
+    const auto it = impl_->bodyIds.find(objectId);
+    if (it == impl_->bodyIds.end()) return false;
+
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    bodyInterface.RemoveBody(it->second);
+    bodyInterface.DestroyBody(it->second);
+    impl_->bodyIds.erase(it);
+    return true;
+}
+
+void PhysicsWorld3D::removeAllBodies() noexcept {
+    if (impl_ == nullptr || !impl_->initialized || impl_->bodyIds.empty()) return;
+    JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+    for (const auto& [objectId, bodyId] : impl_->bodyIds) {
+        (void)objectId;
+        if (bodyInterface.IsAdded(bodyId)) bodyInterface.RemoveBody(bodyId);
+        bodyInterface.DestroyBody(bodyId);
+    }
+    impl_->bodyIds.clear();
+}
+
+void PhysicsWorld3D::setGravity(Vec3 gravityValue) noexcept {
+    if (impl_ == nullptr) return;
+    impl_->gravity = gravityValue;
+    if (impl_->initialized) impl_->physicsSystem->SetGravity(toJolt(gravityValue));
+}
+
+Vec3 PhysicsWorld3D::gravity() const noexcept {
+    return impl_ != nullptr ? impl_->gravity : Vec3{};
+}
+
+void PhysicsWorld3D::step(World3D& world, float deltaTime, int collisionSteps) {
+    if (!impl_->initialized || deltaTime <= 0.0f) return;
+    const int safeCollisionSteps = std::clamp(collisionSteps, 1, 4);
+    (void)impl_->physicsSystem->Update(
+        deltaTime, safeCollisionSteps, impl_->tempAllocator.get(), impl_->jobSystem.get());
+    syncToWorld(world);
+}
+
+void PhysicsWorld3D::syncToWorld(World3D& world) {
+    if (!impl_->initialized) return;
+    const JPH::BodyInterface& bodyInterface = impl_->physicsSystem->GetBodyInterface();
+
+    for (const auto& [objectId, bodyId] : impl_->bodyIds) {
+        GameObject3D* object = world.find(objectId);
+        if (object == nullptr || object->body.isStatic) continue;
+
+        JPH::RVec3 position;
+        JPH::Quat rotation;
+        bodyInterface.GetPositionAndRotation(bodyId, position, rotation);
+        object->transform.position = {
+            static_cast<float>(position.GetX()),
+            static_cast<float>(position.GetY()),
+            static_cast<float>(position.GetZ())
+        };
+        object->transform.rotation = fromJoltRotation(rotation);
+        object->body.linearVelocity = fromJolt(bodyInterface.GetLinearVelocity(bodyId));
+        object->body.angularVelocity = fromJolt(bodyInterface.GetAngularVelocity(bodyId));
+    }
+}
+
+std::size_t PhysicsWorld3D::bodyCount() const noexcept {
+    return impl_ != nullptr ? impl_->bodyIds.size() : 0;
+}
+
+bool PhysicsWorld3D::isInitialized() const noexcept {
+    return impl_ != nullptr && impl_->initialized;
+}
+
+} // namespace yw

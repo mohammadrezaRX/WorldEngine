@@ -1,0 +1,1451 @@
+#include "YourWorld/Renderer/Renderer3D.hpp"
+
+#include "Simulation/stb_image.h"
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_gpu.h>
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cmath>
+#include <cstring>
+#include <fstream>
+#include <iostream>
+#include <fstream>
+#include <limits>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#ifndef YW_SHADER_DIR
+#define YW_SHADER_DIR "Shaders"
+#endif
+
+namespace yw::renderer {
+namespace {
+
+struct GpuMesh final {
+    SDL_GPUBuffer* vertexBuffer = nullptr;
+    Uint32 vertexCount = 0;
+};
+
+struct alignas(16) VertexUniforms final {
+    float model[16]{};
+    float viewProjection[16]{};
+};
+
+struct alignas(16) FragmentUniforms final {
+    float baseColor[4]{};
+    float cameraPosition[4]{};
+    float lightDirection[4]{};
+    float materialParameters[4]{};
+};
+
+struct alignas(16) SandGpuInstance final {
+    float position[4]{};
+    float scaleTiling[4]{};
+    float tint[4]{};
+};
+
+struct alignas(16) SandVertexUniforms final {
+    float viewProjection[16]{};
+};
+
+struct alignas(16) SandFragmentUniforms final {
+    float cameraPosition[4]{};
+    float lightDirection[4]{};
+    float lighting[4]{};
+};
+
+struct alignas(16) SkyUniforms final {
+    float cameraPosition[4]{};
+    float cameraForward[4]{};
+    float cameraRight[4]{};
+    float cameraUp[4]{};
+    float sunDirection[4]{};
+    float cameraParameters[4]{};
+};
+
+constexpr Vec3 kSunDirection{0.36f, 0.52f, -0.77f};
+
+[[nodiscard]] std::vector<std::uint8_t> readBinaryFile(const std::string& path) {
+    std::ifstream stream(path, std::ios::binary | std::ios::ate);
+    if (!stream) return {};
+
+    const std::streamsize size = stream.tellg();
+    if (size <= 0) return {};
+    stream.seekg(0, std::ios::beg);
+
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+    if (!stream.read(reinterpret_cast<char*>(bytes.data()), size)) return {};
+    return bytes;
+}
+
+[[nodiscard]] SDL_GPUShader* createShader(
+    SDL_GPUDevice* device,
+    const std::vector<std::uint8_t>& code,
+    SDL_GPUShaderStage stage,
+    const char* name) {
+    if (code.empty()) return nullptr;
+
+    SDL_GPUShaderCreateInfo info{};
+    info.code_size = code.size();
+    info.code = code.data();
+    info.entrypoint = "main";
+    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    info.stage = stage;
+    info.num_uniform_buffers = 1;
+
+    SDL_GPUShader* shader = SDL_CreateGPUShader(device, &info);
+    if (shader == nullptr) {
+        std::cerr << "[Renderer3D] Could not create " << name
+                  << " SPIR-V shader: " << SDL_GetError() << '\n';
+    }
+    return shader;
+}
+
+[[nodiscard]] bool uploadBuffer(
+    SDL_GPUDevice* device,
+    SDL_GPUBuffer* destination,
+    const void* data,
+    Uint32 byteCount) {
+    if (device == nullptr || destination == nullptr || data == nullptr || byteCount == 0) {
+        return false;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = byteCount;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    if (transfer == nullptr) return false;
+
+    void* mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        return false;
+    }
+    std::memcpy(mapped, data, byteCount);
+    SDL_UnmapGPUTransferBuffer(device, transfer);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        return false;
+    }
+
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        return false;
+    }
+
+    SDL_GPUTransferBufferLocation source{};
+    source.transfer_buffer = transfer;
+    source.offset = 0;
+
+    SDL_GPUBufferRegion target{};
+    target.buffer = destination;
+    target.offset = 0;
+    target.size = byteCount;
+
+    SDL_UploadToGPUBuffer(copyPass, &source, &target, false);
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    return submitted;
+}
+
+[[nodiscard]] SDL_GPUShader* createSandShader(
+    SDL_GPUDevice* device, const std::vector<std::uint8_t>& code,
+    SDL_GPUShaderStage stage, Uint32 samplers, const char* name) {
+    if (code.empty()) return nullptr;
+    SDL_GPUShaderCreateInfo info{};
+    info.code_size = code.size();
+    info.code = code.data();
+    info.entrypoint = "main";
+    info.format = SDL_GPU_SHADERFORMAT_SPIRV;
+    info.stage = stage;
+    info.num_samplers = samplers;
+    info.num_uniform_buffers = 1;
+    SDL_GPUShader* shader = SDL_CreateGPUShader(device, &info);
+    if (shader == nullptr) {
+        std::cerr << "[SandRenderer] Could not create " << name
+                  << " shader: " << SDL_GetError() << '\n';
+    }
+    return shader;
+}
+
+[[nodiscard]] SDL_GPUTexture* loadBmpTexture(
+    SDL_GPUDevice* device, const std::string& path) {
+    SDL_Surface* sourceSurface = SDL_LoadBMP(path.c_str());
+    if (sourceSurface == nullptr) {
+        std::cerr << "[SandRenderer] Could not load texture " << path
+                  << ": " << SDL_GetError() << '\n';
+        return nullptr;
+    }
+    SDL_Surface* rgba = SDL_ConvertSurface(sourceSurface, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(sourceSurface);
+    if (rgba == nullptr || rgba->w <= 0 || rgba->h <= 0) {
+        if (rgba != nullptr) SDL_DestroySurface(rgba);
+        std::cerr << "[SandRenderer] Could not convert texture: " << path << '\n';
+        return nullptr;
+    }
+
+    const Uint32 width = static_cast<Uint32>(rgba->w);
+    const Uint32 height = static_cast<Uint32>(rgba->h);
+    const std::size_t byteCount = static_cast<std::size_t>(width) * height * 4U;
+    if (byteCount > std::numeric_limits<Uint32>::max()) {
+        SDL_DestroySurface(rgba);
+        return nullptr;
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    textureInfo.width = width;
+    textureInfo.height = height;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = static_cast<Uint32>(
+        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
+    if (texture == nullptr) {
+        SDL_DestroySurface(rgba);
+        std::cerr << "[SandRenderer] GPU texture allocation failed: " << SDL_GetError() << '\n';
+        return nullptr;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = static_cast<Uint32>(byteCount);
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    if (transfer == nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+        SDL_DestroySurface(rgba);
+        return nullptr;
+    }
+    auto* mapped = static_cast<std::uint8_t*>(
+        SDL_MapGPUTransferBuffer(device, transfer, false));
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        SDL_DestroySurface(rgba);
+        return nullptr;
+    }
+    const auto* pixels = static_cast<const std::uint8_t*>(rgba->pixels);
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4U;
+    for (Uint32 y = 0; y < height; ++y) {
+        std::memcpy(mapped + static_cast<std::size_t>(y) * rowBytes,
+            pixels + static_cast<std::size_t>(y) * static_cast<std::size_t>(rgba->pitch),
+            rowBytes);
+    }
+    SDL_UnmapGPUTransferBuffer(device, transfer);
+    SDL_DestroySurface(rgba);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = transfer;
+    source.offset = 0;
+    source.pixels_per_row = width;
+    source.rows_per_layer = height;
+    SDL_GPUTextureRegion destination{};
+    destination.texture = texture;
+    destination.mip_level = 0;
+    destination.layer = 0;
+    destination.x = destination.y = destination.z = 0;
+    destination.w = width;
+    destination.h = height;
+    destination.d = 1;
+    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+    if (textureInfo.num_levels > 1) {
+        SDL_GPUCommandBuffer* mipCommand = SDL_AcquireGPUCommandBuffer(device);
+        if (mipCommand == nullptr) {
+            SDL_ReleaseGPUTexture(device, texture);
+            return nullptr;
+        }
+        SDL_GenerateMipmapsForGPUTexture(mipCommand, texture);
+        if (!SDL_SubmitGPUCommandBuffer(mipCommand)) {
+            SDL_ReleaseGPUTexture(device, texture);
+            return nullptr;
+        }
+    }
+    return texture;
+}
+
+[[nodiscard]] SDL_GPUTexture* loadJpegTexture(
+    SDL_GPUDevice* device, const std::string& path, Uint32 maxDimension) {
+    int sourceWidth = 0;
+    int sourceHeight = 0;
+    int sourceChannels = 0;
+    unsigned char* decoded = stbi_load(
+        path.c_str(), &sourceWidth, &sourceHeight, &sourceChannels, 4);
+    if (decoded == nullptr || sourceWidth <= 0 || sourceHeight <= 0) {
+        if (decoded != nullptr) stbi_image_free(decoded);
+        std::cerr << "[SandRenderer] Could not decode 8-bit image " << path << '\n';
+        return nullptr;
+    }
+
+    const float scale = std::min(1.0f,
+        static_cast<float>(maxDimension) /
+        static_cast<float>(std::max(sourceWidth, sourceHeight)));
+    const Uint32 width = static_cast<Uint32>(std::max(
+        1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * scale))));
+    const Uint32 height = static_cast<Uint32>(std::max(
+        1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * scale))));
+    const std::uint64_t byteCount64 =
+        static_cast<std::uint64_t>(width) * height * 4ULL;
+    if (byteCount64 > std::numeric_limits<Uint32>::max()) {
+        stbi_image_free(decoded);
+        return nullptr;
+    }
+    const Uint32 byteCount = static_cast<Uint32>(byteCount64);
+
+    std::vector<std::uint8_t> resizedPixels;
+    const std::uint8_t* pixels = decoded;
+    if (width != static_cast<Uint32>(sourceWidth) ||
+        height != static_cast<Uint32>(sourceHeight)) {
+        resizedPixels.resize(byteCount);
+        for (Uint32 y = 0; y < height; ++y) {
+            const Uint32 sourceY0 = static_cast<Uint32>(
+                (static_cast<std::uint64_t>(y) * sourceHeight) / height);
+            const Uint32 sourceY1 = std::max(sourceY0 + 1U, static_cast<Uint32>(
+                (static_cast<std::uint64_t>(y + 1U) * sourceHeight) / height));
+            for (Uint32 x = 0; x < width; ++x) {
+                const Uint32 sourceX0 = static_cast<Uint32>(
+                    (static_cast<std::uint64_t>(x) * sourceWidth) / width);
+                const Uint32 sourceX1 = std::max(sourceX0 + 1U, static_cast<Uint32>(
+                    (static_cast<std::uint64_t>(x + 1U) * sourceWidth) / width));
+                std::uint32_t accum[4]{};
+                std::uint32_t sampleCount = 0;
+                for (Uint32 sy = sourceY0; sy < std::min(sourceY1, static_cast<Uint32>(sourceHeight)); ++sy) {
+                    for (Uint32 sx = sourceX0; sx < std::min(sourceX1, static_cast<Uint32>(sourceWidth)); ++sx) {
+                        const std::size_t sourceIndex =
+                            (static_cast<std::size_t>(sy) * static_cast<std::size_t>(sourceWidth) +
+                             sx) * 4U;
+                        for (std::size_t channel = 0; channel < 4; ++channel)
+                            accum[channel] += decoded[sourceIndex + channel];
+                        ++sampleCount;
+                    }
+                }
+                const std::size_t targetIndex =
+                    (static_cast<std::size_t>(y) * width + x) * 4U;
+                const std::uint32_t divisor = std::max(sampleCount, 1U);
+                for (std::size_t channel = 0; channel < 4; ++channel)
+                    resizedPixels[targetIndex + channel] = static_cast<std::uint8_t>(
+                        (accum[channel] + divisor / 2U) / divisor);
+            }
+        }
+        pixels = resizedPixels.data();
+    }
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    textureInfo.width = width;
+    textureInfo.height = height;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = static_cast<Uint32>(
+        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
+    if (texture == nullptr) {
+        stbi_image_free(decoded);
+        std::cerr << "[SandRenderer] GPU allocation failed for " << path
+                  << ": " << SDL_GetError() << '\n';
+        return nullptr;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = byteCount;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    if (transfer == nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+        stbi_image_free(decoded);
+        return nullptr;
+    }
+    auto* mapped = static_cast<std::uint8_t*>(
+        SDL_MapGPUTransferBuffer(device, transfer, false));
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        stbi_image_free(decoded);
+        return nullptr;
+    }
+    std::memcpy(mapped, pixels, byteCount);
+    SDL_UnmapGPUTransferBuffer(device, transfer);
+    stbi_image_free(decoded);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = transfer;
+    source.offset = 0;
+    source.pixels_per_row = width;
+    source.rows_per_layer = height;
+    SDL_GPUTextureRegion destination{};
+    destination.texture = texture;
+    destination.mip_level = 0;
+    destination.layer = 0;
+    destination.x = destination.y = destination.z = 0;
+    destination.w = width;
+    destination.h = height;
+    destination.d = 1;
+    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(device, texture);
+        return nullptr;
+    }
+
+    if (textureInfo.num_levels > 1) {
+        SDL_GPUCommandBuffer* mipCommand = SDL_AcquireGPUCommandBuffer(device);
+        if (mipCommand == nullptr) {
+            SDL_ReleaseGPUTexture(device, texture);
+            return nullptr;
+        }
+        SDL_GenerateMipmapsForGPUTexture(mipCommand, texture);
+        if (!SDL_SubmitGPUCommandBuffer(mipCommand)) {
+            SDL_ReleaseGPUTexture(device, texture);
+            return nullptr;
+        }
+    }
+    std::cout << "[SandRenderer] Loaded " << path << " (" << width << "x"
+              << height << ", full mip chain).\n";
+    return texture;
+}
+
+[[nodiscard]] std::vector<MeshVertex3D> expandMeshVertices(const Mesh3D& mesh) {
+    std::vector<MeshVertex3D> result;
+    result.reserve(mesh.indices.size());
+    for (const std::uint32_t index : mesh.indices) {
+        if (index >= mesh.vertices.size()) return {};
+        result.push_back(mesh.vertices[index]);
+    }
+    return result;
+}
+
+[[nodiscard]] std::uint32_t grainHash(std::uint32_t value) noexcept {
+    value ^= value >> 16U;
+    value *= 0x7FEB352DU;
+    value ^= value >> 15U;
+    value *= 0x846CA68BU;
+    value ^= value >> 16U;
+    return value;
+}
+
+[[nodiscard]] float grainRandom(std::uint32_t seed) noexcept {
+    return static_cast<float>(grainHash(seed) & 0x00FFFFFFU) / 16777215.0f;
+}
+
+[[nodiscard]] std::vector<MeshVertex3D> makeIrregularGrainVertices() {
+    const Mesh3D source = Mesh3D::makeUvSphere(10, 6);
+    std::vector<MeshVertex3D> vertices = expandMeshVertices(source);
+    for (MeshVertex3D& vertex : vertices) {
+        const Vec3 direction = vertex.position.normalized();
+        const int qx = static_cast<int>(std::lround((direction.x + 1.0f) * 2048.0f));
+        const int qy = static_cast<int>(std::lround((direction.y + 1.0f) * 2048.0f));
+        const int qz = static_cast<int>(std::lround((direction.z + 1.0f) * 2048.0f));
+        const std::uint32_t seed = grainHash(
+            static_cast<std::uint32_t>(qx * 73856093) ^
+            static_cast<std::uint32_t>(qy * 19349663) ^
+            static_cast<std::uint32_t>(qz * 83492791));
+        const float radial = 0.91f + 0.18f * grainRandom(seed);
+        vertex.position = {
+            direction.x * radial,
+            direction.y * radial * 0.68f,
+            direction.z * radial * 0.86f
+        };
+    }
+
+    // Flat per-face normals expose the grain's angular facets instead of a smooth sphere.
+    for (std::size_t i = 0; i + 2 < vertices.size(); i += 3) {
+        const Vec3 a = vertices[i].position;
+        const Vec3 b = vertices[i + 1].position;
+        const Vec3 c = vertices[i + 2].position;
+        Vec3 normal = cross(b - a, c - a).normalized();
+        const Vec3 center = (a + b + c) / 3.0f;
+        if (dot(normal, center) < 0.0f) normal = -normal;
+        if (normal.lengthSquared() < 1.0e-8f) normal = center.normalized();
+        vertices[i].normal = normal;
+        vertices[i + 1].normal = normal;
+        vertices[i + 2].normal = normal;
+    }
+    return vertices;
+}
+
+} // namespace
+
+class Renderer3D::Impl final {
+public:
+    SDL_Window* window = nullptr;
+    SDL_GPUDevice* device = nullptr;
+    SDL_GPUGraphicsPipeline* pipeline = nullptr;
+    SDL_GPUGraphicsPipeline* overlayPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* skyPipeline = nullptr;
+    SDL_GPUTexture* depthTexture = nullptr;
+    SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+
+    SDL_GPUCommandBuffer* commandBuffer = nullptr;
+    SDL_GPURenderPass* renderPass = nullptr;
+    SDL_GPUTexture* swapchainTexture = nullptr;
+
+    Camera3D camera{};
+    std::unordered_map<MeshHandle, GpuMesh> meshes;
+    MeshHandle nextMeshHandle = 1;
+
+    Uint32 width = 0;
+    Uint32 height = 0;
+    SDL_GPUGraphicsPipeline* sandPipeline = nullptr;
+    SDL_GPUBuffer* sandSphereBuffer = nullptr;
+    SDL_GPUBuffer* sandGroundBuffer = nullptr;
+    SDL_GPUBuffer* sandSurfaceBuffer = nullptr;
+    SDL_GPUBuffer* sandInstanceBuffer = nullptr;
+    SDL_GPUBuffer* sandGroundInstanceBuffer = nullptr;
+    SDL_GPUBuffer* sandSurfaceInstanceBuffer = nullptr;
+    Uint32 sandSphereVertexCount = 0;
+    Uint32 sandGroundVertexCount = 0;
+    Uint32 sandSurfaceVertexCount = 0;
+    Uint32 sandInstanceCount = 0;
+    std::array<SDL_GPUTexture*, 3> sandTextures{};
+    std::array<SDL_GPUTexture*, 3> groundTextures{};
+    SDL_GPUSampler* sandSampler = nullptr;
+    bool sandReady = false;
+
+    bool frameActive = false;
+    bool vsyncEnabled = true;
+    bool ready = false;
+};
+
+Renderer3D::~Renderer3D() {
+    destroy();
+}
+
+bool Renderer3D::create(void* nativeWindow) {
+    if (nativeWindow == nullptr) {
+        std::cerr << "[Renderer3D] Cannot create Vulkan renderer: null window.\n";
+        return false;
+    }
+    if (isReady()) return true;
+    if (impl_ == nullptr) impl_ = new Impl{};
+
+    impl_->window = static_cast<SDL_Window*>(nativeWindow);
+    impl_->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, "vulkan");
+    if (impl_->device == nullptr) {
+        std::cerr << "[Renderer3D] Vulkan GPU device creation failed: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+    const char* driver = SDL_GetGPUDeviceDriver(impl_->device);
+    if (driver == nullptr || std::string(driver) != "vulkan") {
+        std::cerr << "[Renderer3D] Requested Vulkan, but SDL selected: "
+                  << (driver != nullptr ? driver : "unknown") << '\n';
+        destroy();
+        return false;
+    }
+    if (!SDL_ClaimWindowForGPUDevice(impl_->device, impl_->window)) {
+        std::cerr << "[Renderer3D] Could not claim window for Vulkan: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+    (void)SDL_SetGPUAllowedFramesInFlight(impl_->device, 2);
+    impl_->swapchainFormat = SDL_GetGPUSwapchainTextureFormat(
+        impl_->device, impl_->window);
+    if (impl_->swapchainFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        std::cerr << "[Renderer3D] Invalid Vulkan swapchain format.\n";
+        destroy();
+        return false;
+    }
+    const std::string shaderRoot = YW_SHADER_DIR;
+    const auto vertexCode = readBinaryFile(shaderRoot + "/world_3d.vert.spv");
+    const auto fragmentCode = readBinaryFile(shaderRoot + "/world_3d.frag.spv");
+    if (vertexCode.empty() || fragmentCode.empty()) {
+        std::cerr << "[Renderer3D] Compiled SPIR-V files were not found in "
+                  << shaderRoot << ".\n";
+        destroy();
+        return false;
+    }
+    SDL_GPUShader* vertexShader = createShader(
+        impl_->device, vertexCode, SDL_GPU_SHADERSTAGE_VERTEX, "vertex");
+    if (vertexShader == nullptr) {
+        destroy();
+        return false;
+    }
+    SDL_GPUShader* fragmentShader = createShader(
+        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment");
+    if (fragmentShader == nullptr) {
+        SDL_ReleaseGPUShader(impl_->device, vertexShader);
+        destroy();
+        return false;
+    }
+    SDL_GPUVertexBufferDescription vertexBufferDescription{};
+    vertexBufferDescription.slot = 0;
+    vertexBufferDescription.pitch = static_cast<Uint32>(sizeof(MeshVertex3D));
+    vertexBufferDescription.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+    const SDL_GPUVertexAttribute attributes[] = {
+        {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+            static_cast<Uint32>(offsetof(MeshVertex3D, position))},
+        {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+            static_cast<Uint32>(offsetof(MeshVertex3D, normal))},
+        {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
+            static_cast<Uint32>(offsetof(MeshVertex3D, uv))}
+    };
+
+    SDL_GPUVertexInputState vertexInput{};
+    vertexInput.vertex_buffer_descriptions = &vertexBufferDescription;
+    vertexInput.num_vertex_buffers = 1;
+    vertexInput.vertex_attributes = attributes;
+    vertexInput.num_vertex_attributes = 3;
+
+    SDL_GPUColorTargetDescription colorTarget{};
+    colorTarget.format = impl_->swapchainFormat;
+
+    SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.vertex_shader = vertexShader;
+    pipelineInfo.fragment_shader = fragmentShader;
+    pipelineInfo.vertex_input_state = vertexInput;
+    pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pipelineInfo.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pipelineInfo.rasterizer_state.enable_depth_clip = true;
+    pipelineInfo.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    pipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+    pipelineInfo.depth_stencil_state.enable_depth_test = true;
+    pipelineInfo.depth_stencil_state.enable_depth_write = true;
+    pipelineInfo.target_info.color_target_descriptions = &colorTarget;
+    pipelineInfo.target_info.num_color_targets = 1;
+    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.has_depth_stencil_target = true;
+    impl_->pipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
+
+    // HUD geometry (crosshair) must remain visible regardless of world depth.
+    SDL_GPUGraphicsPipelineCreateInfo overlayInfo = pipelineInfo;
+    overlayInfo.depth_stencil_state.enable_depth_test = false;
+    overlayInfo.depth_stencil_state.enable_depth_write = false;
+    impl_->overlayPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &overlayInfo);
+
+    // Full-screen sky pipeline: no vertex buffers and no depth interaction.
+    const auto skyVertexCode = readBinaryFile(shaderRoot + "/sky_fullscreen.vert.spv");
+    const auto skyFragmentCode = readBinaryFile(shaderRoot + "/sky_atmosphere.frag.spv");
+    SDL_GPUShader* skyVertexShader = nullptr;
+    SDL_GPUShader* skyFragmentShader = nullptr;
+    if (!skyVertexCode.empty() && !skyFragmentCode.empty()) {
+        SDL_GPUShaderCreateInfo skyVertexInfo{};
+        skyVertexInfo.code_size = skyVertexCode.size();
+        skyVertexInfo.code = skyVertexCode.data();
+        skyVertexInfo.entrypoint = "main";
+        skyVertexInfo.format = SDL_GPU_SHADERFORMAT_SPIRV;
+        skyVertexInfo.stage = SDL_GPU_SHADERSTAGE_VERTEX;
+        skyVertexInfo.num_uniform_buffers = 0;
+        skyVertexShader = SDL_CreateGPUShader(impl_->device, &skyVertexInfo);
+        skyFragmentShader = createShader(
+            impl_->device, skyFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
+            "atmosphere fragment");
+    }
+
+    if (skyVertexShader != nullptr && skyFragmentShader != nullptr) {
+        SDL_GPUGraphicsPipelineCreateInfo skyInfo = pipelineInfo;
+        skyInfo.vertex_shader = skyVertexShader;
+        skyInfo.fragment_shader = skyFragmentShader;
+        skyInfo.vertex_input_state = SDL_GPUVertexInputState{};
+        skyInfo.depth_stencil_state.enable_depth_test = false;
+        skyInfo.depth_stencil_state.enable_depth_write = false;
+        impl_->skyPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &skyInfo);
+    }
+    if (skyVertexShader != nullptr) SDL_ReleaseGPUShader(impl_->device, skyVertexShader);
+    if (skyFragmentShader != nullptr) SDL_ReleaseGPUShader(impl_->device, skyFragmentShader);
+
+    SDL_ReleaseGPUShader(impl_->device, vertexShader);
+    SDL_ReleaseGPUShader(impl_->device, fragmentShader);
+    if (impl_->pipeline == nullptr || impl_->overlayPipeline == nullptr ||
+        impl_->skyPipeline == nullptr) {
+        std::cerr << "[Renderer3D] Vulkan graphics pipeline creation failed: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+    impl_->ready = true;
+    std::cout << "[Renderer3D] Vulkan GPU backend initialized. Driver="
+              << driver << ", swapchain format="
+              << static_cast<int>(impl_->swapchainFormat) << ".\n";
+    return true;
+}
+
+MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
+    if (!isReady() || !mesh.isValid()) return 0;
+    if (mesh.indices.size() > std::numeric_limits<Uint32>::max() ||
+        mesh.indices.size() > std::numeric_limits<std::size_t>::max() / sizeof(MeshVertex3D)) {
+        return 0;
+    }
+
+    std::vector<MeshVertex3D> expanded;
+    expanded.reserve(mesh.indices.size());
+    for (const std::uint32_t index : mesh.indices) {
+        if (index >= mesh.vertices.size()) {
+            std::cerr << "[Renderer3D] Mesh contains an out-of-range index.\n";
+            return 0;
+        }
+        expanded.push_back(mesh.vertices[index]);
+    }
+    if (expanded.empty()) return 0;
+
+    const std::size_t byteSize = expanded.size() * sizeof(MeshVertex3D);
+    if (byteSize > std::numeric_limits<Uint32>::max()) return 0;
+
+    SDL_GPUBufferCreateInfo bufferInfo{};
+    bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bufferInfo.size = static_cast<Uint32>(byteSize);
+
+    GpuMesh gpu{};
+    gpu.vertexBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (gpu.vertexBuffer == nullptr) {
+        std::cerr << "[Renderer3D] Vulkan vertex buffer creation failed: "
+                  << SDL_GetError() << '\n';
+        return 0;
+    }
+
+    if (!uploadBuffer(
+        impl_->device, gpu.vertexBuffer, expanded.data(),
+        static_cast<Uint32>(byteSize))) {
+        SDL_ReleaseGPUBuffer(impl_->device, gpu.vertexBuffer);
+        std::cerr << "[Renderer3D] Vulkan mesh upload failed: " << SDL_GetError() << '\n';
+        return 0;
+    }
+
+    gpu.vertexCount = static_cast<Uint32>(expanded.size());
+    const MeshHandle handle = impl_->nextMeshHandle++;
+    impl_->meshes.emplace(handle, gpu);
+    return handle;
+}
+
+bool Renderer3D::createSandResources(const std::string& textureDirectory) {
+    if (!isReady() || impl_->sandReady) return impl_ != nullptr && impl_->sandReady;
+
+    const std::string shaderRoot = YW_SHADER_DIR;
+    const auto vertexCode = readBinaryFile(shaderRoot + "/sand_instanced.vert.spv");
+    const auto fragmentCode = readBinaryFile(shaderRoot + "/sand_pbr.frag.spv");
+    SDL_GPUShader* vertexShader = createSandShader(
+        impl_->device, vertexCode, SDL_GPU_SHADERSTAGE_VERTEX, 0, "instanced vertex");
+    SDL_GPUShader* fragmentShader = createSandShader(
+        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, 3, "textured PBR fragment");
+    if (vertexShader == nullptr || fragmentShader == nullptr) {
+        if (vertexShader != nullptr) SDL_ReleaseGPUShader(impl_->device, vertexShader);
+        if (fragmentShader != nullptr) SDL_ReleaseGPUShader(impl_->device, fragmentShader);
+        return false;
+    }
+
+    SDL_GPUVertexBufferDescription vertexDescriptions[2]{};
+    vertexDescriptions[0].slot = 0;
+    vertexDescriptions[0].pitch = static_cast<Uint32>(sizeof(MeshVertex3D));
+    vertexDescriptions[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+    vertexDescriptions[1].slot = 1;
+    vertexDescriptions[1].pitch = static_cast<Uint32>(sizeof(SandGpuInstance));
+    vertexDescriptions[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+
+    const SDL_GPUVertexAttribute attributes[] = {
+        {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+            static_cast<Uint32>(offsetof(MeshVertex3D, position))},
+        {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
+            static_cast<Uint32>(offsetof(MeshVertex3D, normal))},
+        {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
+            static_cast<Uint32>(offsetof(MeshVertex3D, uv))},
+        {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+            static_cast<Uint32>(offsetof(SandGpuInstance, position))},
+        {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+            static_cast<Uint32>(offsetof(SandGpuInstance, scaleTiling))},
+        {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+            static_cast<Uint32>(offsetof(SandGpuInstance, tint))}
+    };
+    SDL_GPUVertexInputState vertexInput{};
+    vertexInput.vertex_buffer_descriptions = vertexDescriptions;
+    vertexInput.num_vertex_buffers = 2;
+    vertexInput.vertex_attributes = attributes;
+    vertexInput.num_vertex_attributes = 6;
+
+    SDL_GPUColorTargetDescription colorTarget{};
+    colorTarget.format = impl_->swapchainFormat;
+    SDL_GPUGraphicsPipelineCreateInfo pipelineInfo{};
+    pipelineInfo.vertex_shader = vertexShader;
+    pipelineInfo.fragment_shader = fragmentShader;
+    pipelineInfo.vertex_input_state = vertexInput;
+    pipelineInfo.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+    pipelineInfo.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+    pipelineInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+    pipelineInfo.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+    pipelineInfo.rasterizer_state.enable_depth_clip = true;
+    pipelineInfo.multisample_state.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    pipelineInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+    pipelineInfo.depth_stencil_state.enable_depth_test = true;
+    pipelineInfo.depth_stencil_state.enable_depth_write = true;
+    pipelineInfo.target_info.color_target_descriptions = &colorTarget;
+    pipelineInfo.target_info.num_color_targets = 1;
+    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.has_depth_stencil_target = true;
+    impl_->sandPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
+    SDL_ReleaseGPUShader(impl_->device, vertexShader);
+    SDL_ReleaseGPUShader(impl_->device, fragmentShader);
+    if (impl_->sandPipeline == nullptr) {
+        std::cerr << "[SandRenderer] Pipeline creation failed: " << SDL_GetError() << '\n';
+        return false;
+    }
+
+    const auto grainVertices = makeIrregularGrainVertices();
+    const Mesh3D plane = Mesh3D::makePlane();
+    const auto planeVertices = expandMeshVertices(plane);
+    if (grainVertices.empty() || planeVertices.empty()) return false;
+
+    SDL_GPUBufferCreateInfo bufferInfo{};
+    bufferInfo.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bufferInfo.size = static_cast<Uint32>(grainVertices.size() * sizeof(MeshVertex3D));
+    impl_->sandSphereBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandSphereBuffer == nullptr ||
+        !uploadBuffer(impl_->device, impl_->sandSphereBuffer, grainVertices.data(),
+            static_cast<Uint32>(grainVertices.size() * sizeof(MeshVertex3D)))) return false;
+    impl_->sandSphereVertexCount = static_cast<Uint32>(grainVertices.size());
+
+    bufferInfo.size = static_cast<Uint32>(planeVertices.size() * sizeof(MeshVertex3D));
+    impl_->sandGroundBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandGroundBuffer == nullptr ||
+        !uploadBuffer(impl_->device, impl_->sandGroundBuffer, planeVertices.data(),
+            static_cast<Uint32>(planeVertices.size() * sizeof(MeshVertex3D)))) return false;
+    impl_->sandGroundVertexCount = static_cast<Uint32>(planeVertices.size());
+
+    // Dynamic heightfield mesh: 80x80 cells, two triangles per cell.
+    constexpr Uint32 maxSurfaceVertices = 80U * 80U * 6U;
+    bufferInfo.size = maxSurfaceVertices * static_cast<Uint32>(sizeof(MeshVertex3D));
+    impl_->sandSurfaceBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandSurfaceBuffer == nullptr) return false;
+
+    constexpr Uint32 maxInstances = 32768;
+    bufferInfo.size = maxInstances * static_cast<Uint32>(sizeof(SandGpuInstance));
+    impl_->sandInstanceBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandInstanceBuffer == nullptr) return false;
+
+    SandGpuInstance groundInstance{};
+    groundInstance.position[0] = 0.0f;
+    // Keep the visual contact plane coincident with the DEM ground at y=0.
+    // The tiny positive offset avoids depth fighting with the platform top.
+    groundInstance.position[1] = 0.001f;
+    groundInstance.position[2] = 0.0f;
+    groundInstance.position[3] = -1.0f; // Reserved no-rotation marker for the flat ground.
+    groundInstance.scaleTiling[0] = 80.0f;
+    groundInstance.scaleTiling[1] = 1.0f;
+    groundInstance.scaleTiling[2] = 80.0f;
+    groundInstance.scaleTiling[3] = 80.0f;
+    groundInstance.tint[0] = groundInstance.tint[1] =
+        groundInstance.tint[2] = groundInstance.tint[3] = 1.0f;
+    bufferInfo.size = static_cast<Uint32>(sizeof(SandGpuInstance));
+    impl_->sandGroundInstanceBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandGroundInstanceBuffer == nullptr ||
+        !uploadBuffer(impl_->device, impl_->sandGroundInstanceBuffer,
+            &groundInstance, static_cast<Uint32>(sizeof(groundInstance)))) return false;
+
+    SandGpuInstance surfaceInstance{};
+    surfaceInstance.position[1] = 0.003f;
+    surfaceInstance.scaleTiling[0] = 1.0f;
+    surfaceInstance.scaleTiling[1] = 1.0f;
+    surfaceInstance.scaleTiling[2] = 1.0f;
+    surfaceInstance.scaleTiling[3] = 3.0f;
+    surfaceInstance.tint[0] = surfaceInstance.tint[1] =
+        surfaceInstance.tint[2] = surfaceInstance.tint[3] = 1.0f;
+    bufferInfo.size = static_cast<Uint32>(sizeof(SandGpuInstance));
+    impl_->sandSurfaceInstanceBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
+    if (impl_->sandSurfaceInstanceBuffer == nullptr ||
+        !uploadBuffer(impl_->device, impl_->sandSurfaceInstanceBuffer,
+            &surfaceInstance, static_cast<Uint32>(sizeof(surfaceInstance)))) return false;
+
+    const std::string sandRoot = textureDirectory + "/PolyHaven/DenseSand/";
+    const std::string groundRoot = textureDirectory + "/ambientCG/Ground061/";
+    const std::array<std::string, 3> sandPaths{
+        sandRoot + "dense_sand_albedo_8k.jpg",
+        sandRoot + "dense_sand_normal_gl_8k.jpg",
+        sandRoot + "dense_sand_roughness_8k.jpg"
+    };
+    const std::array<std::string, 3> groundPaths{
+        groundRoot + "Ground061_8K-JPG_Color.jpg",
+        groundRoot + "Ground061_8K-JPG_NormalGL.jpg",
+        groundRoot + "Ground061_8K-JPG_Roughness.jpg"
+    };
+    for (std::size_t i = 0; i < 3; ++i) {
+        // Sample the 8K source maps into 4K runtime textures. Box filtering reduces
+        // aliasing; roughness is capped at 2K to leave VRAM for the 4 GB GPU.
+        const Uint32 maxDimension = i == 2 ? 2048U : 4096U;
+        impl_->sandTextures[i] = loadJpegTexture(
+            impl_->device, sandPaths[i], maxDimension);
+        impl_->groundTextures[i] = loadJpegTexture(
+            impl_->device, groundPaths[i], maxDimension);
+        if (impl_->sandTextures[i] == nullptr || impl_->groundTextures[i] == nullptr) {
+            std::cerr << "[SandRenderer] A required source PBR texture could not be uploaded.\n";
+            return false;
+        }
+    }
+
+    SDL_GPUSamplerCreateInfo samplerInfo{};
+    samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+    samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+    samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+    samplerInfo.max_anisotropy = 8.0f;
+    samplerInfo.enable_anisotropy = true;
+    samplerInfo.max_lod = 13.0f;
+    impl_->sandSampler = SDL_CreateGPUSampler(impl_->device, &samplerInfo);
+    if (impl_->sandSampler == nullptr) {
+        std::cerr << "[SandRenderer] Sampler creation failed: " << SDL_GetError() << '\n';
+        return false;
+    }
+
+    impl_->sandReady = true;
+    std::cout << "[SandRenderer] Irregular faceted grains ready: 4K runtime albedo/normal "
+              << "from 8K sources, 2K roughness, full mip chain and 8x anisotropy.\n";
+    return true;
+}
+
+bool Renderer3D::updateSandInstances(
+    const std::vector<SandRenderInstance>& instances) {
+    if (impl_ == nullptr || !impl_->sandReady || impl_->sandInstanceBuffer == nullptr) {
+        return false;
+    }
+    constexpr std::size_t maxInstances = 32768;
+    if (instances.size() > maxInstances) {
+        std::cerr << "[SandRenderer] Instance limit exceeded: " << instances.size() << '\n';
+        return false;
+    }
+    if (instances.empty()) {
+        impl_->sandInstanceCount = 0;
+        return true;
+    }
+    std::vector<SandGpuInstance> gpuInstances;
+    gpuInstances.reserve(instances.size());
+    for (const SandRenderInstance& source : instances) {
+        SandGpuInstance target{};
+        target.position[0] = source.position.x;
+        target.position[1] = source.position.y;
+        target.position[2] = source.position.z;
+        target.position[3] = source.rotationSeed;
+        target.scaleTiling[0] = source.scale.x;
+        target.scaleTiling[1] = source.scale.y;
+        target.scaleTiling[2] = source.scale.z;
+        target.scaleTiling[3] = source.textureScale;
+        target.tint[0] = source.tint.x;
+        target.tint[1] = source.tint.y;
+        target.tint[2] = source.tint.z;
+        target.tint[3] = 1.0f;
+        gpuInstances.push_back(target);
+    }
+    const Uint32 byteCount = static_cast<Uint32>(
+        gpuInstances.size() * sizeof(SandGpuInstance));
+    if (!uploadBuffer(impl_->device, impl_->sandInstanceBuffer,
+                      gpuInstances.data(), byteCount)) {
+        std::cerr << "[SandRenderer] Instance buffer upload failed: " << SDL_GetError() << '\n';
+        return false;
+    }
+    impl_->sandInstanceCount = static_cast<Uint32>(gpuInstances.size());
+    return true;
+}
+
+bool Renderer3D::updateSandSurface(const std::vector<MeshVertex3D>& vertices) {
+    if (impl_ == nullptr || !impl_->sandReady || impl_->sandSurfaceBuffer == nullptr) return false;
+    constexpr std::size_t maxVertices = 80U * 80U * 6U;
+    if (vertices.empty() || vertices.size() > maxVertices || vertices.size() % 3U != 0U) return false;
+    const Uint32 byteCount = static_cast<Uint32>(vertices.size() * sizeof(MeshVertex3D));
+    if (!uploadBuffer(impl_->device, impl_->sandSurfaceBuffer, vertices.data(), byteCount)) {
+        std::cerr << "[SandRenderer] Heightfield upload failed: " << SDL_GetError() << '\\n';
+        return false;
+    }
+    impl_->sandSurfaceVertexCount = static_cast<Uint32>(vertices.size());
+    return true;
+}
+
+void Renderer3D::drawSandGround() noexcept {
+    if (impl_ == nullptr || !impl_->sandReady || !impl_->frameActive) return;
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->sandPipeline);
+    const SDL_GPUBufferBinding bindings[] = {
+        {impl_->sandGroundBuffer, 0},
+        {impl_->sandGroundInstanceBuffer, 0}
+    };
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, bindings, 2);
+    SDL_GPUTextureSamplerBinding textures[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        textures[i].texture = impl_->groundTextures[i];
+        textures[i].sampler = impl_->sandSampler;
+    }
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textures, 3);
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+    SandVertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
+                sizeof(vertexUniforms.viewProjection));
+    SandFragmentUniforms fragmentUniforms{};
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lighting[0] = 0.26f;
+    fragmentUniforms.lighting[1] = 3.50f;
+    fragmentUniforms.lighting[2] = 3.32f;
+    fragmentUniforms.lighting[3] = 3.05f;
+    SDL_PushGPUVertexUniformData(impl_->commandBuffer, 0,
+        &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(impl_->commandBuffer, 0,
+        &fragmentUniforms, static_cast<Uint32>(sizeof(fragmentUniforms)));
+    SDL_DrawGPUPrimitives(impl_->renderPass, impl_->sandGroundVertexCount, 1, 0, 0);
+}
+
+void Renderer3D::drawSandSurface() noexcept {
+    if (impl_ == nullptr || !impl_->sandReady || !impl_->frameActive ||
+        impl_->sandSurfaceVertexCount == 0) return;
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->sandPipeline);
+    const SDL_GPUBufferBinding bindings[] = {
+        {impl_->sandSurfaceBuffer, 0},
+        {impl_->sandSurfaceInstanceBuffer, 0}
+    };
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, bindings, 2);
+    SDL_GPUTextureSamplerBinding textures[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        textures[i].texture = impl_->sandTextures[i];
+        textures[i].sampler = impl_->sandSampler;
+    }
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textures, 3);
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+    SandVertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.viewProjection, viewProjection.data(), sizeof(vertexUniforms.viewProjection));
+    SandFragmentUniforms fragmentUniforms{};
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lighting[0] = 0.26f;
+    fragmentUniforms.lighting[1] = 3.50f;
+    fragmentUniforms.lighting[2] = 3.32f;
+    fragmentUniforms.lighting[3] = 3.05f;
+    SDL_PushGPUVertexUniformData(impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(impl_->commandBuffer, 0, &fragmentUniforms, static_cast<Uint32>(sizeof(fragmentUniforms)));
+    SDL_DrawGPUPrimitives(impl_->renderPass, impl_->sandSurfaceVertexCount, 1, 0, 0);
+}
+
+void Renderer3D::drawSandParticles() noexcept {
+    if (impl_ == nullptr || !impl_->sandReady || !impl_->frameActive ||
+        impl_->sandInstanceCount == 0) return;
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->sandPipeline);
+    const SDL_GPUBufferBinding bindings[] = {
+        {impl_->sandSphereBuffer, 0},
+        {impl_->sandInstanceBuffer, 0}
+    };
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, bindings, 2);
+    SDL_GPUTextureSamplerBinding textures[3]{};
+    for (std::size_t i = 0; i < 3; ++i) {
+        textures[i].texture = impl_->sandTextures[i];
+        textures[i].sampler = impl_->sandSampler;
+    }
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textures, 3);
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+    SandVertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
+                sizeof(vertexUniforms.viewProjection));
+    SandFragmentUniforms fragmentUniforms{};
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lighting[0] = 0.26f;
+    fragmentUniforms.lighting[1] = 3.50f;
+    fragmentUniforms.lighting[2] = 3.32f;
+    fragmentUniforms.lighting[3] = 3.05f;
+    SDL_PushGPUVertexUniformData(impl_->commandBuffer, 0,
+        &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(impl_->commandBuffer, 0,
+        &fragmentUniforms, static_cast<Uint32>(sizeof(fragmentUniforms)));
+    SDL_DrawGPUPrimitives(impl_->renderPass, impl_->sandSphereVertexCount,
+                          impl_->sandInstanceCount, 0, 0);
+}
+
+void Renderer3D::destroyMesh(MeshHandle handle) noexcept {
+    if (impl_ == nullptr || impl_->device == nullptr) return;
+    const auto it = impl_->meshes.find(handle);
+    if (it == impl_->meshes.end()) return;
+    if (it->second.vertexBuffer != nullptr) {
+        SDL_ReleaseGPUBuffer(impl_->device, it->second.vertexBuffer);
+    }
+    impl_->meshes.erase(it);
+}
+
+void Renderer3D::setCamera(const Camera3D& camera) noexcept {
+    if (impl_ != nullptr) impl_->camera = camera;
+    if (impl_ != nullptr && impl_->height > 0) {
+        impl_->camera.aspectRatio = static_cast<float>(impl_->width) /
+            static_cast<float>(impl_->height);
+    }
+}
+
+void Renderer3D::drawSky(
+    float elapsedSeconds, const Vec3& requestedSunDirection) noexcept {
+    if (!isReady() || !impl_->frameActive || impl_->skyPipeline == nullptr) return;
+
+    const Vec3 forward = (impl_->camera.target - impl_->camera.position).normalized();
+    const Vec3 worldUp{0.0f, 1.0f, 0.0f};
+    const Vec3 right = cross(forward, worldUp).normalized();
+    const Vec3 up = cross(right, forward).normalized();
+    const Vec3 sunDirection = requestedSunDirection.normalized();
+
+    SkyUniforms uniforms{};
+    uniforms.cameraPosition[0] = impl_->camera.position.x;
+    uniforms.cameraPosition[1] = impl_->camera.position.y;
+    uniforms.cameraPosition[2] = impl_->camera.position.z;
+    uniforms.cameraForward[0] = forward.x;
+    uniforms.cameraForward[1] = forward.y;
+    uniforms.cameraForward[2] = forward.z;
+    uniforms.cameraRight[0] = right.x;
+    uniforms.cameraRight[1] = right.y;
+    uniforms.cameraRight[2] = right.z;
+    uniforms.cameraUp[0] = up.x;
+    uniforms.cameraUp[1] = up.y;
+    uniforms.cameraUp[2] = up.z;
+    uniforms.sunDirection[0] = sunDirection.x;
+    uniforms.sunDirection[1] = sunDirection.y;
+    uniforms.sunDirection[2] = sunDirection.z;
+    uniforms.cameraParameters[0] = impl_->camera.verticalFovRadians;
+    uniforms.cameraParameters[1] = impl_->camera.aspectRatio;
+    uniforms.cameraParameters[2] = elapsedSeconds;
+    uniforms.cameraParameters[3] = 1.0f;
+
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->skyPipeline);
+    SDL_PushGPUFragmentUniformData(
+        impl_->commandBuffer, 0, &uniforms, static_cast<Uint32>(sizeof(uniforms)));
+    SDL_DrawGPUPrimitives(impl_->renderPass, 3, 1, 0, 0);
+}
+
+void Renderer3D::beginFrame(Color clearColor) noexcept {
+    if (!isReady() || impl_->frameActive) return;
+    impl_->commandBuffer = SDL_AcquireGPUCommandBuffer(impl_->device);
+    if (impl_->commandBuffer == nullptr) {
+        std::cerr << "[Renderer3D] Could not acquire Vulkan command buffer: "
+                  << SDL_GetError() << '\n';
+        return;
+    }
+
+    impl_->swapchainTexture = nullptr;
+    Uint32 width = 0;
+    Uint32 height = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(
+        impl_->commandBuffer, impl_->window, &impl_->swapchainTexture, &width, &height)) {
+        std::cerr << "[Renderer3D] Could not acquire Vulkan swapchain texture: "
+                  << SDL_GetError() << '\n';
+        SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+        return;
+    }
+    if (impl_->swapchainTexture == nullptr || width == 0 || height == 0) {
+        SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+        impl_->swapchainTexture = nullptr;
+        return;
+    }
+
+    if (impl_->depthTexture == nullptr || impl_->width != width || impl_->height != height) {
+        if (impl_->depthTexture != nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, impl_->depthTexture);
+            impl_->depthTexture = nullptr;
+        }
+
+        SDL_GPUTextureCreateInfo depthInfo{};
+        depthInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        depthInfo.width = width;
+        depthInfo.height = height;
+        depthInfo.layer_count_or_depth = 1;
+        depthInfo.num_levels = 1;
+        depthInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        impl_->depthTexture = SDL_CreateGPUTexture(impl_->device, &depthInfo);
+        if (impl_->depthTexture == nullptr) {
+            std::cerr << "[Renderer3D] Could not create Vulkan depth target: "
+                      << SDL_GetError() << '\n';
+            SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+            impl_->commandBuffer = nullptr;
+            impl_->swapchainTexture = nullptr;
+            return;
+        }
+        impl_->width = width;
+        impl_->height = height;
+        impl_->camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+    }
+
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = impl_->swapchainTexture;
+    colorTarget.clear_color = {
+        static_cast<float>(clearColor.r) / 255.0f,
+        static_cast<float>(clearColor.g) / 255.0f,
+        static_cast<float>(clearColor.b) / 255.0f,
+        static_cast<float>(clearColor.a) / 255.0f
+    };
+    colorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    depthTarget.texture = impl_->depthTexture;
+    depthTarget.clear_depth = 1.0f;
+    depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    impl_->renderPass = SDL_BeginGPURenderPass(
+        impl_->commandBuffer, &colorTarget, 1, &depthTarget);
+    if (impl_->renderPass == nullptr) {
+        std::cerr << "[Renderer3D] Could not begin Vulkan render pass: "
+                  << SDL_GetError() << '\n';
+        SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+        impl_->swapchainTexture = nullptr;
+        return;
+    }
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->pipeline);
+    SDL_GPUViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.w = static_cast<float>(width);
+    viewport.h = static_cast<float>(height);
+    viewport.min_depth = 0.0f;
+    viewport.max_depth = 1.0f;
+    SDL_SetGPUViewport(impl_->renderPass, &viewport);
+    impl_->frameActive = true;
+}
+
+void Renderer3D::drawMesh(
+    MeshHandle mesh, const Transform3D& transform, const Material3D& material) noexcept {
+    if (!isReady() || !impl_->frameActive) return;
+    const auto it = impl_->meshes.find(mesh);
+    if (it == impl_->meshes.end() || it->second.vertexBuffer == nullptr) return;
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->pipeline);
+    const Mat4 model = transform.matrix();
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+
+    VertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
+    std::memcpy(
+        vertexUniforms.viewProjection, viewProjection.data(),
+        sizeof(vertexUniforms.viewProjection));
+
+    FragmentUniforms fragmentUniforms{};
+    fragmentUniforms.baseColor[0] = material.baseColor.x;
+    fragmentUniforms.baseColor[1] = material.baseColor.y;
+    fragmentUniforms.baseColor[2] = material.baseColor.z;
+    fragmentUniforms.baseColor[3] = 1.0f;
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.cameraPosition[3] = 1.0f;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lightDirection[3] = 0.0f;
+    fragmentUniforms.materialParameters[0] = std::clamp(material.roughness, 0.045f, 1.0f);
+    fragmentUniforms.materialParameters[1] = std::clamp(material.metallic, 0.0f, 1.0f);
+    fragmentUniforms.materialParameters[2] = 0.12f;
+    fragmentUniforms.materialParameters[3] = 0.0f;
+    SDL_PushGPUVertexUniformData(
+        impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(
+        impl_->commandBuffer, 0, &fragmentUniforms,
+        static_cast<Uint32>(sizeof(fragmentUniforms)));
+    SDL_GPUBufferBinding binding{};
+    binding.buffer = it->second.vertexBuffer;
+    binding.offset = 0;
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &binding, 1);
+    SDL_DrawGPUPrimitives(
+        impl_->renderPass, it->second.vertexCount, 1, 0, 0);
+}
+
+void Renderer3D::drawMeshOverlay(
+    MeshHandle mesh, const Transform3D& transform, const Material3D& material) noexcept {
+    if (!isReady() || !impl_->frameActive || impl_->overlayPipeline == nullptr) return;
+    const auto it = impl_->meshes.find(mesh);
+    if (it == impl_->meshes.end() || it->second.vertexBuffer == nullptr) return;
+
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->overlayPipeline);
+    const Mat4 model = transform.matrix();
+    const Mat4 viewProjection = impl_->camera.viewProjectionMatrix();
+
+    VertexUniforms vertexUniforms{};
+    std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
+    std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
+                sizeof(vertexUniforms.viewProjection));
+
+    FragmentUniforms fragmentUniforms{};
+    fragmentUniforms.baseColor[0] = material.baseColor.x;
+    fragmentUniforms.baseColor[1] = material.baseColor.y;
+    fragmentUniforms.baseColor[2] = material.baseColor.z;
+    fragmentUniforms.baseColor[3] = 1.0f;
+    fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
+    fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
+    fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
+    fragmentUniforms.cameraPosition[3] = 1.0f;
+    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
+    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
+    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.materialParameters[0] = std::clamp(material.roughness, 0.045f, 1.0f);
+    fragmentUniforms.materialParameters[1] = std::clamp(material.metallic, 0.0f, 1.0f);
+    fragmentUniforms.materialParameters[2] = 0.12f;
+    fragmentUniforms.materialParameters[3] = 0.0f;
+
+    SDL_PushGPUVertexUniformData(
+        impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
+    SDL_PushGPUFragmentUniformData(
+        impl_->commandBuffer, 0, &fragmentUniforms,
+        static_cast<Uint32>(sizeof(fragmentUniforms)));
+
+    SDL_GPUBufferBinding binding{};
+    binding.buffer = it->second.vertexBuffer;
+    binding.offset = 0;
+    SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &binding, 1);
+    SDL_DrawGPUPrimitives(impl_->renderPass, it->second.vertexCount, 1, 0, 0);
+}
+
+void Renderer3D::endFrame() noexcept {
+    if (impl_ == nullptr || !impl_->frameActive) return;
+    SDL_EndGPURenderPass(impl_->renderPass);
+    impl_->renderPass = nullptr;
+    impl_->frameActive = false;
+    if (!SDL_SubmitGPUCommandBuffer(impl_->commandBuffer)) {
+        std::cerr << "[Renderer3D] Vulkan command submission failed: "
+                  << SDL_GetError() << '\n';
+    }
+    impl_->commandBuffer = nullptr;
+    impl_->swapchainTexture = nullptr;
+}
+
+void Renderer3D::destroy() noexcept {
+    if (impl_ == nullptr) return;
+
+    if (impl_->frameActive && impl_->renderPass != nullptr) {
+        SDL_EndGPURenderPass(impl_->renderPass);
+        impl_->renderPass = nullptr;
+        impl_->frameActive = false;
+        (void)SDL_SubmitGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+    }
+    else if (impl_->commandBuffer != nullptr) {
+        SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+    }
+
+    if (impl_->device != nullptr) {
+        for (auto& [handle, mesh] : impl_->meshes) {
+            (void)handle;
+            if (mesh.vertexBuffer != nullptr) {
+                SDL_ReleaseGPUBuffer(impl_->device, mesh.vertexBuffer);
+            }
+        }
+        impl_->meshes.clear();
+
+        if (impl_->sandPipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->sandPipeline);
+            impl_->sandPipeline = nullptr;
+        }
+        SDL_GPUBuffer* sandBuffers[] = {
+            impl_->sandSphereBuffer, impl_->sandGroundBuffer, impl_->sandSurfaceBuffer,
+            impl_->sandInstanceBuffer, impl_->sandGroundInstanceBuffer,
+            impl_->sandSurfaceInstanceBuffer
+        };
+        for (SDL_GPUBuffer* buffer : sandBuffers) {
+            if (buffer != nullptr) SDL_ReleaseGPUBuffer(impl_->device, buffer);
+        }
+        impl_->sandSphereBuffer = impl_->sandGroundBuffer = impl_->sandSurfaceBuffer = nullptr;
+        impl_->sandInstanceBuffer = impl_->sandGroundInstanceBuffer = impl_->sandSurfaceInstanceBuffer = nullptr;
+        for (SDL_GPUTexture*& texture : impl_->sandTextures) {
+            if (texture != nullptr) SDL_ReleaseGPUTexture(impl_->device, texture);
+            texture = nullptr;
+        }
+        for (SDL_GPUTexture*& texture : impl_->groundTextures) {
+            if (texture != nullptr) SDL_ReleaseGPUTexture(impl_->device, texture);
+            texture = nullptr;
+        }
+        if (impl_->sandSampler != nullptr) {
+            SDL_ReleaseGPUSampler(impl_->device, impl_->sandSampler);
+            impl_->sandSampler = nullptr;
+        }
+        impl_->sandReady = false;
+        if (impl_->depthTexture != nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, impl_->depthTexture);
+            impl_->depthTexture = nullptr;
+        }
+        if (impl_->skyPipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->skyPipeline);
+            impl_->skyPipeline = nullptr;
+        }
+        if (impl_->overlayPipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->overlayPipeline);
+            impl_->overlayPipeline = nullptr;
+        }
+        if (impl_->pipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->pipeline);
+            impl_->pipeline = nullptr;
+        }
+        if (impl_->window != nullptr) {
+            SDL_ReleaseWindowFromGPUDevice(impl_->device, impl_->window);
+        }
+        SDL_DestroyGPUDevice(impl_->device);
+        impl_->device = nullptr;
+    }
+
+    delete impl_;
+    impl_ = nullptr;
+}
+
+bool Renderer3D::isReady() const noexcept {
+    return impl_ != nullptr && impl_->ready && impl_->device != nullptr &&
+        impl_->pipeline != nullptr;
+}
+
+bool Renderer3D::isVSyncEnabled() const noexcept {
+    return impl_ != nullptr && impl_->vsyncEnabled;
+}
+
+} // namespace yw::renderer
