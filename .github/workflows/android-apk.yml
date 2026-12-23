@@ -37,6 +37,7 @@ jobs:
         with:
           submodules: false
           lfs: true
+          persist-credentials: false
 
       - name: Initialize active Jolt Physics submodule
         run: git submodule update --init --depth=1 External/JoltPhysics
@@ -64,10 +65,23 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon --stacktrace clean assembleRelease
 
+      - name: Locate release APK
+        id: locate-apk
+        shell: bash
+        run: |
+          mapfile -t apk_files < <(find Pishtaz/Android/app/build/outputs/apk/release -type f -name '*.apk' -print | sort)
+          if [ "${#apk_files[@]}" -eq 0 ]; then
+            echo "No release APK was found under Pishtaz/Android/app/build/outputs/apk/release."
+            find Pishtaz/Android/app/build/outputs -maxdepth 6 -type f -print 2>/dev/null || true
+            exit 1
+          fi
+          printf 'APK found: %s\n' "${apk_files[@]}"
+          printf 'path=%s\n' "${apk_files[0]}" >> "$GITHUB_OUTPUT"
+
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
           name: pishtaz-arm64-release-apk
-          path: Pishtaz/Android/app/build/outputs/apk/release/app-release.apk
+          path: ${{ steps.locate-apk.outputs.path }}
           if-no-files-found: error
           retention-days: 14
