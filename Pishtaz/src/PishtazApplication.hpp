@@ -87,8 +87,6 @@ private:
     yw::renderer::MeshHandle groundSurfaceMesh_ = 0;
     yw::renderer::MeshHandle sidewalkSurfaceMesh_ = 0;
     yw::renderer::MeshHandle hudPanelMesh_ = 0;
-    yw::renderer::MeshHandle wheelMesh_ = 0;
-    yw::renderer::MeshHandle suspensionSpringMesh_ = 0;
     yw::renderer::MeshHandle arrowMesh_ = 0;
     yw::renderer::MeshHandle sphereMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
