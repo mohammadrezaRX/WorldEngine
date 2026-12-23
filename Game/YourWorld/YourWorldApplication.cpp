@@ -1,26 +1,8 @@
 #include "YourWorldApplication.hpp"
 #include "YourWorld/Core/Application.hpp"
 #include "YourWorld/Physics/PhysicsWorld3D.hpp"
-#include "YourWorld/World/World3D.hpp"
-
-#include <algorithm>
-#include <array>
-#include <cmath>
-#include <cstdint>
-#include <iostream>
-#include <fstream>
-#include <limits>
-#include <map>
-#include <sstream>
-#include <unordered_map>
-#include <vector>
-
-#include "YourWorld/Core/Application.hpp"
-
-#include "YourWorld/Physics/PhysicsWorld3D.hpp"
 #include "YourWorld/Physics/BPS/BPSProbeSystem.hpp"
 #include "YourWorld/Physics/BPSNext/BPSDemBridge.hpp"
-#include "YourWorld/Physics/BPSNext/GrainPopulation.hpp"
 #include "YourWorld/Physics/BPSNext/ParticleGeometry.hpp"
 #include "YourWorld/Physics/BPSNext/SandWorld.hpp"
 #include "YourWorld/Renderer/Material3D.hpp"
@@ -30,37 +12,23 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
-#include <fstream>
 #include <limits>
-#include <map>
 #include <sstream>
-#include <thread>
-#include <unordered_map>
 #include <vector>
 
 namespace yw {
 namespace {
-using Clock = std::chrono::steady_clock;
-
 constexpr int windowWidth = 1280;
 constexpr int windowHeight = 720;
 constexpr float fixedPhysicsStep = 1.0f / 60.0f;
 constexpr float cameraMouseSensitivity = 0.0024f;
-constexpr float targetFrameSeconds = 1.0f / 60.0f;
-constexpr float sandFixedPhysicsStep = 1.0f / 120.0f;
-// Each mound keeps a small coarse support set and can allocate a dense local
-// impact patch. The total is a resource ceiling, not the resting particle target.
-constexpr std::size_t maximumSandBaseParticleCount = 10U;
-constexpr std::size_t maximumSandImpactDetailParticles = 50U;
-constexpr std::size_t maximumSandParticleCount =
-    maximumSandBaseParticleCount + maximumSandImpactDetailParticles;
-constexpr std::size_t impactSandDetailTarget = maximumSandImpactDetailParticles;
-constexpr std::size_t initialSandSupportParticleCount = 10U;
-constexpr std::size_t minimumSandSupportParticleCount = 4U;
+// Each sand mound begins with a sparse 4-10-node guide network.
+constexpr std::size_t maximumSandAnchorCount = 10U;
+constexpr std::size_t initialSandAnchorCount = 10U;
+constexpr std::size_t minimumSandAnchorCount = 4U;
 // The finer render heightfield is required to show the local impact patch;
 // DEM collision remains separately tessellated at a coarser bounded resolution.
 constexpr int sandSurfaceGridSizeX = 256;
@@ -73,44 +41,17 @@ constexpr float sandSurfaceMaxZ = 10.0f;
 constexpr Vec3 sceneSunDirection{0.12f, 0.22f, -0.968f};
 
 ::yw::physics::bpsnext::BPSDemBridgeSettings makeSandBridgeSettings() {
-    using namespace ::yw::physics::bpsnext;
-    BPSDemBridgeSettings settings;
-    // BPS nodes are surface probes, not sand grains: gravity must not pull
-    // them through the independently rendered heightfield. Their motion is
-    // driven by detected impacts and tangential surface forces.
-    settings.simulation.gravity = {0.0f, 0.0f, 0.0f};
-    settings.simulation.linearDampingPerSecond = 1.10f;
-    settings.simulation.angularDampingPerSecond = 2.00f;
-    settings.simulation.speculativeContactDistanceMeters = 0.001f;
-    // Keep near-contact GJK convergence inside the 1 mm speculative-contact
-    // band; sub-millimeter gaps are treated as contact rather than iterated
-    // indefinitely on nearly parallel faceted faces.
-    settings.simulation.narrowPhase.gjkTolerance = 0.0005f;
-    settings.simulation.broadPhase.cellSize = 0.9f;
-    settings.simulation.broadPhase.overlapTolerance = 0.001f;
-    // Probe bodies are lightweight structural markers; 16 iterations are
-    // sufficient for their sparse contacts and avoid spending grain-DEM cost
-    // on a network that is not itself the sand mass.
-    settings.simulation.solver.velocityIterations = 16U;
-    settings.simulation.solver.baumgarteFactor = 0.05f;
-    settings.simulation.solver.penetrationSlopMeters = 0.006f;
-    settings.simulation.solver.maximumBiasSpeed = 0.5f;
-    settings.simulation.solver.enableFriction = true;
-    settings.simulation.granularContact.enableRollingResistance = true;
-    settings.simulation.granularContact.enableTorsionalResistance = true;
-    settings.simulation.granularContact.rollingResistanceCoefficient = 0.04f;
-    settings.simulation.granularContact.torsionalResistanceCoefficient = 0.015f;
-    settings.simulation.maximumContactCacheAgeFrames = 2U;
-    // The initial heap is a low-speed settling scene. CCD remains available in
-    // BPSNext and has dedicated tests, but is deliberately not used here until
-    // its high-motion edge cases have been calibrated for this grain set.
-    settings.simulation.enableContinuousCollisionDetection = false;
+    // The live heightfield scene registers only static arena and surface
+    // colliders in this bridge. No BPS guide probes are registered or stepped
+    // as dynamic DEM bodies. These coefficients belong to the static surfaces
+    // and are ready for a future dynamic-material integration.
+    ::yw::physics::bpsnext::BPSDemBridgeSettings settings;
     settings.restitution = 0.0f;
     settings.staticFriction = 0.70f;
     settings.dynamicFriction = 0.54f;
     return settings;
 }
-}
+
 
 class YourWorldApplication::Impl final {
 public:
@@ -355,7 +296,7 @@ public:
         }
         if (!addSandSupportNodes(
                 {0.0f, 0.0f, 0.0f},
-                initialSandSupportParticleCount, {1.0f, 0.0f, 0.0f})) {
+                initialSandAnchorCount, {1.0f, 0.0f, 0.0f})) {
             std::cerr << "[BPS] Could not initialize 4-10 sparse guide anchors.\n";
             return false;
         }
@@ -661,8 +602,8 @@ public:
         const bool creatingAnchors = sandBps.probes().empty();
         if (requestedCount == 0U ||
             (creatingAnchors &&
-                (requestedCount < minimumSandSupportParticleCount ||
-                 requestedCount > maximumSandBaseParticleCount)) ||
+                (requestedCount < minimumSandAnchorCount ||
+                 requestedCount > maximumSandAnchorCount)) ||
             requestedCount > sandBps.settings().maximumActiveProbes -
                 std::min(sandBps.settings().maximumActiveProbes,
                          sandBps.inspect().activeProbeCount) ||
@@ -1238,7 +1179,7 @@ public:
         if (sandBps.probes().empty() &&
             !addSandSupportNodes(
                 {0.0f, 0.0f, 0.0f},
-                initialSandSupportParticleCount, {1.0f, 0.0f, 0.0f})) {
+                initialSandAnchorCount, {1.0f, 0.0f, 0.0f})) {
             return false;
         }
 
@@ -1302,10 +1243,11 @@ public:
             return false;
         }
 
-        // A sufficiently strong local impact immediately allocates a small
-        // guide patch at the hit location. The same normalized observation is
-        // replayed after allocation so the new guides receive the event too;
-        // max/saturated activity prevents double-counting the impulse.
+        // Current live input is a crosshair raycast action with a calibrated
+        // application-level impulse. It is not yet a DEM contact callback:
+        // the live mound uses static DEM collision and a continuous heightfield.
+        // A sufficiently strong observed impact allocates a small local guide
+        // patch; max/saturated activity prevents double-counting the impulse.
         const std::size_t branchCount = sandBps.branchCount();
         const std::size_t branchBudget =
             sandBps.settings().maximumActiveProbes -
