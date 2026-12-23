@@ -302,10 +302,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 canonicalWheelFound[index] = true;
             }
         }
+        if (!std::all_of(canonicalWheelFound.begin(), canonicalWheelFound.end(),
+                [](bool found) { return found; })) {
+            std::cerr << "[Pishtaz] Vehicle import failed: tire meshes for all four wheels "
+                         "could not be identified.\\n";
+            return false;
+        }
         for (auto& bounds : primitiveBounds) {
             if (!bounds.wheel) continue;
             const auto index = static_cast<std::size_t>(bounds.wheelIndex);
-            if (index < canonicalWheelCenters.size() && canonicalWheelFound[index]) {
+            if (index < canonicalWheelCenters.size()) {
                 bounds.wheelOffset =
                     (bounds.center - modelCenter) - canonicalWheelCenters[index];
             }
@@ -916,6 +922,8 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             if (!physics_.getVehicleWheelState(carBodyId_,
                     static_cast<std::size_t>(part.wheelIndex), wheelState)) continue;
             yw::Transform3D wheelTransform = wheelState.transform;
+            wheelTransform.position = wheelTransform.position +
+                rotateLocal(part.wheelLocalOffset * 2.35f, wheelTransform.rotation);
             wheelTransform.scale = {2.35f, 2.35f, 2.35f};
             if (part.baseColorTexture != 0) {
                 yw::renderer::PbrTextureSet3D textures{
