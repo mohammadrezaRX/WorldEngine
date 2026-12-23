@@ -212,10 +212,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 #else
     const std::string uiRoot = std::string(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
 #endif
+    // Rectangular automotive-style controls are easier to read and hit than oversized circles.
     touchButtonNormalTexture_ = renderer.createUiTexture(
-        uiRoot + "button_round_depth_flat.png");
+        uiRoot + "button_rectangle_depth_flat.png");
     touchButtonPressedTexture_ = renderer.createUiTexture(
-        uiRoot + "button_round_depth_gloss.png");
+        uiRoot + "button_rectangle_depth_gloss.png");
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
         std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
     }
@@ -536,17 +537,25 @@ void PishtazApplication::updateTouchControls() noexcept {
     gasTouchPressed_ = false;
     brakeTouchPressed_ = false;
 
-    const auto inside = [](const TouchState& touch, float x, float y) {
-        return std::abs(touch.x - x) <= 0.095f &&
-            std::abs(touch.y - y) <= 0.16f;
+    const auto inside = [](const TouchState& touch, float x, float y,
+        float halfWidth, float halfHeight) {
+        return std::abs(touch.x - x) <= halfWidth &&
+            std::abs(touch.y - y) <= halfHeight;
     };
 
+    // Two compact steering paddles on the left; brake and accelerator pedals
+    // are separated on the right. Hit regions are deliberately larger than
+    // the visible plates for comfortable touch operation.
     for (const auto& [fingerId, touch] : activeTouches_) {
         (void)fingerId;
-        leftTouchPressed_ = leftTouchPressed_ || inside(touch, 0.12f, 0.78f);
-        rightTouchPressed_ = rightTouchPressed_ || inside(touch, 0.32f, 0.78f);
-        brakeTouchPressed_ = brakeTouchPressed_ || inside(touch, 0.68f, 0.78f);
-        gasTouchPressed_ = gasTouchPressed_ || inside(touch, 0.88f, 0.78f);
+        leftTouchPressed_ = leftTouchPressed_ ||
+            inside(touch, 0.095f, 0.84f, 0.055f, 0.13f);
+        rightTouchPressed_ = rightTouchPressed_ ||
+            inside(touch, 0.235f, 0.84f, 0.055f, 0.13f);
+        brakeTouchPressed_ = brakeTouchPressed_ ||
+            inside(touch, 0.765f, 0.84f, 0.055f, 0.13f);
+        gasTouchPressed_ = gasTouchPressed_ ||
+            inside(touch, 0.905f, 0.84f, 0.055f, 0.13f);
     }
 
     // SDL finger coordinates are normalized, so the controls scale with every phone resolution.
@@ -623,8 +632,32 @@ void PishtazApplication::onUpdate(
 void PishtazApplication::updateCamera(
     int viewportWidth, int viewportHeight) noexcept {
     const yw::Vec3 forward{std::sin(carYaw_), 0.0f, std::cos(carYaw_)};
-    camera_.position = carPosition_ - forward * 8.5f + yw::Vec3{0.0f, 4.1f, 0.0f};
-    camera_.target = carPosition_ + forward * 2.0f + yw::Vec3{0.0f, 0.8f, 0.0f};
+    const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
+    const yw::Vec3 right{forward.z, 0.0f, -forward.x};
+    const float speed = std::abs(speedMetersPerSecond_);
+    const float speedBlend = std::clamp(speed / 34.0f, 0.0f, 1.0f);
+
+    // Speed-sensitive chase camera: it pulls back and rises as speed builds,
+    // moves slightly outward through a turn, and looks farther down the road.
+    const float followDistance = 7.2f + speedBlend * 4.8f;
+    const float followHeight = 3.0f + speedBlend * 1.25f;
+    const yw::Vec3 desiredPosition = carPosition_ - forward * followDistance +
+        right * (steering_ * (0.25f + speedBlend * 0.55f)) +
+        worldUp * followHeight;
+    const yw::Vec3 desiredTarget = carPosition_ + forward *
+        (2.8f + speedBlend * 4.2f) + worldUp * 0.72f;
+
+    // Exponential smoothing avoids a rigid camera while remaining frame-rate independent.
+    const float cameraBlend = 1.0f - std::exp(-5.5f / 60.0f);
+    if (!cameraInitialized_) {
+        camera_.position = desiredPosition;
+        camera_.target = desiredTarget;
+        cameraInitialized_ = true;
+    } else {
+        camera_.position += (desiredPosition - camera_.position) * cameraBlend;
+        camera_.target += (desiredTarget - camera_.target) * cameraBlend;
+    }
+    camera_.up = worldUp;
     camera_.up = {0.0f, 1.0f, 0.0f};
 
     const float aspect = (viewportWidth > 0 && viewportHeight > 0)
@@ -633,11 +666,11 @@ void PishtazApplication::updateCamera(
     camera_.aspectRatio = std::clamp(aspect, 1.0f, 2.7f);
 
     // Keep the horizontal field of view consistent on narrow and ultrawide phones.
-    const float baseVerticalFov = 1.02f;
+    const float baseVerticalFov = 0.94f + speedBlend * 0.13f;
     const float baseAspect = 16.0f / 9.0f;
     const float adjustedVerticalFov = 2.0f * std::atan(
         std::tan(baseVerticalFov * 0.5f) * baseAspect / camera_.aspectRatio);
-    camera_.verticalFovRadians = std::clamp(adjustedVerticalFov, 0.86f, 1.42f);
+    camera_.verticalFovRadians = std::clamp(adjustedVerticalFov, 0.82f, 1.36f);
     camera_.nearPlane = 0.05f;
     camera_.farPlane = 600.0f;
 }
@@ -708,13 +741,13 @@ void PishtazApplication::drawTouchControls(
     yw::renderer::Renderer3D& renderer) const noexcept {
 #if defined(__ANDROID__)
     // All hit areas and visuals share normalized coordinates, independent of DPI/resolution.
-    drawTouchButton(renderer, 0.12f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.095f, 0.84f, 0.030f, 0.082f,
         kPi * 0.5f, {0.12f, 0.35f, 0.66f}, leftTouchPressed_);
-    drawTouchButton(renderer, 0.32f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.235f, 0.84f, 0.030f, 0.082f,
         -kPi * 0.5f, {0.12f, 0.35f, 0.66f}, rightTouchPressed_);
-    drawTouchButton(renderer, 0.68f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.765f, 0.84f, 0.030f, 0.082f,
         kPi, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
-    drawTouchButton(renderer, 0.88f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.905f, 0.84f, 0.030f, 0.082f,
         0.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
 #else
     (void)renderer;
