@@ -19,7 +19,7 @@ $models = @(
     @{ RelativePath = 'Environment/tent-long.glb'; Url = 'https://3d.verdagris.com/assets/tent-long/model.glb'; Source = 'Kenney Racing Kit - Tent Long' },
     @{ RelativePath = 'Environment/tent.glb'; Url = 'https://3d.verdagris.com/assets/tent-racing-kit/model.glb'; Source = 'Kenney Racing Kit - Tent' },
     @{ RelativePath = 'Environment/tree-pine.glb'; Url = 'https://3d.verdagris.com/assets/tree-pine/model.glb'; Source = 'Kenney Toy Car Kit - Tree Pine' },
-    @{ RelativePath = 'Environment/tree-small.glb'; Url = 'https://3d.verdagris.com/assets/tree-small-racing-kit/model.glb'; Source = 'Kenney Racing Kit - Tree Small' },
+    @{ RelativePath = 'Environment/tree-small.glb'; Url = 'https://3d.verdagris.com/assets/tree-small-racing-kit/model.glb'; Source = 'Kenney Racing Kit - Tree Small' }
 )
 
 foreach ($model in $models) {
