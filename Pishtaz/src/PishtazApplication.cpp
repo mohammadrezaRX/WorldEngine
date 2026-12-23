@@ -116,7 +116,7 @@ yw::renderer::Mesh3D makeArrowMesh() {
         {0.42f, 0.12f, 0.0f}
     }};
     for (const yw::Vec3& point : points) {
-        mesh.vertices.push_back({point, {0.0f, 0.0f, 1.0f}, {point.x + 0.5f, point.y + 0.5f}});
+        mesh.vertices.push_back({point, {0.0f, 0.0f, -1.0f}, {point.x + 0.5f, point.y + 0.5f}});
     }
     mesh.indices = {
         0, 1, 2,
