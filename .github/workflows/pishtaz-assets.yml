@@ -2,7 +2,7 @@ name: Pishtaz CC0 Asset Install
 
 on:
   push:
-    branches: [Pishtaz]
+    branches: [Pishtaz, Pishtaz-full-asset-world]
     paths:
       - 'Pishtaz/Tools/install-cc0-assets.ps1'
       - 'Pishtaz/Tools/install-cc0-models.ps1'
@@ -29,7 +29,7 @@ jobs:
       - name: Checkout Pishtaz with Git LFS
         uses: actions/checkout@v4
         with:
-          ref: Pishtaz
+          ref: ${{ github.ref_name }}
           lfs: true
 
       - name: Install ambientCG PBR maps
@@ -53,7 +53,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not commit ambientCG maps.' }
             git lfs push origin HEAD
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload ambientCG LFS objects.' }
-            git push origin HEAD:Pishtaz
+            git push origin HEAD:${{ github.ref_name }}
             if ($LASTEXITCODE -ne 0) { throw 'Could not push ambientCG maps to Pishtaz.' }
           }
           else {
@@ -121,5 +121,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh workflow run android-apk.yml --ref Pishtaz
+          gh workflow run android-apk.yml --ref ${{ github.ref_name }}
           if ($LASTEXITCODE -ne 0) { throw 'Could not dispatch the final Android build.' }
