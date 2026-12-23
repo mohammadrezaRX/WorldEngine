@@ -34,32 +34,72 @@ Imported from ambientCG, licensed CC0 1.0 Universal:
 Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow.
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
 
-# Kenney's official 430-piece UI pack (CC0 1.0).
+# Kenney's official UI Pack (CC0 1.0).
+# Resolve the current archive URL from the official asset page instead of relying
+# only on a time-sensitive media URL. Keep the previous URL as a fallback.
 $uiZip = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack.zip'
 $uiExpanded = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack'
 if (Test-Path $uiExpanded) { Remove-Item $uiExpanded -Recurse -Force }
-$uiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
-Invoke-WebRequest -Uri $uiUrl -OutFile $uiZip
-if (-not (Test-Path $uiZip) -or (Get-Item $uiZip).Length -lt 50000) {
-    throw 'Kenney UI Pack download was missing or unexpectedly small.'
+
+$uiUrls = [System.Collections.Generic.List[string]]::new()
+try {
+    $assetPage = Invoke-WebRequest -Uri 'https://kenney.nl/assets/ui-pack' -Headers @{
+        'User-Agent' = 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)'
+    } -MaximumRedirection 10
+    $archiveMatches = [regex]::Matches(
+        $assetPage.Content,
+        'https://kenney\.nl/media/pages/assets/ui-pack/[^"''\s<>]+/kenney_ui-pack\.zip'
+    )
+    foreach ($match in $archiveMatches) {
+        if (-not $uiUrls.Contains($match.Value)) { $uiUrls.Add($match.Value) }
+    }
+} catch {
+    Write-Warning "Could not resolve the current Kenney archive URL from its asset page: $($_.Exception.Message)"
 }
+$legacyUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
+if (-not $uiUrls.Contains($legacyUiUrl)) { $uiUrls.Add($legacyUiUrl) }
+
+$uiDownloaded = $false
+foreach ($uiUrl in $uiUrls) {
+    if (Test-Path $uiZip) { Remove-Item $uiZip -Force }
+    Write-Host "Trying Kenney UI Pack source: $uiUrl"
+    & curl.exe --location --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 2 --user-agent 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)' --output $uiZip $uiUrl
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uiZip)) {
+        Write-Warning "Download attempt failed for $uiUrl"
+        continue
+    }
+    $uiInfo = Get-Item -LiteralPath $uiZip
+    $signature = [System.IO.File]::ReadAllBytes($uiZip)
+    if ($uiInfo.Length -lt 50000 -or $signature.Length -lt 4 -or
+        [System.Text.Encoding]::ASCII.GetString($signature, 0, 2) -ne 'PK') {
+        Write-Warning "The response from $uiUrl was not a valid Kenney ZIP archive."
+        Remove-Item $uiZip -Force
+        continue
+    }
+    $uiDownloaded = $true
+    break
+}
+if (-not $uiDownloaded) {
+    throw 'Kenney UI Pack could not be downloaded as a valid ZIP from the official sources.'
+}
+
 Expand-Archive -LiteralPath $uiZip -DestinationPath $uiExpanded -Force
 $uiFiles = Get-ChildItem -LiteralPath $uiExpanded -Recurse -File |
-    Where-Object { $_.Extension.ToLowerInvariant() -in @('.png', '.ttf', '.txt') }
-if (-not $uiFiles) { throw 'No PNG/font/license files were found in Kenney UI Pack.' }
+    Where-Object { $_.Extension.ToLowerInvariant() -in @('.png', '.svg', '.ttf', '.txt') }
+if (-not $uiFiles) { throw 'No PNG/SVG/font/license files were found in Kenney UI Pack.' }
 $uiDestination = Join-Path $env:GITHUB_WORKSPACE 'Pishtaz/Assets/Imported/UI/Kenney'
 New-Item -ItemType Directory -Force -Path $uiDestination | Out-Null
 foreach ($file in $uiFiles) {
-    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\', '/')
+    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\\', '/')
     $target = Join-Path $uiDestination $relative
     $targetDirectory = Split-Path -Parent $target
     New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
     Copy-Item -LiteralPath $file.FullName -Destination $target -Force
 }
 @'
-Kenney UI Pack, 430+ sprites.
+Kenney UI Pack.
 Source: https://kenney.nl/assets/ui-pack
-Direct source archive: https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip
+Official download mirror: https://kenney-assets.itch.io/ui-pack
 License: CC0 1.0 Universal.
 '@ | Set-Content -LiteralPath (Join-Path $uiDestination 'LICENSES.txt') -Encoding UTF8
 Write-Host "Installed $($uiFiles.Count) Kenney UI files."
