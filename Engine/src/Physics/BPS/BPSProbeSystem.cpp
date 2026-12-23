@@ -514,6 +514,7 @@ bool BPSProbeSystem::pruneTemporaryBranches() {
     // guides may be retired only after the externally observed material is
     // stable and the BPS quiet-time window has fully elapsed.
     if (!initialized_ ||
+        state_ != ProbeLifecycleState::Settling ||
         stableSeconds_ < settings_.stableDurationSeconds) return false;
     std::vector<BPSProbeNode> anchors;
     anchors.reserve(anchorCount());
