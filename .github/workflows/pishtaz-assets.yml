@@ -1,0 +1,42 @@
+name: Pishtaz CC0 Asset Install
+
+on:
+  push:
+    branches: [Pishtaz]
+    paths:
+      - 'Pishtaz/Tools/install-cc0-assets.ps1'
+      - 'Pishtaz/Assets/README.md'
+      - '.github/workflows/pishtaz-assets.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  install-cc0-assets:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - name: Checkout Pishtaz with Git LFS
+        uses: actions/checkout@v4
+        with:
+          ref: Pishtaz
+          lfs: true
+      - name: Install ambientCG PBR maps
+        shell: pwsh
+        run: ./Pishtaz/Tools/install-cc0-assets.ps1
+      - name: Commit imported CC0 maps
+        shell: pwsh
+        run: |
+          git lfs install
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add Pishtaz/Assets/Imported/Textures
+          git diff --cached --quiet
+          if ($LASTEXITCODE -eq 0) {
+            Write-Host 'CC0 maps are already present; no commit is needed.'
+            exit 0
+          }
+          git commit -m 'Install CC0 road PBR texture maps'
+          git lfs push origin HEAD
+          git push origin HEAD:Pishtaz

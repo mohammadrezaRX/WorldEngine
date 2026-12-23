@@ -12,7 +12,7 @@
 namespace pishtaz {
 namespace {
 constexpr float kPi = 3.14159265358979323846f;
-constexpr float kVehicleMass = 1250.0f;
+constexpr float kVehicleMass = 1180.0f;
 constexpr float kFixedPhysicsStep = 1.0f / 60.0f;
 constexpr float kMaximumFrameDelta = 0.05f;
 
@@ -151,27 +151,48 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
+    sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(16, 10));
     if (cubeMesh_ == 0 || planeMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || arrowMesh_ == 0) {
+        wheelMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
         return false;
     }
 
+    const auto bodyPaint = material({0.72f, 0.045f, 0.028f}, 0.28f, 0.32f);
+    const auto glass = material({0.018f, 0.085f, 0.13f}, 0.18f, 0.32f);
+    const auto trim = material({0.055f, 0.060f, 0.065f}, 0.72f, 0.12f);
+    const auto chrome = material({0.58f, 0.62f, 0.66f}, 0.24f, 0.78f);
     carParts_ = {
-        // Chassis is the dynamic rigid body; these are its separate visual components.
-        {{0.0f, 0.0f, 0.0f}, {1.95f, 0.62f, 3.85f},
-            material({0.78f, 0.055f, 0.035f}, 0.30f, 0.28f)},
-        {{0.0f, 0.50f, -0.22f}, {1.48f, 0.78f, 1.92f},
-            material({0.035f, 0.20f, 0.30f}, 0.22f, 0.48f)},
-        {{0.0f, 0.36f, 1.18f}, {1.72f, 0.34f, 1.12f},
-            material({0.86f, 0.075f, 0.045f}, 0.28f, 0.24f)},
-        {{0.0f, -0.20f, 1.96f}, {1.92f, 0.22f, 0.24f},
-            material({0.10f, 0.11f, 0.12f})},
-        {{0.0f, -0.20f, -1.96f}, {1.92f, 0.22f, 0.24f},
-            material({0.10f, 0.11f, 0.12f})}
+        // Original low-poly Iranian-family-sedan silhouette, not a copied production mesh.
+        {{0.0f, 0.0f, 0.0f}, {1.72f, 0.56f, 4.30f}, bodyPaint},
+        {{0.0f, 0.56f, -0.12f}, {1.46f, 0.72f, 2.12f}, glass},
+        {{0.0f, 1.00f, -0.12f}, {1.32f, 0.10f, 1.48f}, bodyPaint},
+        {{0.0f, 0.30f, 1.44f}, {1.64f, 0.18f, 1.08f}, bodyPaint},
+        {{0.0f, 0.28f, -1.62f}, {1.62f, 0.20f, 0.84f}, bodyPaint},
+        {{0.0f, -0.20f, 2.16f}, {1.78f, 0.18f, 0.18f}, trim},
+        {{0.0f, -0.20f, -2.16f}, {1.78f, 0.18f, 0.18f}, trim},
+        {{0.0f, 0.10f, 2.19f}, {0.70f, 0.15f, 0.055f}, trim},
+        {{0.0f, 0.11f, 2.225f}, {0.46f, 0.045f, 0.018f}, chrome},
+        {{-0.56f, 0.31f, 2.19f}, {0.34f, 0.17f, 0.065f}, material({0.92f, 0.88f, 0.72f}, 0.18f)},
+        {{0.56f, 0.31f, 2.19f}, {0.34f, 0.17f, 0.065f}, material({0.92f, 0.88f, 0.72f}, 0.18f)},
+        {{-0.58f, 0.25f, -2.19f}, {0.28f, 0.19f, 0.06f}, material({0.70f, 0.035f, 0.025f}, 0.25f)},
+        {{0.58f, 0.25f, -2.19f}, {0.28f, 0.19f, 0.06f}, material({0.70f, 0.035f, 0.025f}, 0.25f)},
+        {{-0.88f, 0.48f, 0.62f}, {0.16f, 0.12f, 0.20f}, trim},
+        {{0.88f, 0.48f, 0.62f}, {0.16f, 0.12f, 0.20f}, trim},
+        {{-0.88f, 0.12f, 0.10f}, {0.035f, 0.045f, 0.18f}, chrome},
+        {{0.88f, 0.12f, 0.10f}, {0.035f, 0.045f, 0.18f}, chrome},
+        {{-0.87f, 0.10f, -0.78f}, {0.035f, 0.045f, 0.18f}, chrome},
+        {{0.87f, 0.10f, -0.78f}, {0.035f, 0.045f, 0.18f}, chrome},
+        {{-0.74f, 0.60f, 0.48f}, {0.035f, 0.38f, 0.92f}, glass},
+        {{0.74f, 0.60f, 0.48f}, {0.035f, 0.38f, 0.92f}, glass},
+        {{-0.74f, 0.60f, -0.62f}, {0.035f, 0.38f, 0.72f}, glass},
+        {{0.74f, 0.60f, -0.62f}, {0.035f, 0.38f, 0.72f}, glass},
+        {{-0.72f, -0.16f, 0.0f}, {0.08f, 0.12f, 2.70f}, trim},
+        {{0.72f, -0.16f, 0.0f}, {0.08f, 0.12f, 2.70f}, trim}
     };
 
     roadMarkings_.clear();
     barriers_.clear();
+    cityProps_.clear();
     for (int i = 0; i < 38; ++i) {
         yw::Transform3D dash;
         dash.position = {0.0f, 0.018f, -16.0f + static_cast<float>(i) * 11.0f};
@@ -184,6 +205,55 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 -16.0f + static_cast<float>(i) * 11.0f};
             barrier.scale = {0.48f, 1.1f, 8.0f};
             barriers_.push_back(barrier);
+        }
+    }
+
+    // Lightweight procedural city props keep the scene self-contained while
+    // the renderer's external GLTF/texture import path is still being added.
+    const auto addCityProp = [this](yw::Vec3 position, yw::Vec3 scale,
+        yw::renderer::Material3D propMaterial, bool sphere) {
+        SceneProp prop;
+        prop.transform.position = position;
+        prop.transform.scale = scale;
+        prop.material = propMaterial;
+        prop.sphere = sphere;
+        cityProps_.push_back(prop);
+    };
+    const std::array<yw::Vec3, 4> facadeColors{{
+        {0.52f, 0.48f, 0.42f}, {0.40f, 0.44f, 0.47f},
+        {0.58f, 0.53f, 0.46f}, {0.35f, 0.38f, 0.40f}
+    }};
+    const auto windowMaterial = material({0.07f, 0.16f, 0.21f}, 0.20f, 0.18f);
+    const auto poleMaterial = material({0.19f, 0.21f, 0.23f}, 0.65f, 0.42f);
+    const auto foliageMaterial = material({0.10f, 0.27f, 0.13f}, 0.95f);
+    const auto trunkMaterial = material({0.23f, 0.14f, 0.08f}, 0.96f);
+    for (int i = 0; i < 11; ++i) {
+        const float z = -18.0f + static_cast<float>(i) * 32.0f;
+        const float width = 6.0f + static_cast<float>(i % 3) * 1.1f;
+        const float height = 6.0f + static_cast<float>(i % 4) * 1.7f;
+        const float depth = 14.0f + static_cast<float>((i + 1) % 3) * 2.0f;
+        for (const float side : {-1.0f, 1.0f}) {
+            const float centerX = side * (11.4f + width * 0.5f);
+            addCityProp({centerX, height * 0.5f - 0.04f, z},
+                {width, height, depth}, material(facadeColors[static_cast<std::size_t>(i % 4)], 0.92f), false);
+            for (int window = 0; window < 3; ++window) {
+                addCityProp({side * 11.38f, 1.8f + static_cast<float>(window % 2) * 2.1f,
+                    z - 4.2f + static_cast<float>(window) * 4.2f},
+                    {0.055f, 0.72f, 1.15f}, windowMaterial, false);
+            }
+            if (i % 2 == 0) {
+                addCityProp({side * 8.35f, 2.6f, z + 6.0f},
+                    {0.12f, 5.2f, 0.12f}, poleMaterial, false);
+                addCityProp({side * 7.85f, 5.05f, z + 6.0f},
+                    {1.05f, 0.12f, 0.12f}, poleMaterial, false);
+                addCityProp({side * 7.38f, 4.92f, z + 6.0f},
+                    {0.34f, 0.16f, 0.34f}, material({0.88f, 0.77f, 0.48f}, 0.3f), true);
+            } else {
+                addCityProp({side * 9.55f, 0.85f, z + 5.0f},
+                    {0.24f, 1.7f, 0.24f}, trunkMaterial, false);
+                addCityProp({side * 9.55f, 2.0f, z + 5.0f},
+                    {1.35f, 1.45f, 1.35f}, foliageMaterial, true);
+            }
         }
     }
 
@@ -216,7 +286,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     if (!physics_.createBody(ground)) return false;
 
     // Every visible roadside barrier now has a matching static Jolt box collider.
-    const auto barrierMaterial = material({0.76f, 0.16f, 0.08f}, 0.78f);
+    const auto barrierMaterial = material({0.34f, 0.37f, 0.40f}, 0.86f);
     for (std::size_t i = 0; i < barriers_.size(); ++i) {
         yw::Transform3D colliderTransform = barriers_[i];
         // Collider3D extents are already expressed in world units; do not
@@ -236,7 +306,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     auto& chassis = physicsWorld_.createObject(
         "Pishtaz Vehicle Chassis", cubeMesh_, chassisTransform,
         material({0.78f, 0.055f, 0.035f}, 0.30f, 0.28f));
-    chassis.collider = yw::Collider3D::makeBox({0.975f, 0.34f, 1.925f});
+    chassis.collider = yw::Collider3D::makeBox({0.84f, 0.32f, 2.05f});
     chassis.body.mass = kVehicleMass;
     chassis.body.friction = 0.78f;
     chassis.body.restitution = 0.025f;
@@ -250,23 +320,26 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     if (!physics_.createBody(chassis)) return false;
 
     yw::VehiclePhysicsSettings3D vehicleSettings;
-    vehicleSettings.halfTrackWidth = 0.98f;
-    vehicleSettings.frontAxleZ = 1.25f;
-    vehicleSettings.rearAxleZ = -1.25f;
-    vehicleSettings.wheelAttachmentY = -0.30f;
-    vehicleSettings.wheelRadius = 0.34f;
-    vehicleSettings.wheelWidth = 0.30f;
-    vehicleSettings.suspensionMinLength = 0.015f;
-    vehicleSettings.suspensionMaxLength = 0.20f;
-    vehicleSettings.suspensionFrequency = 2.2f;
+    vehicleSettings.halfTrackWidth = 0.74f;
+    vehicleSettings.frontAxleZ = 1.27f;
+    vehicleSettings.rearAxleZ = -1.27f;
+    vehicleSettings.wheelAttachmentY = -0.28f;
+    vehicleSettings.wheelRadius = 0.32f;
+    vehicleSettings.wheelWidth = 0.21f;
+    vehicleSettings.suspensionMinLength = 0.025f;
+    vehicleSettings.suspensionMaxLength = 0.23f;
+    vehicleSettings.suspensionFrequency = 2.0f;
     vehicleSettings.suspensionDamping = 0.72f;
-    vehicleSettings.maxSteeringAngle = 0.52f;
-    vehicleSettings.maxEngineTorque = 720.0f;
-    vehicleSettings.maxBrakeTorque = 1800.0f;
+    vehicleSettings.maxSteeringAngle = 0.48f;
+    vehicleSettings.maxEngineTorque = 850.0f;
+    vehicleSettings.maxBrakeTorque = 2200.0f;
     vehicleSettings.maxHandBrakeTorque = 3200.0f;
-    vehicleSettings.antiRollBarStiffness = 3000.0f;
-    vehicleSettings.maxPitchRollAngle = 0.70f;
-    vehicleSettings.allWheelDrive = true;
+    vehicleSettings.antiRollBarStiffness = 2600.0f;
+    vehicleSettings.maxPitchRollAngle = 0.72f;
+    vehicleSettings.driveMode = yw::VehicleDriveMode3D::FrontWheelDrive;
+    vehicleSettings.longitudinalGripScale = 0.96f;
+    vehicleSettings.lateralGripScale = 0.94f;
+    vehicleSettings.enableSuspensionForcePoint = false;
     vehicleSettings.enableAntiRollBars = true;
     if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
 
@@ -487,7 +560,7 @@ void PishtazApplication::drawPart(
     const yw::Vec3& rotation) const noexcept {
     yw::Transform3D transform;
     transform.position = position + rotateLocal(part.offset, rotation);
-    transform.rotation = rotation;
+    transform.rotation = rotation + part.rotation;
     transform.scale = part.scale;
     renderer.drawMesh(cubeMesh_, transform, part.material);
 }
@@ -564,12 +637,28 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     road.scale = {12.0f, 1.0f, 390.0f};
     renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
 
+    const auto sidewalkMaterial = material({0.34f, 0.35f, 0.36f}, 0.96f);
+    const auto curbMaterial = material({0.63f, 0.62f, 0.56f}, 0.9f);
+    for (const float side : {-1.0f, 1.0f}) {
+        yw::Transform3D sidewalk;
+        sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
+        sidewalk.scale = {1.75f, 0.035f, 390.0f};
+        renderer.drawMesh(planeMesh_, sidewalk, sidewalkMaterial);
+        yw::Transform3D curb;
+        curb.position = {side * 6.82f, 0.055f, 165.0f};
+        curb.scale = {0.18f, 0.12f, 390.0f};
+        renderer.drawMesh(cubeMesh_, curb, curbMaterial);
+    }
+    for (const SceneProp& prop : cityProps_) {
+        renderer.drawMesh(prop.sphere ? sphereMesh_ : cubeMesh_, prop.transform, prop.material);
+    }
+
     const auto white = material({0.90f, 0.89f, 0.79f}, 0.9f);
     for (const auto& marking : roadMarkings_) {
         renderer.drawMesh(cubeMesh_, marking, white);
     }
 
-    const auto barrierColor = material({0.76f, 0.16f, 0.08f}, 0.78f);
+    const auto barrierColor = material({0.34f, 0.37f, 0.40f}, 0.86f);
     for (const auto& barrier : barriers_) {
         renderer.drawMesh(cubeMesh_, barrier, barrierColor);
     }
@@ -584,8 +673,11 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         yw::VehicleWheelState3D wheelState;
         if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
         yw::Transform3D wheel = wheelState.transform;
-        wheel.scale = {0.30f, 0.68f, 0.68f};
+        wheel.scale = {0.21f, 0.64f, 0.64f};
         renderer.drawMesh(wheelMesh_, wheel, tire);
+        yw::Transform3D rim = wheel;
+        rim.scale = {0.225f, 0.34f, 0.34f};
+        renderer.drawMesh(wheelMesh_, rim, material({0.42f, 0.45f, 0.48f}, 0.28f, 0.82f));
     }
 
     drawTouchControls(renderer);
@@ -601,7 +693,8 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
-    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = arrowMesh_ = 0;
+    if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
+    cubeMesh_ = planeMesh_ = hudPanelMesh_ = wheelMesh_ = arrowMesh_ = sphereMesh_ = 0;
     carBodyId_ = 0;
 }
 

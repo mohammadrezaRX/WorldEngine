@@ -35,6 +35,13 @@ private:
         yw::Vec3 offset{};
         yw::Vec3 scale{1.0f, 1.0f, 1.0f};
         yw::renderer::Material3D material{};
+        yw::Vec3 rotation{};
+    };
+
+    struct SceneProp final {
+        yw::Transform3D transform{};
+        yw::renderer::Material3D material{};
+        bool sphere = false;
     };
 
     void updateTouchControls() noexcept;
@@ -62,6 +69,7 @@ private:
     yw::renderer::MeshHandle hudPanelMesh_ = 0;
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle arrowMesh_ = 0;
+    yw::renderer::MeshHandle sphereMesh_ = 0;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};
@@ -70,6 +78,7 @@ private:
     std::vector<Part> carParts_;
     std::vector<yw::Transform3D> roadMarkings_;
     std::vector<yw::Transform3D> barriers_;
+    std::vector<SceneProp> cityProps_;
 
     yw::Vec3 carPosition_{0.0f, 0.74f, 0.0f};
     yw::Vec3 carRotation_{};

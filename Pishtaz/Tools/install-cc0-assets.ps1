@@ -1,0 +1,35 @@
+$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+
+$root = Join-Path $env:GITHUB_WORKSPACE 'Pishtaz/Assets/Imported/Textures'
+New-Item -ItemType Directory -Force -Path $root | Out-Null
+
+$packs = @(
+    @{ Id = 'Asphalt033'; Url = 'https://ambientcg.com/get?file=Asphalt033_1K-JPG.zip' },
+    @{ Id = 'RoadLines033A'; Url = 'https://ambientcg.com/get?file=RoadLines033A_1K-JPG.zip' }
+)
+
+foreach ($pack in $packs) {
+    $zip = Join-Path $env:RUNNER_TEMP ($pack.Id + '.zip')
+    $expanded = Join-Path $env:RUNNER_TEMP ($pack.Id + '-expanded')
+    if (Test-Path $expanded) { Remove-Item $expanded -Recurse -Force }
+    Invoke-WebRequest -Uri $pack.Url -OutFile $zip
+    if (-not (Test-Path $zip) -or (Get-Item $zip).Length -lt 10000) {
+        throw "The ambientCG archive for $($pack.Id) was missing or unexpectedly small."
+    }
+    Expand-Archive -LiteralPath $zip -DestinationPath $expanded -Force
+    $maps = Get-ChildItem -LiteralPath $expanded -Recurse -File |
+        Where-Object { $_.Extension -in @('.jpg', '.jpeg') }
+    if (-not $maps) { throw "No JPG maps were found in $($pack.Id)." }
+    $destination = Join-Path $root $pack.Id
+    New-Item -ItemType Directory -Force -Path $destination | Out-Null
+    foreach ($map in $maps) { Copy-Item -LiteralPath $map.FullName -Destination $destination -Force }
+    Write-Host "Installed $($maps.Count) maps for $($pack.Id)."
+}
+
+@'
+Imported from ambientCG, licensed CC0 1.0 Universal:
+- Asphalt 033: https://ambientcg.com/view?id=Asphalt033
+- Road Lines 033 A: https://ambientcg.com/view?id=RoadLines033A
+Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow.
+'@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8

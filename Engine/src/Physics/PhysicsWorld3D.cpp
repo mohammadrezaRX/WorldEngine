@@ -314,6 +314,9 @@ bool PhysicsWorld3D::createVehicle(
     settings.maxBrakeTorque = std::clamp(settings.maxBrakeTorque, 100.0f, 6000.0f);
     settings.maxHandBrakeTorque = std::clamp(settings.maxHandBrakeTorque, 100.0f, 8000.0f);
     settings.maxPitchRollAngle = std::clamp(settings.maxPitchRollAngle, 0.2f, 1.45f);
+    settings.longitudinalGripScale = std::clamp(settings.longitudinalGripScale, 0.10f, 1.75f);
+    settings.lateralGripScale = std::clamp(settings.lateralGripScale, 0.10f, 1.75f);
+    settings.antiRollBarStiffness = std::clamp(settings.antiRollBarStiffness, 0.0f, 10000.0f);
 
     JPH::VehicleConstraintSettings vehicleSettings;
     vehicleSettings.mUp = JPH::Vec3::sAxisY();
@@ -332,6 +335,15 @@ bool PhysicsWorld3D::createVehicle(
         wheel->mSuspensionMaxLength = settings.suspensionMaxLength;
         wheel->mSuspensionSpring.mFrequency = settings.suspensionFrequency;
         wheel->mSuspensionSpring.mDamping = settings.suspensionDamping;
+        wheel->mEnableSuspensionForcePoint = settings.enableSuspensionForcePoint;
+        // Jolt keeps each tire's longitudinal and lateral slip curves independent.
+        // Scale the built-in slip response without replacing its stable default profile.
+        for (auto& point : wheel->mLongitudinalFriction.mPoints) {
+            point.mY *= settings.longitudinalGripScale;
+        }
+        for (auto& point : wheel->mLateralFriction.mPoints) {
+            point.mY *= settings.lateralGripScale;
+        }
         wheel->mRadius = settings.wheelRadius;
         wheel->mWidth = settings.wheelWidth;
         wheel->mMaxSteerAngle = front ? settings.maxSteeringAngle : 0.0f;
@@ -353,19 +365,30 @@ bool PhysicsWorld3D::createVehicle(
     controllerSettings->mEngine.mMaxRPM = 6200.0f;
     controllerSettings->mEngine.mMinRPM = 850.0f;
     controllerSettings->mTransmission.mMode = JPH::ETransmissionMode::Auto;
-    controllerSettings->mDifferentials.resize(settings.allWheelDrive ? 2 : 1);
+    const auto setDifferential = [controllerSettings](
+        std::size_t index, JPH::uint leftWheel, JPH::uint rightWheel, float torqueRatio) {
+        auto& differential = controllerSettings->mDifferentials[index];
+        differential.mLeftWheel = leftWheel;
+        differential.mRightWheel = rightWheel;
+        differential.mEngineTorqueRatio = torqueRatio;
+        differential.mDifferentialRatio = 3.42f;
+        differential.mLimitedSlipRatio = 1.4f;
+    };
 
-    if (settings.allWheelDrive) {
-        controllerSettings->mDifferentials[0].mLeftWheel = 0;
-        controllerSettings->mDifferentials[0].mRightWheel = 1;
-        controllerSettings->mDifferentials[0].mEngineTorqueRatio = 0.5f;
-        controllerSettings->mDifferentials[1].mLeftWheel = 2;
-        controllerSettings->mDifferentials[1].mRightWheel = 3;
-        controllerSettings->mDifferentials[1].mEngineTorqueRatio = 0.5f;
-    } else {
-        controllerSettings->mDifferentials[0].mLeftWheel = 2;
-        controllerSettings->mDifferentials[0].mRightWheel = 3;
-        controllerSettings->mDifferentials[0].mEngineTorqueRatio = 1.0f;
+    switch (settings.driveMode) {
+    case VehicleDriveMode3D::FrontWheelDrive:
+        controllerSettings->mDifferentials.resize(1);
+        setDifferential(0, 0, 1, 1.0f);
+        break;
+    case VehicleDriveMode3D::RearWheelDrive:
+        controllerSettings->mDifferentials.resize(1);
+        setDifferential(0, 2, 3, 1.0f);
+        break;
+    case VehicleDriveMode3D::AllWheelDrive:
+        controllerSettings->mDifferentials.resize(2);
+        setDifferential(0, 0, 1, 0.5f);
+        setDifferential(1, 2, 3, 0.5f);
+        break;
     }
     for (auto& differential : controllerSettings->mDifferentials) {
         differential.mDifferentialRatio = 3.42f;

@@ -10,8 +10,11 @@ library. Version 0.1 is an initial driving sandbox, not the finished game.
 - Road, lane markings and roadside barriers
 - Keyboard controls on Windows
 - Multi-touch steering/throttle controls on Android
-- No calibrated tire/suspension model, vehicle collisions, traffic AI, missions,
-  audio, save system or final content yet
+- Jolt four-wheel vehicle physics with individual tire contact, suspension travel,
+  front-wheel drivetrain preset, chassis collision and fixed-step simulation
+- Procedural Iranian-family-sedan prototype and a low-cost urban roadside scene
+- External GLTF/FBX model and PBR texture import are not yet wired into the renderer
+- No traffic AI, missions, audio or save system yet
 
 ## Windows build
 

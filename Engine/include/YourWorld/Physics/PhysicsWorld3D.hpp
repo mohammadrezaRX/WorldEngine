@@ -7,6 +7,12 @@
 
 namespace yw {
 
+enum class VehicleDriveMode3D {
+    FrontWheelDrive,
+    RearWheelDrive,
+    AllWheelDrive
+};
+
 class World3D;
 
 struct VehiclePhysicsSettings3D final {
@@ -26,7 +32,10 @@ struct VehiclePhysicsSettings3D final {
     float maxHandBrakeTorque = 3200.0f;
     float antiRollBarStiffness = 3000.0f;
     float maxPitchRollAngle = 0.70f;
-    bool allWheelDrive = true;
+    float longitudinalGripScale = 1.0f;
+    float lateralGripScale = 1.0f;
+    VehicleDriveMode3D driveMode = VehicleDriveMode3D::FrontWheelDrive;
+    bool enableSuspensionForcePoint = false;
     bool enableAntiRollBars = true;
 };
 
