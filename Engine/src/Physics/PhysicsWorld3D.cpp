@@ -366,7 +366,7 @@ bool PhysicsWorld3D::createVehicle(
     controllerSettings->mEngine.mMinRPM = 850.0f;
     controllerSettings->mTransmission.mMode = JPH::ETransmissionMode::Auto;
     const auto setDifferential = [controllerSettings](
-        std::size_t index, std::uint leftWheel, std::uint rightWheel, float torqueRatio) {
+        std::size_t index, JPH::uint leftWheel, JPH::uint rightWheel, float torqueRatio) {
         auto& differential = controllerSettings->mDifferentials[index];
         differential.mLeftWheel = leftWheel;
         differential.mRightWheel = rightWheel;
