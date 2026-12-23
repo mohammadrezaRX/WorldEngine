@@ -119,11 +119,15 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     };
     material.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
     material.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
-    if (pbr.base_color_texture.texture != nullptr &&
-        pbr.base_color_texture.texture->image != nullptr) {
-        const cgltf_image* image = pbr.base_color_texture.texture->image;
-        if (image >= data.images && image < data.images + data.images_count)
+    if (pbr.base_color_texture.texture != nullptr) {
+        const cgltf_texture* texture = pbr.base_color_texture.texture;
+        const cgltf_image* image = texture->has_webp && texture->webp_image != nullptr
+            ? texture->webp_image
+            : (texture->image != nullptr ? texture->image : texture->basisu_image);
+        if (image != nullptr && image >= data.images &&
+            image < data.images + data.images_count) {
             baseColorImage = static_cast<std::int32_t>(image - data.images);
+        }
     }
     return material;
 }
