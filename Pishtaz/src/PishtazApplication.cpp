@@ -171,15 +171,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
     }
 
-    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
+    // Keep GPU texture memory conservative on Android. PBR is an enhancement,
+    // not a reason to terminate the game when a mobile driver cannot allocate a map.
+    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 512, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
     if (!hasPbrTextureSet(roadTextures_) || !hasPbrTextureSet(groundTextures_) ||
         !hasPbrTextureSet(sidewalkTextures_) || !hasPbrTextureSet(carPaintTextures_)) {
-        std::cerr << "[Pishtaz] Required PBR texture maps are missing; "
-                     "untextured world fallbacks are disabled.\n";
-        return false;
+        std::cerr << "[Pishtaz] One or more PBR texture sets are unavailable; "
+                     "using safe material fallbacks where needed.\n";
     }
 
     const auto importModel = [&](const std::string& relativePath,
@@ -382,14 +383,31 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const bool tentLoaded = importModel("Environment/tent.glb", tentModelParts_);
     const bool pineLoaded = importModel("Environment/tree-pine.glb", treePineModelParts_);
     const bool smallTreeLoaded = importModel("Environment/tree-small.glb", treeSmallModelParts_);
-    if (!vehicleLoaded || !treesLoaded || !lightsLoaded || !billboardsLoaded ||
-        !grandStandLoaded || !garageLoaded || !bannerGreenLoaded || !bannerRedLoaded ||
-        !barrierLoaded || !fenceLoaded || !awningLoaded || !coveredStandLoaded ||
-        !officeRoofLoaded || !tentLongLoaded || !tentLoaded || !pineLoaded ||
-        !smallTreeLoaded) {
-        std::cerr << "[Pishtaz] A required imported vehicle/environment model is missing; "
-                     "procedural visual fallback is disabled.\n";
+    if (!vehicleLoaded) {
+        std::cerr << "[Pishtaz] The primary vehicle model could not be loaded; "
+                     "the driving scene cannot start.\n";
         return false;
+    }
+    const std::size_t missingDecorativeModels =
+        static_cast<std::size_t>(!treesLoaded) +
+        static_cast<std::size_t>(!lightsLoaded) +
+        static_cast<std::size_t>(!billboardsLoaded) +
+        static_cast<std::size_t>(!grandStandLoaded) +
+        static_cast<std::size_t>(!garageLoaded) +
+        static_cast<std::size_t>(!bannerGreenLoaded) +
+        static_cast<std::size_t>(!bannerRedLoaded) +
+        static_cast<std::size_t>(!barrierLoaded) +
+        static_cast<std::size_t>(!fenceLoaded) +
+        static_cast<std::size_t>(!awningLoaded) +
+        static_cast<std::size_t>(!coveredStandLoaded) +
+        static_cast<std::size_t>(!officeRoofLoaded) +
+        static_cast<std::size_t>(!tentLongLoaded) +
+        static_cast<std::size_t>(!tentLoaded) +
+        static_cast<std::size_t>(!pineLoaded) +
+        static_cast<std::size_t>(!smallTreeLoaded);
+    if (missingDecorativeModels != 0) {
+        std::cerr << "[Pishtaz] " << missingDecorativeModels
+                  << " decorative model(s) unavailable; continuing with loaded assets.\n";
     }
     std::array<bool, 4> detectedWheelIndices{};
     for (const RuntimeModelPart& part : vehicleModelParts_) {
@@ -883,25 +901,38 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
-        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
+    if (hasPbrTextureSet(groundTextures_)) {
+        renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+            material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
+    } else {
+        renderer.drawMesh(groundSurfaceMesh_, ground, material({0.24f, 0.38f, 0.16f}, 0.98f));
+    }
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
-    renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
-        material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
+    if (hasPbrTextureSet(roadTextures_)) {
+        renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
+            material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
+    } else {
+        renderer.drawMesh(roadSurfaceMesh_, road, material({0.10f, 0.11f, 0.12f}, 0.92f));
+    }
 
     for (const float side : {-1.0f, 1.0f}) {
         yw::Transform3D sidewalk;
         sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
         sidewalk.scale = {1.75f, 0.035f, 390.0f};
-        renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
-            material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
+        if (hasPbrTextureSet(sidewalkTextures_)) {
+            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
+                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
+        } else {
+            renderer.drawMesh(sidewalkSurfaceMesh_, sidewalk,
+                material({0.42f, 0.43f, 0.44f}, 0.92f));
+        }
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
-        if (instance.baseColorTexture != 0) {
+        if (instance.baseColorTexture != 0 && hasPbrTextureSet(sidewalkTextures_)) {
             yw::renderer::PbrTextureSet3D textures{
                 instance.baseColorTexture, sidewalkTextures_.normal,
                 sidewalkTextures_.roughness, 0};
@@ -925,7 +956,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             wheelTransform.position = wheelTransform.position +
                 rotateLocal(part.wheelLocalOffset * 2.35f, wheelTransform.rotation);
             wheelTransform.scale = {2.35f, 2.35f, 2.35f};
-            if (part.baseColorTexture != 0) {
+            if (part.baseColorTexture != 0 && hasPbrTextureSet(carPaintTextures_)) {
                 yw::renderer::PbrTextureSet3D textures{
                     part.baseColorTexture, carPaintTextures_.normal,
                     carPaintTextures_.roughness, 0};
@@ -934,13 +965,13 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             } else {
                 renderer.drawMesh(part.mesh, wheelTransform, part.material);
             }
-        } else if (part.baseColorTexture != 0) {
+        } else if (part.baseColorTexture != 0 && hasPbrTextureSet(carPaintTextures_)) {
             yw::renderer::PbrTextureSet3D textures{
                 part.baseColorTexture, carPaintTextures_.normal,
                 carPaintTextures_.roughness, 0};
             renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
                 part.material, textures);
-        } else if (part.paintedBody) {
+        } else if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
             renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
                 part.material, carPaintTextures_, 2.0f, 2.0f);
         } else {

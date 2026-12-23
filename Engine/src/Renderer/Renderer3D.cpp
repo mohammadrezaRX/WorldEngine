@@ -1279,7 +1279,7 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
     pipelineInfo.target_info.color_target_descriptions = &colorTarget;
     pipelineInfo.target_info.num_color_targets = 1;
-    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->sandPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
     SDL_ReleaseGPUShader(impl_->device, vertexShader);
@@ -1492,7 +1492,7 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     dustPipelineInfo.depth_stencil_state.enable_depth_write = false;
     dustPipelineInfo.target_info.color_target_descriptions = &dustColorTarget;
     dustPipelineInfo.target_info.num_color_targets = 1;
-    dustPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    dustPipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     dustPipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->dustPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &dustPipelineInfo);
     SDL_ReleaseGPUShader(impl_->device, dustVertexShader);
