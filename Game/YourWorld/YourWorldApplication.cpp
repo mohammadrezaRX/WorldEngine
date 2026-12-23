@@ -359,8 +359,7 @@ public:
             std::cerr << "[BPS] Could not initialize 4-10 sparse guide anchors.\n";
             return false;
         }
-        rebuildSandSurface();
-        if (!updateSandSurfaceCollision()) {
+        if (!rebuildSandSurface() || !updateSandSurfaceCollision()) {
             std::cerr << "[Sand] Initial continuous-surface collision build failed.\n";
             return false;
         }
@@ -467,12 +466,15 @@ public:
 
         const auto transferPair = [&](std::size_t first, std::size_t second,
             float distance) {
-            const float difference = field[first] - field[second];
+            const float currentFirst = field[first] + delta[first];
+            const float currentSecond = field[second] + delta[second];
+            const float difference = currentFirst - currentSecond;
             const float excess = std::abs(difference) - reposeSlope * distance;
             if (excess <= 0.0f) return;
             const std::size_t source = difference > 0.0f ? first : second;
             const std::size_t destination = difference > 0.0f ? second : first;
-            const float available = std::max(0.0f, field[source] + delta[source]);
+            const float available = std::max(
+                0.0f, source == first ? currentFirst : currentSecond);
             const float amount = std::min({
                 excess * transferRate,
                 maximumTransferPerEdge,
@@ -897,7 +899,7 @@ public:
         }
     }
 
-    void rebuildSandSurface() {
+    [[nodiscard]] bool rebuildSandSurface() {
         constexpr float extentX = sandSurfaceMaxX - sandSurfaceMinX;
         constexpr float extentZ = sandSurfaceMaxZ - sandSurfaceMinZ;
         constexpr float stepX = extentX /
@@ -981,8 +983,10 @@ public:
         }
 
         if (!renderer.updateSandSurface(sandSurfaceVertices)) {
-            std::cerr << "[BPSNext] Continuous aggregate surface upload failed.\n";
+            std::cerr << "[Sand] Continuous aggregate surface upload failed.\n";
+            return false;
         }
+        return true;
     }
 
     [[nodiscard]] bool updateSandSurfaceCollision() {
@@ -1037,6 +1041,15 @@ public:
         std::vector<std::uint64_t> newColliderIds;
         newColliderIds.reserve(sandCollisionRefinementActive ? 2500U : 512U);
         std::uint64_t localIndex = 0U;
+        const auto discardNewColliders = [&]() {
+            for (const std::uint64_t id : newColliderIds) {
+                if (!sandBridge.removeStaticBody(id) &&
+                    sandBridge.findBody(id) != nullptr) {
+                    // A failed rollback must not orphan a live static body.
+                    sandSurfaceColliderIds.push_back(id);
+                }
+            }
+        };
 
         const auto registerTriangle = [&](const Vec3& a, const Vec3& b,
             const Vec3& c) -> bool {
@@ -1094,8 +1107,7 @@ public:
                 const Vec3 d{x1, sampleSandHeight(field, x1, z1), z1};
                 if (!registerTriangle(a, b, c) ||
                     !registerTriangle(c, b, d)) {
-                    for (const std::uint64_t id : newColliderIds)
-                        (void)sandBridge.removeStaticBody(id);
+                    discardNewColliders();
                     return false;
                 }
             }
@@ -1117,26 +1129,33 @@ public:
                     const Vec3 c{x1, sampleSandHeight(field, x1, z0), z0};
                     const Vec3 d{x1, sampleSandHeight(field, x1, z1), z1};
                     if (!registerTriangle(a, b, c) ||
-                        !registerTriangle(c, b, d)) {
-                        for (const std::uint64_t id : newColliderIds)
-                            (void)sandBridge.removeStaticBody(id);
-                        return false;
-                    }
+                    !registerTriangle(c, b, d)) {
+                    discardNewColliders();
+                    return false;
+                }
                 }
             }
         }
 
-        // Swap only after the new collider set is fully constructed. This
-        // avoids a frame with no physical sand surface during deformation.
+        // New collision geometry is complete before retirement begins. If
+        // an old body cannot be removed, keep its ID alongside the new full
+        // surface set rather than deleting the replacement and leaving a
+        // partially-collided heightfield. The caller pauses on that error.
+        std::vector<std::uint64_t> retainedOldIds;
+        retainedOldIds.reserve(sandSurfaceColliderIds.size());
+        bool retirementFailed = false;
         for (const std::uint64_t oldId : sandSurfaceColliderIds) {
-            if (!sandBridge.removeStaticBody(oldId)) {
-                for (const std::uint64_t id : newColliderIds)
-                    (void)sandBridge.removeStaticBody(id);
-                return false;
+            if (!sandBridge.removeStaticBody(oldId) &&
+                sandBridge.findBody(oldId) != nullptr) {
+                retainedOldIds.push_back(oldId);
+                retirementFailed = true;
             }
         }
         sandSurfaceColliderIds = std::move(newColliderIds);
-        return !sandSurfaceColliderIds.empty();
+        sandSurfaceColliderIds.insert(
+            sandSurfaceColliderIds.end(),
+            retainedOldIds.begin(), retainedOldIds.end());
+        return !retirementFailed && !sandSurfaceColliderIds.empty();
     }
 
     void updateSandDustRenderData() {
@@ -1202,34 +1221,68 @@ public:
             return false;
         }
 
-        // The material field is changed by a conservative transfer. BPS only
-        // receives the impact observation and decides where extra guides help.
+        // Snapshot all persistent state so a failed renderer/DEM update cannot
+        // leave material geometry and collision geometry describing different
+        // versions of the same mound.
+        const std::vector<float> previousCommitted = sandCommittedHeightField;
+        const std::vector<float> previousWorking = sandWorkingHeightField;
+        const Vec3 previousFlowCenter = sandGranularFlowCenter;
+        const float previousFlowRadius = sandGranularFlowRadius;
+        const bool previousUnsettled = sandGranularUnsettled;
+        const bool previousRefinementActive = sandCollisionRefinementActive;
+        const Vec3 previousPatchCenter = sandCollisionPatchCenter;
+        const bool previousSurfaceNeedsRebuild = sandSurfaceNeedsRebuild;
+        const float previousRebuildAccumulator = sandSurfaceRebuildAccumulator;
+
+        const auto rollbackImpact = [&]() {
+            sandCommittedHeightField = previousCommitted;
+            sandWorkingHeightField = previousCommitted;
+            sandGranularFlowCenter = previousFlowCenter;
+            sandGranularFlowRadius = previousFlowRadius;
+            sandGranularUnsettled = false;
+            sandCollisionRefinementActive = previousRefinementActive;
+            sandCollisionPatchCenter = previousPatchCenter;
+            sandSurfaceNeedsRebuild = previousSurfaceNeedsRebuild;
+            sandSurfaceRebuildAccumulator = previousRebuildAccumulator;
+
+            const bool surfaceRestored = rebuildSandSurface();
+            sandWorkingHeightField = previousWorking;
+            sandGranularUnsettled = previousUnsettled;
+            sandSurfaceNeedsRebuild = previousSurfaceNeedsRebuild;
+            const bool collisionRestored = updateSandSurfaceCollision();
+            if (!surfaceRestored || !collisionRestored) {
+                std::cerr << "[Sand] Impact rollback could not fully restore the previous surface/collision set; pausing.\n";
+                simulationPaused = true;
+            }
+        };
+
+        // BPS records only a valid observation; it is deliberately delayed
+        // until the independent material and collision updates have succeeded.
         applyGranularImpactCrater(hitPoint, 1.15f);
         sandWorkingHeightField = sandCommittedHeightField;
         sandCollisionPatchCenter = hitPoint;
         sandCollisionRefinementActive = true;
+        if (!rebuildSandSurface()) {
+            rollbackImpact();
+            return false;
+        }
+        sandSurfaceNeedsRebuild = sandGranularUnsettled;
+        if (!updateSandSurfaceCollision()) {
+            rollbackImpact();
+            return false;
+        }
 
         const BPSProbeImpact observation{
             hitPoint, 1.15f, 0.30f, 1.80f, 3U, direction
         };
         if (!sandBps.observeImpact(observation)) {
-            std::cerr << "[BPS] Impact observation was rejected.\n";
+            rollbackImpact();
+            std::cerr << "[BPS] Impact observation was rejected; material transaction rolled back.\n";
             return false;
         }
 
-        // Adaptive branches are allocated by updateSandSupportLifecycle()
-        // from the hottest guide, not by summing or spraying nodes per impact.
-
-        sandSurfaceNeedsRebuild = true;
-        sandSurfaceRebuildAccumulator = 0.10f;
-        rebuildSandSurface();
-        sandSurfaceNeedsRebuild = false;
+        sandSurfaceRebuildAccumulator = 0.0f;
         updateSandDustRenderData();
-        if (!updateSandSurfaceCollision()) {
-            sandCollisionRefinementActive = false;
-            std::cerr << "[Sand] Collision refinement failed after surface commit.\n";
-            return false;
-        }
         const auto stats = sandBps.inspect();
         std::cout << "[BPS] Local impact observed"
                   << " | anchors=" << stats.anchorCount
@@ -1315,7 +1368,6 @@ public:
         // Sand is a continuous material field; DEM owns static collision,
         // while BPS is only a sparse non-physical guide network.
         if (!initializeSandAndBps()) return false;
-        rebuildSandSurface();
         updateSandDustRenderData();
 
         physics.setGravity({0.0f, -9.81f, 0.0f});
@@ -1444,7 +1496,11 @@ public:
         sandSurfaceRebuildAccumulator += safeDelta;
         if (sandSurfaceRebuildAccumulator >= 0.10f) {
             if (sandSurfaceNeedsRebuild || sandGranularUnsettled) {
-                rebuildSandSurface();
+                if (!rebuildSandSurface()) {
+                    std::cerr << "[Sand] Surface mesh rebuild failed; pausing.\n";
+                    simulationPaused = true;
+                    return;
+                }
                 sandSurfaceNeedsRebuild = false;
                 updateSandDustRenderData();
 
