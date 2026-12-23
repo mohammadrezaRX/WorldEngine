@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <iostream>
 #include <string>
 
 namespace pishtaz {
@@ -314,6 +315,31 @@ bool PishtazApplication::createPhysicsScene() noexcept {
         if (!physics_.createBody(barrier)) return false;
     }
 
+    // Give large procedural buildings real static collision bodies.
+    // Small facade details, foliage and street furniture remain visual-only.
+    std::size_t buildingColliderCount = 0;
+    for (std::size_t i = 0; i < cityProps_.size(); ++i) {
+        const SceneProp& prop = cityProps_[i];
+        const yw::Vec3 size = prop.transform.scale;
+        const bool isBuilding = !prop.sphere &&
+            size.x >= 6.0f && size.y >= 6.0f && size.z >= 14.0f;
+        if (!isBuilding) continue;
+
+        yw::Transform3D colliderTransform = prop.transform;
+        colliderTransform.scale = {1.0f, 1.0f, 1.0f};
+        auto& building = physicsWorld_.createObject(
+            "City Building Collider " + std::to_string(i),
+            cubeMesh_, colliderTransform,
+            material({0.42f, 0.42f, 0.42f}, 0.95f));
+        building.collider = yw::Collider3D::makeBox({
+            size.x * 0.5f, size.y * 0.5f, size.z * 0.5f});
+        building.body.isStatic = true;
+        building.body.friction = 0.86f;
+        building.body.restitution = 0.015f;
+        if (!physics_.createBody(building)) return false;
+        ++buildingColliderCount;
+    }
+
     yw::Transform3D chassisTransform;
     chassisTransform.position = {0.0f, 0.74f, 0.0f};
     auto& chassis = physicsWorld_.createObject(
@@ -341,8 +367,8 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     vehicleSettings.wheelWidth = 0.21f;
     vehicleSettings.suspensionMinLength = 0.025f;
     vehicleSettings.suspensionMaxLength = 0.23f;
-    vehicleSettings.suspensionFrequency = 2.0f;
-    vehicleSettings.suspensionDamping = 0.72f;
+    vehicleSettings.suspensionFrequency = 2.35f;
+    vehicleSettings.suspensionDamping = 0.82f;
     vehicleSettings.maxSteeringAngle = 0.48f;
     vehicleSettings.maxEngineTorque = 850.0f;
     vehicleSettings.maxBrakeTorque = 2200.0f;
@@ -350,13 +376,18 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     vehicleSettings.antiRollBarStiffness = 2600.0f;
     vehicleSettings.maxPitchRollAngle = 0.72f;
     vehicleSettings.driveMode = yw::VehicleDriveMode3D::FrontWheelDrive;
-    vehicleSettings.longitudinalGripScale = 0.96f;
-    vehicleSettings.lateralGripScale = 0.94f;
+    vehicleSettings.longitudinalGripScale = 1.0f;
+    vehicleSettings.lateralGripScale = 1.0f;
+    vehicleSettings.frontLongitudinalGripScale = 1.02f;
+    vehicleSettings.frontLateralGripScale = 0.98f;
+    vehicleSettings.rearLongitudinalGripScale = 0.98f;
+    vehicleSettings.rearLateralGripScale = 1.02f;
     vehicleSettings.enableSuspensionForcePoint = false;
     vehicleSettings.enableAntiRollBars = true;
     if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
 
-    return physics_.bodyCount() == barriers_.size() + 2U;
+    return physics_.bodyCount() ==
+        barriers_.size() + buildingColliderCount + 2U;
 }
 
 void PishtazApplication::resetCar() noexcept {
