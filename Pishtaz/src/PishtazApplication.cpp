@@ -290,50 +290,138 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     }
 
     const auto importModel = [&](const std::string& relativePath,
-        std::vector<RuntimeModelPart>& destination) {
+        std::vector<RuntimeModelPart>& destination, bool detectVehicleWheels = false) {
         std::vector<ImportedGlbPrimitive> imported;
+        std::vector<ImportedGlbImage> embeddedImages;
         std::string error;
-        if (!loadGlbModel(modelAssetPath(relativePath), imported, error)) {
-            std::cerr << "[Pishtaz] Model import skipped (" << relativePath
+        if (!loadGlbModel(modelAssetPath(relativePath), imported, embeddedImages, error)) {
+            std::cerr << "[Pishtaz] Model import failed (" << relativePath
                       << "): " << error << '\n';
             return false;
         }
-        for (const ImportedGlbPrimitive& primitive : imported) {
-            const auto handle = renderer.createMesh(primitive.mesh);
-            if (handle == 0) {
-                for (const RuntimeModelPart& part : destination)
-                    if (part.mesh != 0) renderer.destroyMesh(part.mesh);
-                destination.clear();
-                std::cerr << "[Pishtaz] GPU mesh creation failed for "
-                          << relativePath << '\n';
-                return false;
+
+        std::vector<yw::renderer::TextureHandle> imageHandles(embeddedImages.size(), 0);
+        for (std::size_t i = 0; i < embeddedImages.size(); ++i) {
+            const auto& image = embeddedImages[i];
+            if (image.encodedBytes.empty()) continue;
+            const auto texture = renderer.createWorldTextureFromMemory(
+                image.encodedBytes.data(), image.encodedBytes.size(), 512);
+            if (texture != 0) {
+                imageHandles[i] = texture;
+                importedTextures_.push_back(texture);
+            } else {
+                std::cerr << "[Pishtaz] Embedded image " << i << " in "
+                          << relativePath << " could not be decoded ("
+                          << image.mimeType << ").\n";
             }
+        }
+
+        std::size_t dynamicWheelParts = 0;
+        for (const ImportedGlbPrimitive& primitive : imported) {
+            auto mesh = primitive.mesh;
+            yw::Vec3 minimum{
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max(),
+                std::numeric_limits<float>::max()};
+            yw::Vec3 maximum{
+                std::numeric_limits<float>::lowest(),
+                std::numeric_limits<float>::lowest(),
+                std::numeric_limits<float>::lowest()};
+            for (const auto& vertex : mesh.vertices) {
+                minimum.x = std::min(minimum.x, vertex.position.x);
+                minimum.y = std::min(minimum.y, vertex.position.y);
+                minimum.z = std::min(minimum.z, vertex.position.z);
+                maximum.x = std::max(maximum.x, vertex.position.x);
+                maximum.y = std::max(maximum.y, vertex.position.y);
+                maximum.z = std::max(maximum.z, vertex.position.z);
+            }
+            const yw::Vec3 extent = maximum - minimum;
+            const yw::Vec3 center = (maximum + minimum) * 0.5f;
+            const float radialRatio = std::min(extent.y, extent.z) /
+                std::max(std::max(extent.y, extent.z), 0.0001f);
+            const bool isWheel = detectVehicleWheels &&
+                extent.x > 0.045f && extent.x < 0.19f &&
+                extent.y > 0.12f && extent.y < 0.38f &&
+                extent.z > 0.12f && extent.z < 0.38f &&
+                radialRatio > 0.68f && std::abs(center.x) > 0.16f &&
+                std::abs(center.z) > 0.24f && center.y < 0.25f;
+
             RuntimeModelPart part;
-            part.mesh = handle;
             part.material = primitive.material;
+            if (primitive.baseColorImage >= 0 &&
+                static_cast<std::size_t>(primitive.baseColorImage) < imageHandles.size()) {
+                part.baseColorTexture = imageHandles[static_cast<std::size_t>(
+                    primitive.baseColorImage)];
+            }
             part.paintedBody = primitive.material.baseColor.x > 0.45f &&
                 primitive.material.baseColor.y < 0.38f &&
                 primitive.material.baseColor.z < 0.38f &&
                 primitive.material.roughness > 0.18f &&
                 primitive.material.metallic < 0.65f;
+
+            if (isWheel) {
+                part.wheelLocalCenter = center;
+                const bool leftSide = center.x > 0.0f;
+                const bool frontAxle = center.z > 0.0f;
+                part.wheelIndex = frontAxle
+                    ? (leftSide ? 0 : 1)
+                    : (leftSide ? 2 : 3);
+                for (auto& vertex : mesh.vertices) vertex.position -= center;
+                ++dynamicWheelParts;
+            }
+
+            part.mesh = renderer.createMesh(mesh);
+            if (part.mesh == 0) {
+                for (const RuntimeModelPart& existing : destination)
+                    if (existing.mesh != 0) renderer.destroyMesh(existing.mesh);
+                destination.clear();
+                std::cerr << "[Pishtaz] GPU mesh creation failed for "
+                          << relativePath << '\n';
+                return false;
+            }
             destination.push_back(part);
         }
         std::cout << "[Pishtaz] Imported " << destination.size()
-                  << " GLB primitives from " << relativePath << '\n';
+                  << " GLB primitives and " << embeddedImages.size()
+                  << " embedded images from " << relativePath
+                  << "; dynamic wheel meshes=" << dynamicWheelParts << '\n';
         return !destination.empty();
     };
 
-    const bool vehicleLoaded = importModel("Vehicles/race-car-red.glb", vehicleModelParts_);
+    const bool vehicleLoaded = importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true);
     const bool treesLoaded = importModel("Environment/tree-large.glb", treeModelParts_);
     const bool lightsLoaded = importModel("Environment/light-post-modern.glb", lightPostModelParts_);
     const bool billboardsLoaded = importModel("Environment/billboard-low.glb", billboardModelParts_);
     const bool grandStandLoaded = importModel("Environment/grand-stand.glb", grandStandModelParts_);
     const bool garageLoaded = importModel("Environment/pits-garage.glb", garageModelParts_);
+    const bool bannerGreenLoaded = importModel("Environment/banner-tower-green.glb", bannerTowerGreenModelParts_);
+    const bool bannerRedLoaded = importModel("Environment/banner-tower-red.glb", bannerTowerRedModelParts_);
+    const bool barrierLoaded = importModel("Environment/barrier-wall.glb", barrierWallModelParts_);
+    const bool fenceLoaded = importModel("Environment/fence-straight.glb", fenceModelParts_);
+    const bool awningLoaded = importModel("Environment/grand-stand-awning.glb", grandStandAwningModelParts_);
+    const bool coveredStandLoaded = importModel("Environment/grand-stand-covered.glb", grandStandCoveredModelParts_);
+    const bool officeRoofLoaded = importModel("Environment/pits-office-roof.glb", pitsOfficeRoofModelParts_);
+    const bool tentLongLoaded = importModel("Environment/tent-long.glb", tentLongModelParts_);
+    const bool tentLoaded = importModel("Environment/tent.glb", tentModelParts_);
+    const bool pineLoaded = importModel("Environment/tree-pine.glb", treePineModelParts_);
+    const bool smallTreeLoaded = importModel("Environment/tree-small.glb", treeSmallModelParts_);
+    const bool roadCornerLoaded = importModel("Environment/road-corner-large.glb", roadCornerModelParts_);
     if (!vehicleLoaded || !treesLoaded || !lightsLoaded || !billboardsLoaded ||
-        !grandStandLoaded || !garageLoaded) {
-        std::cerr << "[Pishtaz] Required imported vehicle/environment model is missing; "
+        !grandStandLoaded || !garageLoaded || !bannerGreenLoaded || !bannerRedLoaded ||
+        !barrierLoaded || !fenceLoaded || !awningLoaded || !coveredStandLoaded ||
+        !officeRoofLoaded || !tentLongLoaded || !tentLoaded || !pineLoaded ||
+        !smallTreeLoaded || !roadCornerLoaded) {
+        std::cerr << "[Pishtaz] A required imported vehicle/environment model is missing; "
                      "procedural visual fallback is disabled.\n";
         return false;
+    }
+    const auto wheelPartCount = std::count_if(vehicleModelParts_.begin(),
+        vehicleModelParts_.end(), [](const RuntimeModelPart& part) {
+            return part.wheelIndex >= 0;
+        });
+    if (wheelPartCount < 4) {
+        std::cerr << "[Pishtaz] Warning: fewer than four separate wheel meshes were detected; "
+                     "the imported car wheels may remain static.\n";
     }
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
@@ -352,6 +440,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             WorldModelInstance instance;
             instance.mesh = part.mesh;
             instance.material = part.material;
+            instance.baseColorTexture = part.baseColorTexture;
             instance.transform.position = position;
             instance.transform.scale = scale;
             instance.transform.rotation = rotation;
@@ -359,20 +448,26 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         }
     };
 
-    // The visible world is assembled exclusively from imported environment models.
+    // Assemble a varied imported racing venue: service buildings, stands, tents,
+    // tree species, barriers, fences, signs and track-side architectural pieces.
     for (int i = 0; i < 15; ++i) {
         const float z = -24.0f + static_cast<float>(i) * 25.0f;
-        for (const float side : {-1.0f, 1.0f}) {
-            if (i % 3 == 0) {
-                addImportedInstances(garageModelParts_,
-                    {side * 15.0f, 0.0f, z}, {7.0f, 7.0f, 7.0f});
-            } else if (i % 3 == 1) {
-                addImportedInstances(treeModelParts_,
-                    {side * 10.0f, 0.0f, z}, {4.5f, 4.5f, 4.5f});
-            } else {
-                addImportedInstances(lightPostModelParts_,
-                    {side * 8.35f, 0.0f, z}, {6.0f, 6.0f, 6.0f});
-            }
+        const float side = (i % 2 == 0) ? -1.0f : 1.0f;
+        if (i % 5 == 0) {
+            addImportedInstances(garageModelParts_, {side * 16.0f, 0.0f, z}, {7.0f, 7.0f, 7.0f});
+            addImportedInstances(pitsOfficeRoofModelParts_, {-side * 16.0f, 0.0f, z}, {6.0f, 6.0f, 6.0f});
+        } else if (i % 5 == 1) {
+            addImportedInstances(treePineModelParts_, {side * 12.0f, 0.0f, z}, {5.0f, 5.0f, 5.0f});
+            addImportedInstances(treeModelParts_, {-side * 12.0f, 0.0f, z}, {4.5f, 4.5f, 4.5f});
+        } else if (i % 5 == 2) {
+            addImportedInstances(tentLongModelParts_, {side * 14.0f, 0.0f, z}, {7.0f, 7.0f, 7.0f});
+            addImportedInstances(tentModelParts_, {-side * 14.0f, 0.0f, z}, {5.0f, 5.0f, 5.0f});
+        } else if (i % 5 == 3) {
+            addImportedInstances(treeSmallModelParts_, {side * 11.0f, 0.0f, z}, {4.0f, 4.0f, 4.0f});
+            addImportedInstances(lightPostModelParts_, {-side * 8.35f, 0.0f, z}, {6.0f, 6.0f, 6.0f});
+        } else {
+            addImportedInstances(fenceModelParts_, {side * 9.0f, 0.0f, z}, {10.0f, 10.0f, 10.0f});
+            addImportedInstances(barrierWallModelParts_, {-side * 8.0f, 0.0f, z}, {8.0f, 8.0f, 8.0f});
         }
     }
 
@@ -382,12 +477,14 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             addImportedInstances(billboardModelParts_,
                 {side * 9.3f, 1.6f, z}, {3.0f, 3.0f, 3.0f},
                 {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
+            addImportedInstances(side > 0.0f ? bannerTowerGreenModelParts_ : bannerTowerRedModelParts_,
+                {side * 18.0f, 0.0f, z + 18.0f}, {6.0f, 6.0f, 6.0f});
         }
     }
-    addImportedInstances(grandStandModelParts_, {-14.0f, 0.0f, 132.0f},
-        {8.0f, 8.0f, 8.0f});
-    addImportedInstances(garageModelParts_, {14.0f, 0.0f, 214.0f},
-        {8.0f, 8.0f, 8.0f});
+    addImportedInstances(grandStandModelParts_, {-14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
+    addImportedInstances(grandStandCoveredModelParts_, {14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
+    addImportedInstances(grandStandAwningModelParts_, {-14.0f, 0.0f, 190.0f}, {8.0f, 8.0f, 8.0f});
+    addImportedInstances(roadCornerModelParts_, {0.0f, 0.0f, 248.0f}, {12.0f, 1.0f, 12.0f});
 
     if (!createPhysicsScene()) {
         physics_.shutdown();
@@ -825,7 +922,15 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
-        renderer.drawMesh(instance.mesh, instance.transform, instance.material);
+        if (instance.baseColorTexture != 0) {
+            yw::renderer::PbrTextureSet3D textures{
+                instance.baseColorTexture, carPaintTextures_.normal,
+                carPaintTextures_.roughness, 0};
+            renderer.drawPbrTexturedMesh(instance.mesh, instance.transform,
+                instance.material, textures);
+        } else {
+            renderer.drawMesh(instance.mesh, instance.transform, instance.material);
+        }
     }
 
     yw::Transform3D vehicleTransform;
@@ -833,7 +938,20 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     vehicleTransform.rotation = carRotation_;
     vehicleTransform.scale = {2.35f, 2.1f, 3.2f};
     for (const RuntimeModelPart& part : vehicleModelParts_) {
-        if (part.paintedBody) {
+        if (part.wheelIndex >= 0) {
+            yw::VehicleWheelState3D wheelState;
+            if (!physics_.getVehicleWheelState(carBodyId_,
+                    static_cast<std::size_t>(part.wheelIndex), wheelState)) continue;
+            yw::Transform3D wheelTransform = wheelState.transform;
+            wheelTransform.scale = {2.35f, 2.35f, 2.35f};
+            renderer.drawMesh(part.mesh, wheelTransform, part.material);
+        } else if (part.baseColorTexture != 0) {
+            yw::renderer::PbrTextureSet3D textures{
+                part.baseColorTexture, carPaintTextures_.normal,
+                carPaintTextures_.roughness, 0};
+            renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
+                part.material, textures);
+        } else if (part.paintedBody) {
             renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
                 part.material, carPaintTextures_, 2.0f, 2.0f);
         } else {
@@ -894,6 +1012,22 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     destroyModelParts(billboardModelParts_);
     destroyModelParts(grandStandModelParts_);
     destroyModelParts(garageModelParts_);
+    destroyModelParts(bannerTowerGreenModelParts_);
+    destroyModelParts(bannerTowerRedModelParts_);
+    destroyModelParts(barrierWallModelParts_);
+    destroyModelParts(fenceModelParts_);
+    destroyModelParts(grandStandAwningModelParts_);
+    destroyModelParts(grandStandCoveredModelParts_);
+    destroyModelParts(pitsOfficeRoofModelParts_);
+    destroyModelParts(tentLongModelParts_);
+    destroyModelParts(tentModelParts_);
+    destroyModelParts(treePineModelParts_);
+    destroyModelParts(treeSmallModelParts_);
+    destroyModelParts(roadCornerModelParts_);
+    for (const auto texture : importedTextures_) {
+        if (texture != 0) renderer.destroyUiTexture(texture);
+    }
+    importedTextures_.clear();
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
