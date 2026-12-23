@@ -146,6 +146,34 @@ int main() {
         return fail("meaningful guide displacement restarts the stability lifecycle");
     }
 
+    BPSProbeSystem batchSystem(settings);
+    if (!batchSystem.initializeAnchors(anchors)) {
+        return fail("batched-position fixture initializes anchors");
+    }
+    const Vec3 batchPositionBefore = batchSystem.findProbe(1U)->position;
+    const Vec3 otherPositionBefore = batchSystem.findProbe(2U)->position;
+    const std::vector<BPSProbePositionUpdate> invalidBatch{
+        {1U, {-1.0f, 0.02f, 0.0f}},
+        {2U, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}}
+    };
+    if (batchSystem.updateObservedPositions(invalidBatch) ||
+        (batchSystem.findProbe(1U)->position - batchPositionBefore).length() > 1.0e-6f ||
+        (batchSystem.findProbe(2U)->position - otherPositionBefore).length() > 1.0e-6f ||
+        batchSystem.inspect().state != ProbeLifecycleState::Monitoring ||
+        !batchSystem.inspect().valid) {
+        return fail("invalid batched surface observations are rejected atomically");
+    }
+    const std::vector<BPSProbePositionUpdate> validBatch{
+        {1U, {-1.0f, 0.02f, 0.0f}},
+        {2U, {1.0f, -0.02f, 0.0f}}
+    };
+    if (!batchSystem.updateObservedPositions(validBatch) ||
+        batchSystem.inspect().state != ProbeLifecycleState::Activated ||
+        !batchSystem.inspect().valid ||
+        !symmetricLinks(batchSystem)) {
+        return fail("valid batched surface observations update the graph once");
+    }
+
     BPSProbeSystem slowMotionSystem(settings);
     if (!slowMotionSystem.initializeAnchors(anchors)) {
         return fail("slow-motion fixture initializes anchors");
