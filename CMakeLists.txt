@@ -15,6 +15,20 @@ include(CTest)
 
 include(FetchContent)
 
+# Runtime GLB loading uses meshoptimizer to decode EXT_meshopt_compression
+# assets on both Android and desktop builds.
+set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "Do not build meshoptimizer demos" FORCE)
+set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "Do not build gltfpack" FORCE)
+set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "Build meshoptimizer as a static library" FORCE)
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG v0.25
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(meshoptimizer)
+
 # SDL3 owns the window/event layer and its GPU API uses the Vulkan backend.
 # Public engine interfaces do not expose SDL, Vulkan or Jolt types.
 if(ANDROID)
