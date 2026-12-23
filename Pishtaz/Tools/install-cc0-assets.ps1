@@ -51,20 +51,36 @@ $webHeaders = @{
 try {
     $purchasePage = Invoke-WebRequest -Uri $itchPurchaseUrl -Headers $webHeaders -MaximumRedirection 10
     $anchorPattern = '(?is)<a\b[^>]*href\s*=\s*["''](?<href>[^"'']+)["''][^>]*>(?<text>.*?)</a>'
-    $noThanksUrl = $null
+    $downloadPageUri = $null
+
+    # itch.io can render the free action without a descriptive anchor label.
+    # Resolve any explicit download link rather than relying on its visible text.
     foreach ($match in [regex]::Matches($purchasePage.Content, $anchorPattern)) {
+        $href = [System.Net.WebUtility]::HtmlDecode($match.Groups['href'].Value)
         $anchorText = [System.Net.WebUtility]::HtmlDecode(($match.Groups['text'].Value -replace '<[^>]+>', ' ')).Trim()
-        if ($anchorText -match '(?i)no\s+thanks.*downloads') {
-            $noThanksUrl = [System.Net.WebUtility]::HtmlDecode($match.Groups['href'].Value)
+        if ($href -match '(?i)(/download|download\?)' -or $anchorText -match '(?i)no\s+thanks') {
+            $downloadPageUri = [Uri]::new([Uri]$itchPurchaseUrl, $href)
             break
         }
     }
 
-    if (-not $noThanksUrl) {
-        throw 'The official itch.io page did not expose its free "No thanks" download link.'
+    # Some itch.io pages expose the free action as a form instead.
+    # Only follow an explicit download endpoint, never a checkout/payment form.
+    if (-not $downloadPageUri) {
+        $formPattern = '(?is)<form\b[^>]*action\s*=\s*["''](?<action>[^"'']+)["'']'
+        foreach ($match in [regex]::Matches($purchasePage.Content, $formPattern)) {
+            $action = [System.Net.WebUtility]::HtmlDecode($match.Groups['action'].Value)
+            if ($action -match '(?i)(/download|download\?)') {
+                $downloadPageUri = [Uri]::new([Uri]$itchPurchaseUrl, $action)
+                break
+            }
+        }
     }
 
-    $downloadPageUri = [Uri]::new([Uri]$itchPurchaseUrl, $noThanksUrl)
+    if (-not $downloadPageUri) {
+        throw 'The official itch.io page did not expose a download endpoint in its HTML.'
+    }
+
     Write-Host "Resolved official Kenney free-download page: $downloadPageUri"
     $downloadPage = Invoke-WebRequest -Uri $downloadPageUri.AbsoluteUri -Headers $webHeaders -MaximumRedirection 10
 
