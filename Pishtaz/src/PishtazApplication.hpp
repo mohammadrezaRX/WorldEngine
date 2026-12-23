@@ -59,7 +59,7 @@ private:
     yw::renderer::Camera3D camera_{};
     yw::renderer::MeshHandle cubeMesh_ = 0;
     yw::renderer::MeshHandle planeMesh_ = 0;
-    yw::renderer::MeshHandle sphereMesh_ = 0;
+    yw::renderer::MeshHandle hudPanelMesh_ = 0;
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle arrowMesh_ = 0;
 
