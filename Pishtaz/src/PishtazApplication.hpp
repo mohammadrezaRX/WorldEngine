@@ -77,7 +77,6 @@ private:
     float steering_ = 0.0f;
     float throttle_ = 0.0f;
     float brake_ = 0.0f;
-    float wheelRotation_ = 0.0f;
     float physicsAccumulator_ = 0.0f;
     bool handbrake_ = false;
     bool leftTouchPressed_ = false;
