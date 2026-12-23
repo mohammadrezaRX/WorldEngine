@@ -25,10 +25,21 @@ yw::renderer::Material3D material(
     return result;
 }
 
-yw::Vec3 rotateLocal(yw::Vec3 value, float yaw) noexcept {
-    const float c = std::cos(yaw);
-    const float s = std::sin(yaw);
-    return {value.x * c + value.z * s, value.y, -value.x * s + value.z * c};
+yw::Vec3 rotateLocal(yw::Vec3 value, yw::Vec3 rotation) noexcept {
+    // Match Transform3D's Z * Y * X Euler rotation order.
+    const float cx = std::cos(rotation.x);
+    const float sx = std::sin(rotation.x);
+    const float cy = std::cos(rotation.y);
+    const float sy = std::sin(rotation.y);
+    const float cz = std::cos(rotation.z);
+    const float sz = std::sin(rotation.z);
+    return {
+        cz * cy * value.x + (cz * sy * sx - sz * cx) * value.y +
+            (cz * sy * cx + sz * sx) * value.z,
+        sz * cy * value.x + (sz * sy * sx + cz * cx) * value.y +
+            (sz * sy * cx - cz * sx) * value.z,
+        -sy * value.x + cy * sx * value.y + cy * cx * value.z
+    };
 }
 
 yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
@@ -263,6 +274,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
 
 void PishtazApplication::resetCar() noexcept {
     carPosition_ = {0.0f, 0.74f, 0.0f};
+    carRotation_ = {};
     carYaw_ = 0.0f;
     speedMetersPerSecond_ = 0.0f;
     steering_ = 0.0f;
@@ -406,7 +418,8 @@ void PishtazApplication::updateVehiclePhysics(float deltaTime) noexcept {
     if (chassis == nullptr) return;
 
     carPosition_ = chassis->transform.position;
-    carYaw_ = chassis->transform.rotation.y;
+    carRotation_ = chassis->transform.rotation;
+    carYaw_ = carRotation_.y;
     const yw::Vec3 updatedForward{
         std::sin(carYaw_), 0.0f, std::cos(carYaw_)};
     speedMetersPerSecond_ = yw::dot(chassis->body.linearVelocity, updatedForward);
@@ -470,10 +483,10 @@ void PishtazApplication::drawPart(
     yw::renderer::Renderer3D& renderer,
     const Part& part,
     const yw::Vec3& position,
-    float yaw) const noexcept {
+    const yw::Vec3& rotation) const noexcept {
     yw::Transform3D transform;
-    transform.position = position + rotateLocal(part.offset, yaw);
-    transform.rotation.y = yaw;
+    transform.position = position + rotateLocal(part.offset, rotation);
+    transform.rotation = rotation;
     transform.scale = part.scale;
     renderer.drawMesh(cubeMesh_, transform, part.material);
 }
@@ -561,7 +574,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     }
 
     for (const Part& part : carParts_) {
-        drawPart(renderer, part, carPosition_, carYaw_);
+        drawPart(renderer, part, carPosition_, carRotation_);
     }
 
     // Render the four independently simulated wheels at Jolt's suspension transforms.
