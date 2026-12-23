@@ -57,7 +57,10 @@ try {
     Write-Warning "Could not resolve the current Kenney archive URL from its asset page: $($_.Exception.Message)"
 }
 $legacyUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
-if (-not $uiUrls.Contains($legacyUiUrl)) { $uiUrls.Add($legacyUiUrl) }
+$stableUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/kenney_ui-pack.zip'
+foreach ($candidateUrl in @($legacyUiUrl, $stableUiUrl)) {
+    if (-not $uiUrls.Contains($candidateUrl)) { $uiUrls.Add($candidateUrl) }
+}
 
 $uiDownloaded = $false
 foreach ($uiUrl in $uiUrls) {
