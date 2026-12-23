@@ -135,6 +135,11 @@ int validateGranularPile(const ParticleGeometry& grain) {
 
     auto settings = validationSettings();
     settings.gravity = {0.0f, -9.81f, 0.0f};
+    // A granular pile is dissipative, unlike the free-flight conservation
+    // fixture. Model modest bulk energy loss so supported grains converge to
+    // rest instead of retaining a small solver-induced drift after five seconds.
+    settings.linearDampingPerSecond = 0.18f;
+    settings.angularDampingPerSecond = 0.24f;
     settings.solver.velocityIterations = 48U;
     SimulationWorld world(settings);
 

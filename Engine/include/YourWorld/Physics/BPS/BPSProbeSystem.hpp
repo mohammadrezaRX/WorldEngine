@@ -27,6 +27,11 @@ struct BPSProbeSeed final {
     float influenceRadiusMeters = 0.45f;
 };
 
+struct BPSProbePositionUpdate final {
+    ProbeId id = 0U;
+    Vec3 observedMaterialPosition{};
+};
+
 struct BPSProbeImpact final {
     Vec3 position{};
     float normalImpulseNs = 0.0f;
@@ -110,6 +115,10 @@ public:
     // affected guide and its local neighborhood.
     [[nodiscard]] bool updateProbePosition(
         ProbeId id, const Vec3& observedMaterialPosition);
+    // Applies a complete frame's surface observations as one transaction and
+    // rebuilds the sparse graph once, rather than once per moved guide.
+    [[nodiscard]] bool updateObservedPositions(
+        const std::vector<BPSProbePositionUpdate>& updates);
 
     // A DEM/contact/impact observation activates nearby probes with a
     // normalized Gaussian influence. Probe count cannot multiply impulse.

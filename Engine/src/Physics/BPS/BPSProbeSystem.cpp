@@ -44,7 +44,8 @@ bool BPSProbeSystem::validSettings() const noexcept {
     return settings_.minimumAnchorCount >= 4U &&
         settings_.maximumAnchorCount >= settings_.minimumAnchorCount &&
         settings_.maximumActiveProbes >= settings_.maximumAnchorCount &&
-        settings_.maximumNeighborsPerProbe > 0U &&
+        settings_.maximumNeighborsPerProbe >= 2U &&
+        settings_.maximumNeighborsPerProbe < settings_.maximumActiveProbes &&
         std::isfinite(settings_.maximumConnectionDistanceMeters) &&
         settings_.maximumConnectionDistanceMeters > 0.0f &&
         std::isfinite(settings_.normalImpulseForFullActivityNs) &&
@@ -87,22 +88,20 @@ bool BPSProbeSystem::rebuildLinks(
     }
     if (probes.size() < 2U) return true;
 
+    const std::size_t count = probes.size();
     const double maximumDistanceSquared =
         static_cast<double>(settings_.maximumConnectionDistanceMeters) *
         settings_.maximumConnectionDistanceMeters;
     std::vector<CandidateEdge> candidates;
-    candidates.reserve(probes.size() * settings_.maximumNeighborsPerProbe);
+    candidates.reserve(count * (count - 1U) / 2U);
 
-    for (std::size_t i = 0U; i < probes.size(); ++i) {
-        for (std::size_t j = i + 1U; j < probes.size(); ++j) {
-            const double distance = distanceSquared(
-                probes[i].position, probes[j].position);
-            if (distance <= maximumDistanceSquared) {
-                candidates.push_back({i, j, distance});
-            }
+    for (std::size_t i = 0U; i < count; ++i) {
+        for (std::size_t j = i + 1U; j < count; ++j) {
+            candidates.push_back({
+                i, j, distanceSquared(probes[i].position, probes[j].position)
+            });
         }
     }
-
     std::sort(candidates.begin(), candidates.end(),
         [](const CandidateEdge& a, const CandidateEdge& b) {
             if (a.distanceSquared != b.distanceSquared) {
@@ -112,8 +111,10 @@ bool BPSProbeSystem::rebuildLinks(
             return a.b < b.b;
         });
 
-    std::vector<std::size_t> degree(probes.size(), 0U);
+    // First build local links under the configured degree limit.
+    std::vector<std::size_t> degree(count, 0U);
     for (const CandidateEdge& edge : candidates) {
+        if (edge.distanceSquared > maximumDistanceSquared) break;
         if (degree[edge.a] >= settings_.maximumNeighborsPerProbe ||
             degree[edge.b] >= settings_.maximumNeighborsPerProbe) {
             continue;
@@ -124,30 +125,81 @@ bool BPSProbeSystem::rebuildLinks(
         ++degree[edge.b];
     }
 
-    // A sparse or elongated mound may leave an anchor isolated by the
-    // distance threshold. Give isolated guides one nearest structural link;
-    // this preserves a usable graph without making it a rigid chain.
-    for (std::size_t i = 0U; i < probes.size(); ++i) {
-        if (degree[i] != 0U) continue;
-        std::size_t nearest = probes.size();
-        double nearestDistance = std::numeric_limits<double>::max();
-        for (std::size_t j = 0U; j < probes.size(); ++j) {
-            if (i == j ||
-                degree[j] >= settings_.maximumNeighborsPerProbe) {
-                continue;
-            }
-            const double distance = distanceSquared(
-                probes[i].position, probes[j].position);
-            if (distance < nearestDistance) {
-                nearestDistance = distance;
-                nearest = j;
+    // Local K-neighborhoods can still form disconnected islands. Connect the
+    // islands by their shortest available inter-component edge. A single
+    // additional degree is reserved for this structural bridge; ordinary
+    // local links continue to obey maximumNeighborsPerProbe.
+    std::vector<std::size_t> parent(count);
+    for (std::size_t i = 0U; i < count; ++i) parent[i] = i;
+    const auto findRoot = [&parent](std::size_t node) {
+        while (parent[node] != node) {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        return node;
+    };
+    std::size_t componentCount = count;
+    for (std::size_t i = 0U; i < count; ++i) {
+        for (const ProbeId neighborId : probes[i].neighborIds) {
+            const auto neighbor = std::find_if(
+                probes.begin(), probes.end(),
+                [neighborId](const BPSProbeNode& candidate) {
+                    return candidate.id == neighborId;
+                });
+            if (neighbor == probes.end()) return false;
+            const std::size_t j = static_cast<std::size_t>(
+                neighbor - probes.begin());
+            std::size_t rootA = findRoot(i);
+            std::size_t rootB = findRoot(j);
+            if (rootA != rootB) {
+                parent[rootB] = rootA;
+                --componentCount;
             }
         }
-        if (nearest < probes.size()) {
-            probes[i].neighborIds.push_back(probes[nearest].id);
-            probes[nearest].neighborIds.push_back(probes[i].id);
-            ++degree[i];
-            ++degree[nearest];
+    }
+
+    const std::size_t bridgeDegreeLimit =
+        settings_.maximumNeighborsPerProbe + 1U;
+    while (componentCount > 1U) {
+        std::size_t bestEdge = candidates.size();
+        unsigned bestOverflow = std::numeric_limits<unsigned>::max();
+        double bestDistance = std::numeric_limits<double>::max();
+
+        for (std::size_t edgeIndex = 0U;
+             edgeIndex < candidates.size(); ++edgeIndex) {
+            const CandidateEdge& edge = candidates[edgeIndex];
+            if (degree[edge.a] >= bridgeDegreeLimit ||
+                degree[edge.b] >= bridgeDegreeLimit) {
+                continue;
+            }
+            if (findRoot(edge.a) == findRoot(edge.b)) continue;
+
+            const unsigned overflow =
+                static_cast<unsigned>(
+                    degree[edge.a] >= settings_.maximumNeighborsPerProbe) +
+                static_cast<unsigned>(
+                    degree[edge.b] >= settings_.maximumNeighborsPerProbe);
+            if (overflow < bestOverflow ||
+                (overflow == bestOverflow &&
+                 edge.distanceSquared < bestDistance)) {
+                bestEdge = edgeIndex;
+                bestOverflow = overflow;
+                bestDistance = edge.distanceSquared;
+            }
+        }
+
+        if (bestEdge >= candidates.size()) return false;
+        const CandidateEdge& edge = candidates[bestEdge];
+        probes[edge.a].neighborIds.push_back(probes[edge.b].id);
+        probes[edge.b].neighborIds.push_back(probes[edge.a].id);
+        ++degree[edge.a];
+        ++degree[edge.b];
+
+        const std::size_t rootA = findRoot(edge.a);
+        const std::size_t rootB = findRoot(edge.b);
+        if (rootA != rootB) {
+            parent[rootB] = rootA;
+            --componentCount;
         }
     }
 
@@ -232,26 +284,51 @@ bool BPSProbeSystem::addBranchProbes(
 
 bool BPSProbeSystem::updateProbePosition(
     ProbeId id, const Vec3& observedMaterialPosition) {
-    if (!initialized_ || !finite(observedMaterialPosition)) return false;
-    const std::size_t index = indexOf(id);
-    if (index >= probes_.size()) return false;
+    return updateObservedPositions({BPSProbePositionUpdate{
+        id, observedMaterialPosition
+    }});
+}
 
-    const Vec3 displacement =
-        observedMaterialPosition - probes_[index].position;
-    const float distance = displacement.length();
-    if (!std::isfinite(distance)) return false;
-    if (distance <= 1.0e-6f) return true;
+bool BPSProbeSystem::updateObservedPositions(
+    const std::vector<BPSProbePositionUpdate>& updates) {
+    if (!initialized_ || !validSettings()) return false;
+    if (updates.empty()) return true;
 
-    auto candidate = probes_;
-    BPSProbeNode& moved = candidate[index];
-    moved.position = observedMaterialPosition;
-    const float displacementActivity = saturate(
-        distance / settings_.displacementForFullActivityMeters);
-    moved.activity = std::max(moved.activity, displacementActivity);
-    moved.motionSignal = displacement.normalized() * moved.activity;
+    std::unordered_map<ProbeId, std::size_t> indices;
+    indices.reserve(probes_.size());
+    for (std::size_t i = 0U; i < probes_.size(); ++i) {
+        indices.emplace(probes_[i].id, i);
+    }
 
-    // Recompute only the guide graph. These links carry normalized influence,
-    // not springs, constraints, or position-restoring forces.
+    std::unordered_set<ProbeId> updatedIds;
+    updatedIds.reserve(updates.size());
+    std::vector<BPSProbeNode> candidate = probes_;
+    bool changed = false;
+
+    for (const BPSProbePositionUpdate& update : updates) {
+        if (update.id == 0U || !finite(update.observedMaterialPosition) ||
+            !updatedIds.insert(update.id).second) {
+            return false;
+        }
+        const auto found = indices.find(update.id);
+        if (found == indices.end()) return false;
+
+        BPSProbeNode& probe = candidate[found->second];
+        const Vec3 displacement =
+            update.observedMaterialPosition - probe.position;
+        const float distance = displacement.length();
+        if (!std::isfinite(distance)) return false;
+        if (distance <= 1.0e-6f) continue;
+
+        probe.position = update.observedMaterialPosition;
+        const float displacementActivity = saturate(
+            distance / settings_.displacementForFullActivityMeters);
+        probe.activity = std::max(probe.activity, displacementActivity);
+        probe.motionSignal = displacement.normalized() * probe.activity;
+        changed = true;
+    }
+
+    if (!changed) return true;
     if (!rebuildLinks(candidate)) return false;
     probes_ = std::move(candidate);
     stableSeconds_ = 0.0f;
@@ -544,7 +621,8 @@ BPSProbeStats BPSProbeSystem::inspect() const noexcept {
             probe.normalImpulseNs < 0.0f ||
             !std::isfinite(probe.tangentialImpulseNs) ||
             probe.tangentialImpulseNs < 0.0f ||
-            probe.neighborIds.size() > settings_.maximumNeighborsPerProbe ||
+            probe.neighborIds.size() >
+                settings_.maximumNeighborsPerProbe + 1U ||
             !indexById.emplace(probe.id, i).second) {
             result.error = BPSProbeError::InvalidProbe;
             return result;
@@ -579,6 +657,35 @@ BPSProbeStats BPSProbeSystem::inspect() const noexcept {
                 result.error = BPSProbeError::InvalidProbe;
                 return result;
             }
+        }
+    }
+
+    std::vector<std::size_t> parent(probes_.size());
+    for (std::size_t i = 0U; i < parent.size(); ++i) parent[i] = i;
+    const auto findRoot = [&parent](std::size_t node) {
+        while (parent[node] != node) {
+            parent[node] = parent[parent[node]];
+            node = parent[node];
+        }
+        return node;
+    };
+    for (std::size_t i = 0U; i < probes_.size(); ++i) {
+        for (const ProbeId neighborId : probes_[i].neighborIds) {
+            const auto neighbor = indexById.find(neighborId);
+            if (neighbor == indexById.end()) {
+                result.error = BPSProbeError::InvalidProbe;
+                return result;
+            }
+            const std::size_t rootA = findRoot(i);
+            const std::size_t rootB = findRoot(neighbor->second);
+            if (rootA != rootB) parent[rootB] = rootA;
+        }
+    }
+    const std::size_t graphRoot = findRoot(0U);
+    for (std::size_t i = 1U; i < probes_.size(); ++i) {
+        if (findRoot(i) != graphRoot) {
+            result.error = BPSProbeError::InvalidProbe;
+            return result;
         }
     }
 

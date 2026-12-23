@@ -809,10 +809,7 @@ public:
             ? sandCommittedHeightField : sandWorkingHeightField;
         if (field.empty()) return;
 
-        // Snapshot IDs and new positions before updating the graph. The graph
-        // may rebuild its links during an update, so never retain iterators
-        // or references into probes() across updateProbePosition calls.
-        std::vector<std::pair<::yw::physics::bps::ProbeId, Vec3>> updates;
+        std::vector<::yw::physics::bps::BPSProbePositionUpdate> updates;
         updates.reserve(sandBps.probes().size());
         for (const auto& probe : sandBps.probes()) {
             const float x = std::clamp(
@@ -821,14 +818,14 @@ public:
                 probe.position.z, sandSurfaceMinZ, sandSurfaceMaxZ);
             const float surfaceY = sampleSandHeight(field, x, z);
             if (std::abs(surfaceY - probe.position.y) > 1.0e-4f) {
-                updates.emplace_back(probe.id, Vec3{x, surfaceY, z});
+                updates.push_back({
+                    probe.id, Vec3{x, surfaceY, z}
+                });
             }
         }
-
-        for (const auto& [id, position] : updates) {
-            if (!sandBps.updateProbePosition(id, position)) {
-                std::cerr << "[BPS] Could not synchronize a guide to observed material motion.\n";
-            }
+        if (!updates.empty() &&
+            !sandBps.updateObservedPositions(updates)) {
+            std::cerr << "[BPS] Batched material-to-guide synchronization failed.\n";
         }
     }
 
