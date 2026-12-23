@@ -872,8 +872,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (groundSurfaceMesh_ != 0) renderer.destroyMesh(groundSurfaceMesh_);
     if (sidewalkSurfaceMesh_ != 0) renderer.destroyMesh(sidewalkSurfaceMesh_);
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
-    if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
-    if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
@@ -928,8 +926,7 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     importedTextures_.clear();
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
-        sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
-        arrowMesh_ = sphereMesh_ = 0;
+        sidewalkSurfaceMesh_ = hudPanelMesh_ = arrowMesh_ = sphereMesh_ = 0;
     carBodyId_ = 0;
 }
 
