@@ -561,6 +561,7 @@ public:
     SDL_GPUGraphicsPipeline* skyPipeline = nullptr;
     SDL_GPUTexture* depthTexture = nullptr;
     SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUTextureFormat depthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
     SDL_GPURenderPass* renderPass = nullptr;
@@ -619,7 +620,50 @@ bool Renderer3D::create(void* nativeWindow) {
     if (impl_ == nullptr) impl_ = new Impl{};
 
     impl_->window = static_cast<SDL_Window*>(nativeWindow);
-    impl_->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, "vulkan");
+
+    // SDL's default Vulkan feature requirements are stricter than many Android
+    // GPUs need for this renderer. Disable optional features that this engine
+    // does not use so Vulkan 1.2 mobile devices are not rejected unnecessarily.
+    const SDL_PropertiesID deviceProperties = SDL_CreateProperties();
+    if (deviceProperties == 0) {
+        std::cerr << "[Renderer3D] Could not create Vulkan device properties: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+#if defined(__ANDROID__)
+    constexpr bool gpuDebugMode = false;
+#else
+    constexpr bool gpuDebugMode = true;
+#endif
+    bool propertiesReady =
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebugMode) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_VERBOSE_BOOLEAN, true) &&
+        SDL_SetStringProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+#if defined(__ANDROID__)
+    propertiesReady = propertiesReady &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+#endif
+    if (!propertiesReady) {
+        std::cerr << "[Renderer3D] Could not configure Vulkan device properties: "
+                  << SDL_GetError() << '\n';
+        SDL_DestroyProperties(deviceProperties);
+        destroy();
+        return false;
+    }
+
+    impl_->device = SDL_CreateGPUDeviceWithProperties(deviceProperties);
+    SDL_DestroyProperties(deviceProperties);
     if (impl_->device == nullptr) {
         std::cerr << "[Renderer3D] Vulkan GPU device creation failed: "
                   << SDL_GetError() << '\n';
@@ -647,6 +691,28 @@ bool Renderer3D::create(void* nativeWindow) {
         destroy();
         return false;
     }
+
+    // Depth formats are not equally supported on every mobile GPU. Select the
+    // best supported depth target instead of assuming D32_FLOAT everywhere.
+    constexpr std::array<SDL_GPUTextureFormat, 3> depthFormatCandidates{{
+        SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+        SDL_GPU_TEXTUREFORMAT_D24_UNORM,
+        SDL_GPU_TEXTUREFORMAT_D16_UNORM
+    }};
+    for (const SDL_GPUTextureFormat candidate : depthFormatCandidates) {
+        if (SDL_GPUTextureSupportsFormat(
+                impl_->device, candidate, SDL_GPU_TEXTURETYPE_2D,
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+            impl_->depthFormat = candidate;
+            break;
+        }
+    }
+    if (impl_->depthFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        std::cerr << "[Renderer3D] No supported Vulkan depth texture format was found.\n";
+        destroy();
+        return false;
+    }
+
     const std::string shaderRoot = YW_SHADER_DIR;
     const auto vertexCode = readBinaryFile(shaderRoot + "/world_3d.vert.spv");
     const auto fragmentCode = readBinaryFile(shaderRoot + "/world_3d.frag.spv");
@@ -707,7 +773,7 @@ bool Renderer3D::create(void* nativeWindow) {
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
     pipelineInfo.target_info.color_target_descriptions = &colorTarget;
     pipelineInfo.target_info.num_color_targets = 1;
-    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->pipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
 
@@ -1815,7 +1881,7 @@ void Renderer3D::beginFrame(Color clearColor) noexcept {
 
         SDL_GPUTextureCreateInfo depthInfo{};
         depthInfo.type = SDL_GPU_TEXTURETYPE_2D;
-        depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        depthInfo.format = impl_->depthFormat;
         depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         depthInfo.width = width;
         depthInfo.height = height;
