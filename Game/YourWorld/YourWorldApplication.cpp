@@ -2,9 +2,6 @@
 #include "YourWorld/Core/Application.hpp"
 #include "YourWorld/Physics/PhysicsWorld3D.hpp"
 #include "YourWorld/Physics/BPS/BPSProbeSystem.hpp"
-#include "YourWorld/Physics/BPSNext/BPSDemBridge.hpp"
-#include "YourWorld/Physics/BPSNext/ParticleGeometry.hpp"
-#include "YourWorld/Physics/BPSNext/SandWorld.hpp"
 #include "YourWorld/Renderer/Material3D.hpp"
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/Renderer/Renderer3D.hpp"
@@ -40,19 +37,9 @@ constexpr float sandSurfaceMaxZ = 10.0f;
 // Place the game sun in the initial camera's forward sky so it is clearly visible.
 constexpr Vec3 sceneSunDirection{0.12f, 0.22f, -0.968f};
 
-::yw::physics::bpsnext::BPSDemBridgeSettings makeSandBridgeSettings() {
-    // The live heightfield scene registers only static arena and surface
-    // colliders in this bridge. No BPS guide probes are registered or stepped
-    // as dynamic DEM bodies. These coefficients belong to the static surfaces
-    // and are ready for a future dynamic-material integration.
-    ::yw::physics::bpsnext::BPSDemBridgeSettings settings;
-    settings.restitution = 0.0f;
-    settings.staticFriction = 0.70f;
-    settings.dynamicFriction = 0.54f;
-    return settings;
-}
-
 } // namespace
+
+class YourWorldApplication::Impl final {} // namespace
 
 class YourWorldApplication::Impl final {
 public:
@@ -64,15 +51,10 @@ public:
 
     PhysicsWorld3D physics;
     ::yw::physics::bps::BPSProbeSystem sandBps;
-    ::yw::physics::bpsnext::BPSDemBridge sandBridge{makeSandBridgeSettings()};
-    ::yw::physics::bpsnext::BPSSandWorld sandArena;
     std::uint64_t nextSandProbeId = 1U;
     std::vector<float> sandCommittedHeightField;
     std::vector<float> sandWorkingHeightField;
     float sandSupportDetailCooldown = 0.0f;
-    bool sandCollisionRefinementActive = false;
-    bool sandCollisionNeedsRebuild = false;
-    Vec3 sandCollisionPatchCenter{};
     float debugTitleAccumulator = 0.0f;
     bool bpsDebugEnabled = false;
     Vec3 sandGranularFlowCenter{};
@@ -86,8 +68,6 @@ public:
     std::vector<renderer::DustRenderInstance> dustRenderInstances;
     float sandSurfaceRebuildAccumulator = 0.0f;
     bool sandSurfaceNeedsRebuild = false;
-    std::vector<std::uint64_t> sandSurfaceColliderIds;
-    std::uint64_t sandSurfaceColliderGeneration = 0U;
 
     int selectedTool = 0;
     bool leftDragging = false;
@@ -242,18 +222,10 @@ public:
     }
 
     [[nodiscard]] bool initializeSandAndBps() {
-        using namespace ::yw::physics::bpsnext;
-        (void)sandArena.clear(sandBridge);
-        sandBridge.clear();
         sandBps.clear();
-        sandSurfaceColliderIds.clear();
-        sandSurfaceColliderGeneration = 0U;
         sandCommittedHeightField.clear();
         sandWorkingHeightField.clear();
         sandSupportDetailCooldown = 0.0f;
-        sandCollisionRefinementActive = false;
-        sandCollisionNeedsRebuild = false;
-        sandCollisionPatchCenter = {};
         sandSurfaceNeedsRebuild = false;
         sandSurfaceRebuildAccumulator = 0.0f;
         sandGranularFlowCenter = {};
@@ -286,27 +258,14 @@ public:
         }
         sandWorkingHeightField = sandCommittedHeightField;
 
-        BPSSandArenaSettings arenaSettings;
-        arenaSettings.firstStaticBodyId = 1000000000ULL;
-        arenaSettings.floorHeight = 0.0f;
-        arenaSettings.halfWidthX = 9.0f;
-        arenaSettings.halfDepthZ = 9.0f;
-        arenaSettings.floorThickness = 0.4f;
-        arenaSettings.wallThickness = 0.4f;
-        arenaSettings.wallHeight = 5.0f;
-        if (sandArena.createRectangularArena(sandBridge, arenaSettings) !=
-            BPSSandWorldError::None) {
-            std::cerr << "[Sand] Static arena construction failed.\n";
-            return false;
-        }
         if (!addSandSupportNodes(
                 {0.0f, 0.0f, 0.0f},
                 initialSandAnchorCount, {1.0f, 0.0f, 0.0f})) {
             std::cerr << "[BPS] Could not initialize 4-10 sparse guide anchors.\n";
             return false;
         }
-        if (!rebuildSandSurface() || !updateSandSurfaceCollision()) {
-            std::cerr << "[Sand] Initial continuous-surface collision build failed.\n";
+        if (!rebuildSandSurface()) {
+            std::cerr << "[Sand] Initial continuous surface upload failed.\n";
             return false;
         }
         updateSandDustRenderData();
@@ -318,8 +277,7 @@ public:
                   << " | active probes=" << stats.activeProbeCount
                   << " | branch budget="
                   << sandBps.settings().maximumActiveProbes - stats.anchorCount
-                  << " | static DEM arena bodies=" << sandArena.obstacleCount()
-                  << "\n";
+                  << " | material field independent of guide network\n";
         return stats.valid;
     }
 
@@ -791,8 +749,6 @@ public:
         const bool pruned = sandBps.update(
             safeDelta, !sandGranularUnsettled);
         if (pruned) {
-            sandCollisionRefinementActive = false;
-            sandCollisionNeedsRebuild = true;
             sandSupportDetailCooldown = 0.0f;
             sandWorkingHeightField = sandCommittedHeightField;
             std::cout << "[BPS] Settled | temporary probes pruned"
@@ -935,179 +891,7 @@ public:
         return true;
     }
 
-    [[nodiscard]] bool updateSandSurfaceCollision() {
-        using namespace ::yw::physics::bpsnext;
-        // Collision is rebuilt from the independently owned continuous sand field.
-        // BPS probes can influence that field while active, but they are never the
-        // source geometry of the mound and are never treated as physical sand grains.
-
-        // The render heightfield is represented in DEM by a bounded set of
-        // convex triangular prisms. Each prism has the same sampled top face
-        // as the coarse collision tessellation and a small buried base; the
-        // two triangles of each cell meet without a top-surface gap.
-        constexpr int collisionCellsX = 16;
-        constexpr int collisionCellsZ = 16;
-        constexpr int localCollisionCells = 32;
-        constexpr float buriedBaseY = -0.12f;
-        const float cellStepX =
-            (sandSurfaceMaxX - sandSurfaceMinX) /
-            static_cast<float>(collisionCellsX);
-        const float cellStepZ =
-            (sandSurfaceMaxZ - sandSurfaceMinZ) /
-            static_cast<float>(collisionCellsZ);
-
-        // Replace a 2x2 block of coarse cells with a 32x32 local patch.
-        // Snapping the patch to coarse-cell boundaries prevents overlapping
-        // static convex colliders and avoids gaps at the refinement boundary.
-        int patchStartX = 0;
-        int patchStartZ = 0;
-        float patchMinX = sandSurfaceMinX;
-        float patchMinZ = sandSurfaceMinZ;
-        if (sandCollisionRefinementActive) {
-            const float gridX = std::clamp(
-                (sandCollisionPatchCenter.x - sandSurfaceMinX) / cellStepX,
-                0.0f, static_cast<float>(collisionCellsX - 1));
-            const float gridZ = std::clamp(
-                (sandCollisionPatchCenter.z - sandSurfaceMinZ) / cellStepZ,
-                0.0f, static_cast<float>(collisionCellsZ - 1));
-            const int cellX = static_cast<int>(std::floor(gridX));
-            const int cellZ = static_cast<int>(std::floor(gridZ));
-            const float fractionX = gridX - static_cast<float>(cellX);
-            const float fractionZ = gridZ - static_cast<float>(cellZ);
-            patchStartX = std::clamp(cellX - (fractionX < 0.5f ? 1 : 0),
-                0, collisionCellsX - 2);
-            patchStartZ = std::clamp(cellZ - (fractionZ < 0.5f ? 1 : 0),
-                0, collisionCellsZ - 2);
-            patchMinX = sandSurfaceMinX + static_cast<float>(patchStartX) * cellStepX;
-            patchMinZ = sandSurfaceMinZ + static_cast<float>(patchStartZ) * cellStepZ;
-        }
-
-        const std::uint64_t generationBase =
-            2000000000ULL + (++sandSurfaceColliderGeneration) * 10000ULL;
-        std::vector<std::uint64_t> newColliderIds;
-        newColliderIds.reserve(sandCollisionRefinementActive ? 2500U : 512U);
-        std::uint64_t localIndex = 0U;
-        const auto discardNewColliders = [&]() {
-            for (const std::uint64_t id : newColliderIds) {
-                if (!sandBridge.removeStaticBody(id) &&
-                    sandBridge.findBody(id) != nullptr) {
-                    // A failed rollback must not orphan a live static body.
-                    sandSurfaceColliderIds.push_back(id);
-                }
-            }
-        };
-
-        const auto registerTriangle = [&](const Vec3& a, const Vec3& b,
-            const Vec3& c) -> bool {
-            if (std::max({a.y, b.y, c.y}) < 0.015f) return true;
-
-            std::vector<Vec3> vertices{
-                a, b, c,
-                {a.x, buriedBaseY, a.z},
-                {b.x, buriedBaseY, b.z},
-                {c.x, buriedBaseY, c.z}
-            };
-            std::vector<Triangle> triangles{
-                {0U, 1U, 2U}, {3U, 5U, 4U},
-                {1U, 0U, 3U}, {1U, 3U, 4U},
-                {2U, 1U, 4U}, {2U, 4U, 5U},
-                {0U, 2U, 5U}, {0U, 5U, 3U}
-            };
-
-            ParticleGeometry geometry;
-            if (!geometry.buildConvex(vertices, triangles)) return false;
-
-            // buildConvex recenters the mesh at its volume centroid. Preserve
-            // that world-space centroid as the static body's transform.
-            const Vec3 centroid = vertices.front() - geometry.vertices().front();
-            const float volume = static_cast<float>(geometry.referenceVolume());
-            if (!std::isfinite(volume) || volume <= 1.0e-8f) return false;
-
-            const std::uint64_t id = generationBase + localIndex++;
-            if (!sandBridge.registerStaticBody(
-                    id, geometry, centroid, volume)) {
-                return false;
-            }
-            newColliderIds.push_back(id);
-            return true;
-        };
-
-        const std::vector<float>& field = sandWorkingHeightField.empty()
-            ? sandCommittedHeightField : sandWorkingHeightField;
-        if (field.empty()) return false;
-
-        for (int z = 0; z < collisionCellsZ; ++z) {
-            const float z0 = sandSurfaceMinZ + z * cellStepZ;
-            const float z1 = z0 + cellStepZ;
-            for (int x = 0; x < collisionCellsX; ++x) {
-                if (sandCollisionRefinementActive &&
-                    x >= patchStartX && x < patchStartX + 2 &&
-                    z >= patchStartZ && z < patchStartZ + 2) {
-                    continue;
-                }
-                const float x0 = sandSurfaceMinX + x * cellStepX;
-                const float x1 = x0 + cellStepX;
-                const Vec3 a{x0, sampleSandHeight(field, x0, z0), z0};
-                const Vec3 b{x0, sampleSandHeight(field, x0, z1), z1};
-                const Vec3 c{x1, sampleSandHeight(field, x1, z0), z0};
-                const Vec3 d{x1, sampleSandHeight(field, x1, z1), z1};
-                if (!registerTriangle(a, b, c) ||
-                    !registerTriangle(c, b, d)) {
-                    discardNewColliders();
-                    return false;
-                }
-            }
-        }
-
-        if (sandCollisionRefinementActive) {
-            const float localStepX = (2.0f * cellStepX) /
-                static_cast<float>(localCollisionCells);
-            const float localStepZ = (2.0f * cellStepZ) /
-                static_cast<float>(localCollisionCells);
-            for (int z = 0; z < localCollisionCells; ++z) {
-                const float z0 = patchMinZ + static_cast<float>(z) * localStepZ;
-                const float z1 = z0 + localStepZ;
-                for (int x = 0; x < localCollisionCells; ++x) {
-                    const float x0 = patchMinX + static_cast<float>(x) * localStepX;
-                    const float x1 = x0 + localStepX;
-                    const Vec3 a{x0, sampleSandHeight(field, x0, z0), z0};
-                    const Vec3 b{x0, sampleSandHeight(field, x0, z1), z1};
-                    const Vec3 c{x1, sampleSandHeight(field, x1, z0), z0};
-                    const Vec3 d{x1, sampleSandHeight(field, x1, z1), z1};
-                    if (!registerTriangle(a, b, c) ||
-                        !registerTriangle(c, b, d)) {
-                        discardNewColliders();
-                        return false;
-                    }
-                }
-            }
-        }
-
-        // New collision geometry is complete before retirement begins. If
-        // an old body cannot be removed, keep its ID alongside the new full
-        // surface set rather than deleting the replacement and leaving a
-        // partially-collided heightfield. The caller pauses on that error.
-        std::vector<std::uint64_t> retainedOldIds;
-        retainedOldIds.reserve(sandSurfaceColliderIds.size());
-        bool retirementFailed = false;
-        for (const std::uint64_t oldId : sandSurfaceColliderIds) {
-            if (!sandBridge.removeStaticBody(oldId) &&
-                sandBridge.findBody(oldId) != nullptr) {
-                retainedOldIds.push_back(oldId);
-                retirementFailed = true;
-            }
-        }
-        sandSurfaceColliderIds = std::move(newColliderIds);
-        sandSurfaceColliderIds.insert(
-            sandSurfaceColliderIds.end(),
-            retainedOldIds.begin(), retainedOldIds.end());
-        const bool succeeded =
-            !retirementFailed && !sandSurfaceColliderIds.empty();
-        if (succeeded) sandCollisionNeedsRebuild = false;
-        return succeeded;
-    }
-
-    void updateSandDustRenderData() {
+    void updateSandDustRenderData() {    void updateSandDustRenderData() {
         // BPSNext has no fake dust inventory. Keep the existing renderer path
         // explicitly empty until a mass-conserving dust transfer model exists.
         dustRenderInstances.clear();
@@ -1191,16 +975,13 @@ public:
             return false;
         }
 
-        // Snapshot all persistent state so a failed renderer/DEM update cannot
-        // leave material geometry and collision geometry describing different
-        // versions of the same mound.
+        // Snapshot the persistent material state so a failed surface upload
+        // cannot leave the renderer on a partially committed impact.
         const std::vector<float> previousCommitted = sandCommittedHeightField;
         const std::vector<float> previousWorking = sandWorkingHeightField;
         const Vec3 previousFlowCenter = sandGranularFlowCenter;
         const float previousFlowRadius = sandGranularFlowRadius;
         const bool previousUnsettled = sandGranularUnsettled;
-        const bool previousRefinementActive = sandCollisionRefinementActive;
-        const Vec3 previousPatchCenter = sandCollisionPatchCenter;
         const bool previousSurfaceNeedsRebuild = sandSurfaceNeedsRebuild;
         const float previousRebuildAccumulator = sandSurfaceRebuildAccumulator;
 
@@ -1210,37 +991,28 @@ public:
             sandGranularFlowCenter = previousFlowCenter;
             sandGranularFlowRadius = previousFlowRadius;
             sandGranularUnsettled = false;
-            sandCollisionRefinementActive = previousRefinementActive;
-            sandCollisionPatchCenter = previousPatchCenter;
             sandSurfaceNeedsRebuild = previousSurfaceNeedsRebuild;
             sandSurfaceRebuildAccumulator = previousRebuildAccumulator;
-
-            const bool surfaceRestored = rebuildSandSurface();
+            const bool restored = rebuildSandSurface();
             sandWorkingHeightField = previousWorking;
             sandGranularUnsettled = previousUnsettled;
             sandSurfaceNeedsRebuild = previousSurfaceNeedsRebuild;
-            const bool collisionRestored = updateSandSurfaceCollision();
-            if (!surfaceRestored || !collisionRestored) {
-                std::cerr << "[Sand] Impact rollback could not fully restore the previous surface/collision set; pausing.\n";
+            if (!restored) {
+                std::cerr << "[Sand] Impact rollback could not restore the previous surface; pausing.\n";
                 simulationPaused = true;
             }
         };
 
-        // BPS records only a valid observation; it is deliberately delayed
-        // until the independent material and collision updates have succeeded.
+        // This live input is a crosshair raycast with calibrated application
+        // values; it is not a measured dynamic DEM contact callback. The
+        // continuous material field remains independent of BPS guide lifetime.
         applyGranularImpactCrater(hitPoint, 1.15f);
         sandWorkingHeightField = sandCommittedHeightField;
-        sandCollisionPatchCenter = hitPoint;
-        sandCollisionRefinementActive = true;
         if (!rebuildSandSurface()) {
             rollbackImpact();
             return false;
         }
         sandSurfaceNeedsRebuild = sandGranularUnsettled;
-        if (!updateSandSurfaceCollision()) {
-            rollbackImpact();
-            return false;
-        }
 
         const BPSProbeImpact observation{
             hitPoint, 1.15f, 0.30f, 1.80f, 3U, direction
@@ -1251,11 +1023,6 @@ public:
             return false;
         }
 
-        // Current live input is a crosshair raycast action with a calibrated
-        // application-level impulse. It is not yet a DEM contact callback:
-        // the live mound uses static DEM collision and a continuous heightfield.
-        // A sufficiently strong observed impact allocates a small local guide
-        // patch; max/saturated activity prevents double-counting the impulse.
         const std::size_t branchCount = sandBps.branchCount();
         const std::size_t branchBudget =
             sandBps.settings().maximumActiveProbes -
@@ -1500,22 +1267,6 @@ public:
                 sandSurfaceNeedsRebuild = false;
                 updateSandDustRenderData();
 
-                // Refresh collision from the same material field as the
-                // renderer after an actual surface deformation.
-                if (!updateSandSurfaceCollision()) {
-                    std::cerr << "[Sand] Collision surface refresh failed; pausing.\n";
-                    simulationPaused = true;
-                    return;
-                }
-            } else if (sandCollisionNeedsRebuild) {
-                // Pruning BPS branches can retire a high-resolution local
-                // collision patch without changing the visible material mesh.
-                // Rebuild collision only; do not upload an unchanged render mesh.
-                if (!updateSandSurfaceCollision()) {
-                    std::cerr << "[Sand] Collision detail downgrade failed; pausing.\n";
-                    simulationPaused = true;
-                    return;
-                }
             }
             sandSurfaceRebuildAccumulator = 0.0f;
         }
