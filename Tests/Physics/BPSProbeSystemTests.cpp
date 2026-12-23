@@ -112,16 +112,38 @@ int main() {
     }
 
     const std::vector<BPSProbeSeed> branches{
-        branch(5U, {-0.30f, 0.0f, -0.20f}),
-        branch(6U, {0.30f, 0.0f, -0.20f}),
-        branch(7U, {-0.30f, 0.0f, 0.20f}),
-        branch(8U, {0.30f, 0.0f, 0.20f})
+        branch(5U, {9.70f, 0.0f, 9.80f}),
+        branch(6U, {10.30f, 0.0f, 9.80f}),
+        branch(7U, {9.70f, 0.0f, 10.20f}),
+        branch(8U, {10.30f, 0.0f, 10.20f})
     };
     if (!system.addBranchProbes(branches) ||
         system.branchCount() != 4U ||
         system.inspect().activeProbeCount != 8U ||
         !symmetricLinks(system)) {
         return fail("branching adds local guide nodes without splitting material");
+    }
+
+    // The branch island is deliberately far from all original anchors. The
+    // topology must remain connected, while its long bridge must not transmit
+    // a local impact as a full-strength response to the distant anchor cluster.
+    system.clearActivity();
+    if (!system.observeImpact({
+            {10.0f, 0.0f, 10.0f}, 1.0f, 0.2f, 0.7f, 3U,
+            {0.0f, 1.0f, 0.0f}
+        }) ||
+        !system.update(0.1f, false)) {
+        // update() returns false while material is unstable; this is expected.
+        if (system.inspect().state == ProbeLifecycleState::Dormant) {
+            return fail("distant branch impact is observed");
+        }
+    }
+    const BPSProbeNode* remoteBranch = system.findProbe(5U);
+    const BPSProbeNode* distantAnchor = system.findProbe(1U);
+    if (remoteBranch == nullptr || distantAnchor == nullptr ||
+        remoteBranch->activity < 0.5f ||
+        distantAnchor->activity > 0.05f) {
+        return fail("distance-weighted links preserve local impact response");
     }
 
     if (system.pruneTemporaryBranches() || system.branchCount() != 4U) {
@@ -151,6 +173,8 @@ int main() {
         system.inspect().activeProbeCount != 8U) {
         return fail("active-probe budget rejects the whole branch batch");
     }
+
+    system.clearActivity();
 
     // A large elapsed time alone is insufficient to prune while the material
     // solver still reports a moving/unstable surface.

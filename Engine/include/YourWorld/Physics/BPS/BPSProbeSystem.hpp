@@ -58,6 +58,8 @@ struct BPSProbeSystemSettings final {
     std::size_t minimumAnchorCount = 4U;
     std::size_t maximumAnchorCount = 10U;
     std::size_t maximumActiveProbes = 60U;
+    // Target local degree. The graph may use one additional edge on a node
+    // when required to bridge two disconnected local components.
     std::size_t maximumNeighborsPerProbe = 6U;
     float maximumConnectionDistanceMeters = 3.0f;
     float normalImpulseForFullActivityNs = 1.0f;

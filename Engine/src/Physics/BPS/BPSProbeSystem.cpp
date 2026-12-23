@@ -419,7 +419,12 @@ bool BPSProbeSystem::update(
                 distanceSquared(probe.position,
                                 probes_[neighborIndex].position),
                 1.0e-8));
-            const double weight = 1.0 / std::max(distance, 0.05);
+            const double normalizedDistance =
+                distance / settings_.maximumConnectionDistanceMeters;
+            const double spatialAttenuation =
+                std::exp(-0.5 * normalizedDistance * normalizedDistance);
+            const double weight =
+                spatialAttenuation / std::max(distance, 0.05);
             weightedNeighborActivity +=
                 probes_[neighborIndex].activity * weight;
             weightedNeighborMotion +=
