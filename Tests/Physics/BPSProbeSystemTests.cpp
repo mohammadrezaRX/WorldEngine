@@ -83,6 +83,7 @@ int main() {
         !system.inspect().valid ||
         system.inspect().state != ProbeLifecycleState::Activated ||
         system.sampleLocalActivity({-1.0f, 0.10f, 0.0f}) <= 0.5f ||
+        system.sampleLocalMotion({-1.0f, 0.10f, 0.0f}).y <= 0.5f ||
         !symmetricLinks(system)) {
         return fail("observed surface displacement activates only the guide network");
     }
@@ -96,7 +97,8 @@ int main() {
     }
 
     const BPSProbeImpact impact{
-        {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U
+        {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U,
+        {1.0f, 0.0f, 0.0f}
     };
     if (!system.observeImpact(impact)) {
         return fail("valid impact observation is accepted");
@@ -104,7 +106,8 @@ int main() {
     const float nearbyActivity = system.sampleLocalActivity({0.0f, 0.0f, 0.0f});
     const float remoteActivity = system.sampleLocalActivity({30.0f, 0.0f, 30.0f});
     if (nearbyActivity <= 0.0f ||
-        nearbyActivity <= remoteActivity) {
+        nearbyActivity <= remoteActivity ||
+        system.sampleLocalMotion({0.0f, 0.0f, 0.0f}).x <= 0.0f) {
         return fail("impact activity remains spatially localized");
     }
 
@@ -172,7 +175,10 @@ int main() {
     if (system.observeImpact({{}, 0.0f, 0.0f, 0.0f, 1U})) {
         return fail("zero-radius impact is rejected");
     }
-    if (!system.inspect().valid) {
+    if (!system.inspect().valid ||
+        system.observeImpact({
+            {0.0f, 0.0f, 0.0f}, 1.0f, 0.0f, 0.5f, 1U, {}
+        })) {
         return fail("invalid observations do not corrupt the graph");
     }
 

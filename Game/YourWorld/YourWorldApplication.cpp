@@ -1189,7 +1189,7 @@ public:
         }
 
         const BPSProbeImpact observation{
-            hitPoint, 1.15f, 0.30f, 1.80f, 3U
+            hitPoint, 1.15f, 0.30f, 1.80f, 3U, direction
         };
         if (!sandBps.observeImpact(observation)) {
             std::cerr << "[BPS] Impact observation was rejected.\n";

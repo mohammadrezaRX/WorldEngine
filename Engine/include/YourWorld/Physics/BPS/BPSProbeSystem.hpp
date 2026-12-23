@@ -33,6 +33,7 @@ struct BPSProbeImpact final {
     float tangentialImpulseNs = 0.0f;
     float influenceRadiusMeters = 0.5f;
     std::uint32_t contactCount = 1U;
+    Vec3 direction{0.0f, -1.0f, 0.0f};
 };
 
 struct BPSProbeNode final {
@@ -43,6 +44,7 @@ struct BPSProbeNode final {
     float activity = 0.0f;
     float normalImpulseNs = 0.0f;
     float tangentialImpulseNs = 0.0f;
+    Vec3 motionSignal{};
     std::uint32_t contactCount = 0U;
     std::vector<ProbeId> neighborIds;
 };
@@ -123,6 +125,8 @@ public:
     void clear() noexcept;
 
     [[nodiscard]] float sampleLocalActivity(
+        const Vec3& worldPosition) const noexcept;
+    [[nodiscard]] Vec3 sampleLocalMotion(
         const Vec3& worldPosition) const noexcept;
     [[nodiscard]] const BPSProbeNode* findProbe(ProbeId id) const noexcept;
     [[nodiscard]] const std::vector<BPSProbeNode>& probes() const noexcept {

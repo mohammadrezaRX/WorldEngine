@@ -245,9 +245,10 @@ bool BPSProbeSystem::updateProbePosition(
     auto candidate = probes_;
     BPSProbeNode& moved = candidate[index];
     moved.position = observedMaterialPosition;
-    moved.activity = std::max(
-        moved.activity,
-        saturate(distance / settings_.displacementForFullActivityMeters));
+    const float displacementActivity = saturate(
+        distance / settings_.displacementForFullActivityMeters);
+    moved.activity = std::max(moved.activity, displacementActivity);
+    moved.motionSignal = displacement.normalized() * moved.activity;
 
     // Recompute only the guide graph. These links carry normalized influence,
     // not springs, constraints, or position-restoring forces.
@@ -267,6 +268,8 @@ bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
         impact.tangentialImpulseNs < 0.0f ||
         !std::isfinite(impact.influenceRadiusMeters) ||
         impact.influenceRadiusMeters <= 0.0f ||
+        !finite(impact.direction) ||
+        impact.direction.lengthSquared() <= 1.0e-8f ||
         impact.contactCount == 0U) {
         return false;
     }
@@ -278,6 +281,7 @@ bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
         settings_.tangentialImpulseForFullActivityNs);
     const float sourceActivity = std::max(normalSignal, tangentialSignal);
     if (sourceActivity <= 0.0f) return true;
+    const Vec3 sourceDirection = impact.direction.normalized();
 
     const double radiusSquared =
         static_cast<double>(impact.influenceRadiusMeters) *
@@ -295,6 +299,12 @@ bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
         probe.tangentialImpulseNs = std::max(
             probe.tangentialImpulseNs,
             impact.tangentialImpulseNs * influence);
+        const Vec3 incomingMotion = sourceDirection * weightedActivity;
+        const Vec3 combinedMotion = probe.motionSignal + incomingMotion;
+        const float combinedLength = combinedMotion.length();
+        probe.motionSignal = combinedLength > 1.0f
+            ? combinedMotion / combinedLength
+            : combinedMotion;
         if (weightedActivity > 0.05f) {
             probe.contactCount = std::max(
                 probe.contactCount, impact.contactCount);
@@ -315,6 +325,7 @@ bool BPSProbeSystem::update(
     if (deltaTimeSeconds == 0.0f) return false;
 
     std::vector<float> nextActivity(probes_.size(), 0.0f);
+    std::vector<Vec3> nextMotion(probes_.size());
     const float decay = std::exp(
         -settings_.activityDecayPerSecond * deltaTimeSeconds);
     float maximumNextActivity = 0.0f;
@@ -322,6 +333,7 @@ bool BPSProbeSystem::update(
     for (std::size_t i = 0U; i < probes_.size(); ++i) {
         const BPSProbeNode& probe = probes_[i];
         double weightedNeighborActivity = 0.0;
+        Vec3 weightedNeighborMotion{};
         double totalWeight = 0.0;
         for (const ProbeId neighborId : probe.neighborIds) {
             const std::size_t neighborIndex = indexOf(neighborId);
@@ -333,15 +345,24 @@ bool BPSProbeSystem::update(
             const double weight = 1.0 / std::max(distance, 0.05);
             weightedNeighborActivity +=
                 probes_[neighborIndex].activity * weight;
+            weightedNeighborMotion +=
+                probes_[neighborIndex].motionSignal * static_cast<float>(weight);
             totalWeight += weight;
         }
         const float neighborAverage = totalWeight > 0.0
             ? static_cast<float>(weightedNeighborActivity / totalWeight)
             : probe.activity;
+        const Vec3 neighborMotionAverage = totalWeight > 0.0
+            ? weightedNeighborMotion / static_cast<float>(totalWeight)
+            : probe.motionSignal;
+        const Vec3 normalizedMotionResponse =
+            probe.motionSignal * (1.0f - settings_.neighborInfluence) +
+            neighborMotionAverage * settings_.neighborInfluence;
         const float normalizedResponse =
             probe.activity * (1.0f - settings_.neighborInfluence) +
             neighborAverage * settings_.neighborInfluence;
         nextActivity[i] = saturate(normalizedResponse * decay);
+        nextMotion[i] = normalizedMotionResponse * decay;
         maximumNextActivity = std::max(
             maximumNextActivity, nextActivity[i]);
     }
@@ -349,6 +370,7 @@ bool BPSProbeSystem::update(
     for (std::size_t i = 0U; i < probes_.size(); ++i) {
         BPSProbeNode& probe = probes_[i];
         probe.activity = nextActivity[i];
+        probe.motionSignal = nextMotion[i];
         probe.normalImpulseNs *= decay;
         probe.tangentialImpulseNs *= decay;
         if (probe.activity < 0.005f) probe.contactCount = 0U;
@@ -389,6 +411,7 @@ bool BPSProbeSystem::pruneTemporaryBranches() {
             retained.activity = 0.0f;
             retained.normalImpulseNs = 0.0f;
             retained.tangentialImpulseNs = 0.0f;
+            retained.motionSignal = {};
             retained.contactCount = 0U;
             anchors.push_back(std::move(retained));
         }
@@ -409,6 +432,7 @@ void BPSProbeSystem::clearActivity() noexcept {
         probe.activity = 0.0f;
         probe.normalImpulseNs = 0.0f;
         probe.tangentialImpulseNs = 0.0f;
+        probe.motionSignal = {};
         probe.contactCount = 0U;
     }
     stableSeconds_ = 0.0f;
@@ -441,6 +465,26 @@ float BPSProbeSystem::sampleLocalActivity(
     return totalWeight > 0.0
         ? saturate(static_cast<float>(weightedActivity / totalWeight))
         : 0.0f;
+}
+
+
+Vec3 BPSProbeSystem::sampleLocalMotion(
+    const Vec3& worldPosition) const noexcept {
+    if (!initialized_ || !finite(worldPosition)) return {};
+    Vec3 weightedMotion{};
+    double totalWeight = 0.0;
+    for (const BPSProbeNode& probe : probes_) {
+        const double radius = probe.influenceRadiusMeters;
+        const double distance = distanceSquared(
+            probe.position, worldPosition);
+        const double weight = std::exp(
+            -0.5 * distance / std::max(radius * radius, 1.0e-12));
+        weightedMotion += probe.motionSignal * static_cast<float>(weight);
+        totalWeight += weight;
+    }
+    return totalWeight > 0.0
+        ? weightedMotion / static_cast<float>(totalWeight)
+        : Vec3{};
 }
 
 const BPSProbeNode* BPSProbeSystem::findProbe(ProbeId id) const noexcept {
@@ -490,6 +534,8 @@ BPSProbeStats BPSProbeSystem::inspect() const noexcept {
             probe.influenceRadiusMeters <= 0.0f ||
             !std::isfinite(probe.activity) ||
             probe.activity < 0.0f || probe.activity > 1.0f ||
+            !finite(probe.motionSignal) ||
+            probe.motionSignal.lengthSquared() > 1.00001f ||
             !std::isfinite(probe.normalImpulseNs) ||
             probe.normalImpulseNs < 0.0f ||
             !std::isfinite(probe.tangentialImpulseNs) ||
