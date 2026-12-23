@@ -3,7 +3,7 @@
 #endif
 
 #include "YourWorld/Core/Engine.hpp"
-#include "YourWorldApplication.hpp"
+#include "../YourWorld/YourWorldApplication.hpp"
 
 #include <cstdlib>
 #include <iostream>
