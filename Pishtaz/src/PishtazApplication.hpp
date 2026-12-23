@@ -1,6 +1,8 @@
 #pragma once
 
 #include "YourWorld/Core/Application.hpp"
+#include "YourWorld/Physics/PhysicsWorld3D.hpp"
+#include "YourWorld/World/World3D.hpp"
 
 #include <cstdint>
 #include <unordered_map>
@@ -29,40 +31,61 @@ private:
         float y = 0.0f;
     };
 
-    void updateTouchControls() noexcept;
-
     struct Part final {
         yw::Vec3 offset{};
         yw::Vec3 scale{1.0f, 1.0f, 1.0f};
         yw::renderer::Material3D material{};
     };
 
-    void updateCamera() noexcept;
+    void updateTouchControls() noexcept;
+    void updateVehiclePhysics(float deltaTime) noexcept;
+    void updateCamera(int viewportWidth, int viewportHeight) noexcept;
+    void drawTouchControls(yw::renderer::Renderer3D& renderer) const noexcept;
+    void drawTouchButton(
+        yw::renderer::Renderer3D& renderer,
+        float centerX, float centerY,
+        float radiusX, float radiusY,
+        float arrowRotation,
+        const yw::Vec3& color,
+        bool pressed) const noexcept;
     void drawPart(
         yw::renderer::Renderer3D& renderer,
         const Part& part,
         const yw::Vec3& position,
         float yaw) const noexcept;
     void resetCar() noexcept;
+    [[nodiscard]] bool createPhysicsScene() noexcept;
 
     yw::renderer::Camera3D camera_{};
     yw::renderer::MeshHandle cubeMesh_ = 0;
     yw::renderer::MeshHandle planeMesh_ = 0;
     yw::renderer::MeshHandle sphereMesh_ = 0;
+    yw::renderer::MeshHandle wheelMesh_ = 0;
+    yw::renderer::MeshHandle arrowMesh_ = 0;
+
+    yw::World3D physicsWorld_{};
+    yw::PhysicsWorld3D physics_{};
+    yw::ObjectId3D carBodyId_ = 0;
 
     std::vector<Part> carParts_;
     std::vector<yw::Transform3D> roadMarkings_;
     std::vector<yw::Transform3D> barriers_;
 
-    yw::Vec3 carPosition_{0.0f, 0.0f, 0.0f};
+    yw::Vec3 carPosition_{0.0f, 0.62f, 0.0f};
     float carYaw_ = 0.0f;
     float speedMetersPerSecond_ = 0.0f;
     float steering_ = 0.0f;
     float throttle_ = 0.0f;
+    float brake_ = 0.0f;
+    float wheelRotation_ = 0.0f;
+    float physicsAccumulator_ = 0.0f;
     bool handbrake_ = false;
+    bool leftTouchPressed_ = false;
+    bool rightTouchPressed_ = false;
+    bool gasTouchPressed_ = false;
+    bool brakeTouchPressed_ = false;
     float skyTime_ = 0.0f;
     float titleAccumulator_ = 0.0f;
-    bool ready_ = false;
     std::unordered_map<std::int64_t, TouchState> activeTouches_;
 };
 
