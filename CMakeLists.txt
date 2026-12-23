@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.26)
 
-project(YourWorldEngine
+project(WorldEngine
     VERSION 1.0.0
     DESCRIPTION "Your World Engine - Vulkan 3D rendering, Jolt 3D physics and legacy 2D systems"
     LANGUAGES C CXX
@@ -166,63 +166,26 @@ file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/*.cpp"
 )
 
-add_library(YourWorldEngine STATIC ${YW_ENGINE_SOURCES})
-add_library(YourWorld::Engine ALIAS YourWorldEngine)
-add_dependencies(YourWorldEngine YourWorldShaders)
+add_library(WorldEngine STATIC ${YW_ENGINE_SOURCES})
+add_library(WorldEngine::Engine ALIAS WorldEngine)
+add_dependencies(WorldEngine YourWorldShaders)
 
-target_include_directories(YourWorldEngine
+target_include_directories(WorldEngine
     PUBLIC
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
 )
-target_link_libraries(YourWorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
-target_compile_features(YourWorldEngine PUBLIC cxx_std_20)
-target_compile_definitions(YourWorldEngine PRIVATE
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
+target_compile_features(WorldEngine PUBLIC cxx_std_20)
+target_compile_definitions(WorldEngine PRIVATE
     YW_SHADER_DIR="${YW_SHADER_BINARY_DIR}"
     YW_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Assets"
 )
 
-add_executable(YourWorldSandbox Game/Sandbox/main.cpp)
-target_link_libraries(YourWorldSandbox PRIVATE YourWorld::Engine)
-
-# Compatibility launch target for the integrated SandLab application.
-# Internal BPSNext representatives stay invisible; Engine.cpp renders the continuous sand surface.
-add_executable(YourWorldBPSNextSandbox Game/Sandbox/BPSNextSandbox.cpp)
-target_include_directories(YourWorldBPSNextSandbox PRIVATE
-    "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
-)
-target_link_libraries(YourWorldBPSNextSandbox PRIVATE YourWorld::Engine)
-set_target_properties(YourWorldBPSNextSandbox PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-)
-
-if(MSVC)
-    target_compile_options(YourWorldEngine PRIVATE /W4 /permissive- /Zc:preprocessor)
-    target_compile_options(YourWorldSandbox PRIVATE /W4 /permissive- /Zc:preprocessor)
-    target_compile_options(YourWorldBPSNextSandbox PRIVATE /W4 /permissive- /Zc:preprocessor)
-else()
-    target_compile_options(YourWorldEngine PRIVATE -Wall -Wextra -Wpedantic)
-    target_compile_options(YourWorldSandbox PRIVATE -Wall -Wextra -Wpedantic)
-    target_compile_options(YourWorldBPSNextSandbox PRIVATE -Wall -Wextra -Wpedantic)
-endif()
-
-set_target_properties(YourWorldSandbox PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-)
-
-include(CTest)
-
-# Legacy 2D physics testbed.
-add_executable(YourWorldPhysicsSandbox Game/Sandbox/PhysicsSandbox.cpp)
-target_link_libraries(YourWorldPhysicsSandbox PRIVATE YourWorld::Engine SDL3::SDL3)
-set_target_properties(YourWorldPhysicsSandbox PROPERTIES
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
-)
-
 if(BUILD_TESTING)
     add_executable(YourWorldPhysicsTests Tests/Physics/Box2DPhysicsTests.cpp)
-    target_link_libraries(YourWorldPhysicsTests PRIVATE YourWorld::Engine)
+    target_link_libraries(YourWorldPhysicsTests PRIVATE WorldEngine::Engine)
     add_test(NAME YourWorldPhysicsRegression COMMAND YourWorldPhysicsTests)
 
     add_executable(YourWorldWorldPhysicsIntegrationTests
@@ -454,7 +417,6 @@ if(BUILD_TESTING)
 endif()
 
 if(MSVC)
-    target_compile_options(YourWorldPhysicsSandbox PRIVATE /W4 /permissive- /Zc:preprocessor)
     foreach(target YourWorldPhysicsTests YourWorldWorldPhysicsIntegrationTests
                    YourWorldMaterialSimulationTests YourWorldMath3DTests
                    YourWorldPhysics3DTests YourWorldBPSTests
@@ -485,7 +447,6 @@ if(MSVC)
         endif()
     endforeach()
 else()
-    target_compile_options(YourWorldPhysicsSandbox PRIVATE -Wall -Wextra -Wpedantic)
     foreach(target YourWorldPhysicsTests YourWorldWorldPhysicsIntegrationTests
                    YourWorldMaterialSimulationTests YourWorldMath3DTests
                    YourWorldPhysics3DTests YourWorldBPSTests
