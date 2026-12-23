@@ -71,6 +71,7 @@ public:
     std::vector<float> sandWorkingHeightField;
     float sandSupportDetailCooldown = 0.0f;
     bool sandCollisionRefinementActive = false;
+    bool sandCollisionNeedsRebuild = false;
     Vec3 sandCollisionPatchCenter{};
     float debugTitleAccumulator = 0.0f;
     bool bpsDebugEnabled = false;
@@ -251,7 +252,10 @@ public:
         sandWorkingHeightField.clear();
         sandSupportDetailCooldown = 0.0f;
         sandCollisionRefinementActive = false;
+        sandCollisionNeedsRebuild = false;
         sandCollisionPatchCenter = {};
+        sandSurfaceNeedsRebuild = false;
+        sandSurfaceRebuildAccumulator = 0.0f;
         sandGranularFlowCenter = {};
         sandGranularFlowRadius = 0.0f;
         sandGranularUnsettled = false;
@@ -788,9 +792,9 @@ public:
             safeDelta, !sandGranularUnsettled);
         if (pruned) {
             sandCollisionRefinementActive = false;
+            sandCollisionNeedsRebuild = true;
             sandSupportDetailCooldown = 0.0f;
             sandWorkingHeightField = sandCommittedHeightField;
-            sandSurfaceNeedsRebuild = true;
             std::cout << "[BPS] Settled | temporary probes pruned"
                       << " | retained anchors=" << sandBps.anchorCount()
                       << " | sand volume/surface ownership unchanged\n";
@@ -1097,7 +1101,10 @@ public:
         sandSurfaceColliderIds.insert(
             sandSurfaceColliderIds.end(),
             retainedOldIds.begin(), retainedOldIds.end());
-        return !retirementFailed && !sandSurfaceColliderIds.empty();
+        const bool succeeded =
+            !retirementFailed && !sandSurfaceColliderIds.empty();
+        if (succeeded) sandCollisionNeedsRebuild = false;
+        return succeeded;
     }
 
     void updateSandDustRenderData() {
@@ -1493,12 +1500,21 @@ public:
                 sandSurfaceNeedsRebuild = false;
                 updateSandDustRenderData();
 
-                // The physical collision approximation is rebuilt from the
-                // same committed heightfield as the rendered surface. Never
-                // leave stale collider geometry after a visible deformation.
+                // Refresh collision from the same material field as the
+                // renderer after an actual surface deformation.
                 if (!updateSandSurfaceCollision()) {
                     std::cerr << "[Sand] Collision surface refresh failed; pausing.\n";
                     simulationPaused = true;
+                    return;
+                }
+            } else if (sandCollisionNeedsRebuild) {
+                // Pruning BPS branches can retire a high-resolution local
+                // collision patch without changing the visible material mesh.
+                // Rebuild collision only; do not upload an unchanged render mesh.
+                if (!updateSandSurfaceCollision()) {
+                    std::cerr << "[Sand] Collision detail downgrade failed; pausing.\n";
+                    simulationPaused = true;
+                    return;
                 }
             }
             sandSurfaceRebuildAccumulator = 0.0f;
