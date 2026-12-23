@@ -81,7 +81,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not commit Kenney UI Pack.' }
             git lfs push origin HEAD
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload Kenney UI Pack.' }
-            git push origin HEAD:Pishtaz
+            git push origin HEAD:${{ github.ref_name }}
             if ($LASTEXITCODE -ne 0) { throw 'Could not push Kenney UI Pack to Pishtaz.' }
           }
           else {
@@ -109,7 +109,7 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Could not commit CC0 GLB models.' }
             git lfs push origin HEAD
             if ($LASTEXITCODE -ne 0) { throw 'Could not upload GLB LFS objects.' }
-            git push origin HEAD:Pishtaz
+            git push origin HEAD:${{ github.ref_name }}
             if ($LASTEXITCODE -ne 0) { throw 'Could not push GLB models to Pishtaz.' }
           }
           else {
