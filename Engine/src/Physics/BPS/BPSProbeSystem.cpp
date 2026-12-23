@@ -309,6 +309,7 @@ bool BPSProbeSystem::updateObservedPositions(
     updatedIds.reserve(updates.size());
     std::vector<BPSProbeNode> candidate = probes_;
     bool changed = false;
+    bool meaningfulMotion = false;
 
     for (const BPSProbePositionUpdate& update : updates) {
         if (update.id == 0U || !finite(update.observedMaterialPosition) ||
@@ -328,16 +329,24 @@ bool BPSProbeSystem::updateObservedPositions(
         probe.position = update.observedMaterialPosition;
         const float displacementActivity = saturate(
             distance / settings_.displacementForFullActivityMeters);
-        probe.activity = std::max(probe.activity, displacementActivity);
-        probe.motionSignal = displacement.normalized() * probe.activity;
+        if (displacementActivity > settings_.stableActivityThreshold) {
+            probe.activity = std::max(probe.activity, displacementActivity);
+            probe.motionSignal = displacement.normalized() * probe.activity;
+            meaningfulMotion = true;
+        }
+        // Sub-threshold position drift still tracks the material surface and
+        // rebuilds graph distances, but it does not restart the stability
+        // dwell window or activate the network by numerical noise.
         changed = true;
     }
 
     if (!changed) return true;
     if (!rebuildLinks(candidate)) return false;
     probes_ = std::move(candidate);
-    stableSeconds_ = 0.0f;
-    state_ = ProbeLifecycleState::Activated;
+    if (meaningfulMotion) {
+        stableSeconds_ = 0.0f;
+        state_ = ProbeLifecycleState::Activated;
+    }
     return true;
 }
 

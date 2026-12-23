@@ -112,6 +112,40 @@ int main() {
         return fail("invalid observed positions are rejected transactionally");
     }
 
+    // Small material-height updates must keep guides aligned without
+    // continually resetting the stable dwell timer. Significant displacement
+    // must still reactivate the network immediately.
+    BPSProbeSystem stabilitySystem(settings);
+    if (!stabilitySystem.initializeAnchors(anchors) ||
+        !stabilitySystem.addBranchProbes({
+            branch(5U, {-0.30f, 0.0f, -0.20f}),
+            branch(6U, {0.30f, 0.0f, -0.20f}),
+            branch(7U, {-0.30f, 0.0f, 0.20f}),
+            branch(8U, {0.30f, 0.0f, 0.20f})
+        })) {
+        return fail("stability fixture creates its guide network");
+    }
+    (void)stabilitySystem.update(0.25f, true);
+    const float stableBeforeSmallMove =
+        stabilitySystem.inspect().stableSeconds;
+    if (!stabilitySystem.updateProbePosition(
+            1U, {-1.0f, 0.001f, 0.0f}) ||
+        stabilitySystem.inspect().stableSeconds + 1.0e-6f <
+            stableBeforeSmallMove) {
+        return fail("sub-threshold surface drift does not reset BPS stability dwell");
+    }
+    (void)stabilitySystem.update(0.10f, true);
+    if (stabilitySystem.inspect().stableSeconds < 0.34f ||
+        stabilitySystem.inspect().state != ProbeLifecycleState::Settling) {
+        return fail("small guide tracking preserves stable-state accumulation");
+    }
+    if (!stabilitySystem.updateProbePosition(
+            1U, {-1.0f, 0.011f, 0.0f}) ||
+        stabilitySystem.inspect().stableSeconds != 0.0f ||
+        stabilitySystem.inspect().state != ProbeLifecycleState::Activated) {
+        return fail("meaningful guide displacement restarts the stability lifecycle");
+    }
+
     const BPSProbeImpact impact{
         {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U,
         {1.0f, 0.0f, 0.0f}
