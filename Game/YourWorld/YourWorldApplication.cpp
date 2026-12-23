@@ -803,17 +803,11 @@ public:
         return sandBps.inspect().valid;
     }
 
-    void rebaseSandAnchorReferences() {
-        // BPS probes are references for observation only. Reset their activity
-        // when a new material-stability window begins; do not move the guides
-        // to chase DEM bodies or the rendered surface.
-        sandBps.clearActivity();
-    }
-
     void updateSandSupportLifecycle(float deltaTime) {
         if (sandBps.probes().empty()) return;
         const float safeDelta = std::clamp(deltaTime, 0.0f, 0.25f);
         if (safeDelta <= 0.0f) return;
+        syncBpsGuidesToMaterialSurface();
         sandSupportDetailCooldown = std::max(
             0.0f, sandSupportDetailCooldown - safeDelta);
 
@@ -1162,7 +1156,10 @@ public:
         const std::size_t branchBudget =
             sandBps.settings().maximumActiveProbes -
             sandBps.anchorCount();
-        if (branchCount < branchBudget && sandSupportDetailCooldown <= 0.0f) {
+        const float localActivity = sandBps.sampleLocalActivity(hitPoint);
+        if (localActivity >= 0.10f &&
+            branchCount < branchBudget &&
+            sandSupportDetailCooldown <= 0.0f) {
             const std::size_t addCount = std::min<std::size_t>(
                 8U, branchBudget - branchCount);
             const Vec3 impactAxis{direction.x, 0.0f, direction.z};

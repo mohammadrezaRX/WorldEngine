@@ -13,6 +13,7 @@ using ProbeId = std::uint64_t;
 enum class ProbeLifecycleState : std::uint8_t {
     Dormant = 0U,
     Monitoring,
+    Stable,
     Activated,
     Branching,
     ActiveSimulation,
@@ -57,6 +58,7 @@ struct BPSProbeSystemSettings final {
     float activityDecayPerSecond = 1.8f;
     float neighborInfluence = 0.35f;
     float stableActivityThreshold = 0.025f;
+    float displacementForFullActivityMeters = 0.10f;
     float stableDurationSeconds = 3.5f;
 };
 
@@ -100,6 +102,12 @@ public:
     // nodes only; no physical material is split or created.
     [[nodiscard]] bool addBranchProbes(
         const std::vector<BPSProbeSeed>& branches);
+
+    // Material/DEM motion is reflected into the guide graph in one direction:
+    // moving a guide never moves the material. The displacement activates the
+    // affected guide and its local neighborhood.
+    [[nodiscard]] bool updateProbePosition(
+        ProbeId id, const Vec3& observedMaterialPosition);
 
     // A DEM/contact/impact observation activates nearby probes with a
     // normalized Gaussian influence. Probe count cannot multiply impulse.

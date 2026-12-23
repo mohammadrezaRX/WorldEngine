@@ -59,6 +59,8 @@ bool BPSProbeSystem::validSettings() const noexcept {
         std::isfinite(settings_.stableActivityThreshold) &&
         settings_.stableActivityThreshold >= 0.0f &&
         settings_.stableActivityThreshold < 1.0f &&
+        std::isfinite(settings_.displacementForFullActivityMeters) &&
+        settings_.displacementForFullActivityMeters > 0.0f &&
         std::isfinite(settings_.stableDurationSeconds) &&
         settings_.stableDurationSeconds > 0.0f;
 }
@@ -227,6 +229,35 @@ bool BPSProbeSystem::addBranchProbes(
     return true;
 }
 
+
+bool BPSProbeSystem::updateProbePosition(
+    ProbeId id, const Vec3& observedMaterialPosition) {
+    if (!initialized_ || !finite(observedMaterialPosition)) return false;
+    const std::size_t index = indexOf(id);
+    if (index >= probes_.size()) return false;
+
+    const Vec3 displacement =
+        observedMaterialPosition - probes_[index].position;
+    const float distance = displacement.length();
+    if (!std::isfinite(distance)) return false;
+    if (distance <= 1.0e-6f) return true;
+
+    auto candidate = probes_;
+    BPSProbeNode& moved = candidate[index];
+    moved.position = observedMaterialPosition;
+    moved.activity = std::max(
+        moved.activity,
+        saturate(distance / settings_.displacementForFullActivityMeters));
+
+    // Recompute only the guide graph. These links carry normalized influence,
+    // not springs, constraints, or position-restoring forces.
+    if (!rebuildLinks(candidate)) return false;
+    probes_ = std::move(candidate);
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Activated;
+    return true;
+}
+
 bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
     if (!initialized_ ||
         !finite(impact.position) ||
@@ -328,7 +359,9 @@ bool BPSProbeSystem::update(
         maximumNextActivity <= settings_.stableActivityThreshold;
     if (settled) {
         stableSeconds_ += deltaTimeSeconds;
-        state_ = ProbeLifecycleState::Settling;
+        state_ = branchCount() > 0U
+            ? ProbeLifecycleState::Settling
+            : ProbeLifecycleState::Stable;
     } else {
         stableSeconds_ = 0.0f;
         state_ = maximumNextActivity > settings_.stableActivityThreshold
@@ -339,7 +372,7 @@ bool BPSProbeSystem::update(
     if (stableSeconds_ >= settings_.stableDurationSeconds &&
         branchCount() > 0U) {
         if (!pruneTemporaryBranches()) return false;
-        state_ = ProbeLifecycleState::Monitoring;
+        state_ = ProbeLifecycleState::Stable;
         stableSeconds_ = 0.0f;
         return true;
     }
@@ -367,7 +400,7 @@ bool BPSProbeSystem::pruneTemporaryBranches() {
     if (!rebuildLinks(anchors)) return false;
     probes_ = std::move(anchors);
     stableSeconds_ = 0.0f;
-    state_ = ProbeLifecycleState::Monitoring;
+    state_ = ProbeLifecycleState::Stable;
     return true;
 }
 

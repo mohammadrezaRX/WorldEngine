@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 using namespace yw;
@@ -78,6 +79,22 @@ int main() {
         return fail("initial anchors cannot be initialized twice");
     }
 
+    if (!system.updateProbePosition(1U, {-1.0f, 0.10f, 0.0f}) ||
+        !system.inspect().valid ||
+        system.inspect().state != ProbeLifecycleState::Activated ||
+        system.sampleLocalActivity({-1.0f, 0.10f, 0.0f}) <= 0.5f ||
+        !symmetricLinks(system)) {
+        return fail("observed surface displacement activates only the guide network");
+    }
+    const float movedProbeActivity = system.sampleLocalActivity(
+        {-1.0f, 0.10f, 0.0f});
+    if (system.updateProbePosition(
+            1U, {std::numeric_limits<float>::quiet_NaN(), 0.0f, 0.0f}) ||
+        std::abs(system.sampleLocalActivity(
+            {-1.0f, 0.10f, 0.0f}) - movedProbeActivity) > 1.0e-6f) {
+        return fail("invalid observed positions are rejected transactionally");
+    }
+
     const BPSProbeImpact impact{
         {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U
     };
@@ -147,6 +164,7 @@ int main() {
         settled.anchorCount != 4U ||
         settled.branchCount != 0U ||
         settled.activeProbeCount != 4U ||
+        settled.state != ProbeLifecycleState::Stable ||
         !symmetricLinks(system)) {
         return fail("stable lifecycle prunes only temporary guides and retains anchors");
     }
