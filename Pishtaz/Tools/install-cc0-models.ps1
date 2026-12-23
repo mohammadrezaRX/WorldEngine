@@ -20,9 +20,7 @@ $models = @(
     @{ RelativePath = 'Environment/tent.glb'; Url = 'https://3d.verdagris.com/assets/tent/model.glb'; Source = 'Kenney Racing Kit - Tent' },
     @{ RelativePath = 'Environment/tree-pine.glb'; Url = 'https://3d.verdagris.com/assets/tree-pine/model.glb'; Source = 'Kenney Toy Car Kit - Tree Pine' },
     @{ RelativePath = 'Environment/tree-small.glb'; Url = 'https://3d.verdagris.com/assets/tree-small/model.glb'; Source = 'Kenney Racing Kit - Tree Small' },
-    @{ RelativePath = 'Environment/road-corner-large.glb'; Url = 'https://3d.verdagris.com/assets/road-corner-large/model.glb'; Source = 'Kenney Racing Kit - Road Corner Large' },
-    @{ RelativePath = 'RoadTiles/roadtile-090.glb'; Url = 'https://3d.verdagris.com/assets/roadtile-090/model.glb'; Source = 'Kenney 3D Road Tiles - Roadtile 090' },
-    @{ RelativePath = 'RoadTiles/roadtile-106.glb'; Url = 'https://3d.verdagris.com/assets/roadtile-106/model.glb'; Source = 'Kenney 3D Road Tiles - Roadtile 106' }
+    @{ RelativePath = 'Environment/road-corner-large.glb'; Url = 'https://3d.verdagris.com/assets/road-corner-large/model.glb'; Source = 'Kenney Racing Kit - Road Corner Large' }
 )
 
 foreach ($model in $models) {
