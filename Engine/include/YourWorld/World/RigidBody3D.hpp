@@ -16,6 +16,7 @@ struct RigidBody3D final {
     bool isKinematic = false;
     bool allowSleep = true;
 
+    Vec3 centerOfMassOffset{};
     Vec3 linearVelocity{};
     Vec3 angularVelocity{};
 };
