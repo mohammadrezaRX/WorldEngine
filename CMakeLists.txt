@@ -168,7 +168,6 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
     VERBATIM
 )
-add_custom_target(WorldEngineShaders ALL
 add_custom_command(
     OUTPUT "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
@@ -178,14 +177,13 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     VERBATIM
 )
-
+add_custom_target(WorldEngineShaders ALL
     DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
             "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"
             "${YW_DUST_VERTEX_SHADER_SPV}" "${YW_DUST_FRAGMENT_SHADER_SPV}"
             "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
 )
-
 file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/*.cpp"
 )
