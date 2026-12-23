@@ -1,0 +1,168 @@
+#include "YourWorld/Physics/BPS/BPSProbeSystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+using namespace yw;
+using namespace yw::physics::bps;
+
+namespace {
+
+int fail(const char* message) {
+    std::cerr << "FAIL: " << message << '\n';
+    return 1;
+}
+
+BPSProbeSeed anchor(ProbeId id, Vec3 position) {
+    return {id, position, true, 0.65f};
+}
+
+BPSProbeSeed branch(ProbeId id, Vec3 position) {
+    return {id, position, false, 0.28f};
+}
+
+bool symmetricLinks(const BPSProbeSystem& system) {
+    for (const auto& probe : system.probes()) {
+        for (const ProbeId neighborId : probe.neighborIds) {
+            const BPSProbeNode* neighbor = system.findProbe(neighborId);
+            if (neighbor == nullptr ||
+                std::find(neighbor->neighborIds.begin(),
+                          neighbor->neighborIds.end(), probe.id) ==
+                    neighbor->neighborIds.end()) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+} // namespace
+
+int main() {
+    BPSProbeSystemSettings settings;
+    settings.maximumActiveProbes = 16U;
+    settings.maximumNeighborsPerProbe = 4U;
+    settings.maximumConnectionDistanceMeters = 2.5f;
+    settings.activityDecayPerSecond = 2.0f;
+    settings.stableDurationSeconds = 0.8f;
+    settings.stableActivityThreshold = 0.02f;
+
+    BPSProbeSystem system(settings);
+    const std::vector<BPSProbeSeed> tooFew{
+        anchor(1U, {-1.0f, 0.0f, 0.0f}),
+        anchor(2U, {1.0f, 0.0f, 0.0f}),
+        anchor(3U, {0.0f, 0.0f, 1.0f})
+    };
+    if (system.initializeAnchors(tooFew) ||
+        system.inspect().valid) {
+        return fail("fewer than four anchors are rejected");
+    }
+
+    const std::vector<BPSProbeSeed> anchors{
+        anchor(1U, {-1.0f, 0.0f, 0.0f}),
+        anchor(2U, {1.0f, 0.0f, 0.0f}),
+        anchor(3U, {0.0f, 0.0f, -1.0f}),
+        anchor(4U, {0.0f, 0.0f, 1.0f})
+    };
+    if (!system.initializeAnchors(anchors) ||
+        !system.inspect().valid ||
+        system.anchorCount() != 4U ||
+        system.branchCount() != 0U ||
+        !symmetricLinks(system)) {
+        return fail("four sparse anchors initialize a symmetric guide graph");
+    }
+
+    if (system.initializeAnchors(anchors)) {
+        return fail("initial anchors cannot be initialized twice");
+    }
+
+    const BPSProbeImpact impact{
+        {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U
+    };
+    if (!system.observeImpact(impact)) {
+        return fail("valid impact observation is accepted");
+    }
+    const float nearbyActivity = system.sampleLocalActivity({0.0f, 0.0f, 0.0f});
+    const float remoteActivity = system.sampleLocalActivity({30.0f, 0.0f, 30.0f});
+    if (nearbyActivity <= 0.0f ||
+        nearbyActivity <= remoteActivity) {
+        return fail("impact activity remains spatially localized");
+    }
+
+    const std::vector<BPSProbeSeed> branches{
+        branch(5U, {-0.30f, 0.0f, -0.20f}),
+        branch(6U, {0.30f, 0.0f, -0.20f}),
+        branch(7U, {-0.30f, 0.0f, 0.20f}),
+        branch(8U, {0.30f, 0.0f, 0.20f})
+    };
+    if (!system.addBranchProbes(branches) ||
+        system.branchCount() != 4U ||
+        system.inspect().activeProbeCount != 8U ||
+        !symmetricLinks(system)) {
+        return fail("branching adds local guide nodes without splitting material");
+    }
+
+    const auto invalidBefore = system.inspect();
+    const std::vector<BPSProbeSeed> duplicate{
+        branch(5U, {0.0f, 0.0f, 0.0f})
+    };
+    if (system.addBranchProbes(duplicate) ||
+        system.inspect().activeProbeCount != invalidBefore.activeProbeCount) {
+        return fail("duplicate branch IDs are rejected transactionally");
+    }
+    const std::vector<BPSProbeSeed> budgetOverflow{
+        branch(9U, {0.0f, 0.0f, 0.5f}),
+        branch(10U, {0.0f, 0.0f, -0.5f}),
+        branch(11U, {0.0f, 0.0f, 0.8f}),
+        branch(12U, {0.0f, 0.0f, -0.8f}),
+        branch(13U, {0.0f, 0.0f, 1.0f}),
+        branch(14U, {0.0f, 0.0f, -1.0f}),
+        branch(15U, {0.0f, 0.0f, 1.2f}),
+        branch(16U, {0.0f, 0.0f, -1.2f}),
+        branch(17U, {0.0f, 0.0f, 1.4f})
+    };
+    if (system.addBranchProbes(budgetOverflow) ||
+        system.inspect().activeProbeCount != 8U) {
+        return fail("active-probe budget rejects the whole branch batch");
+    }
+
+    // A large elapsed time alone is insufficient to prune while the material
+    // solver still reports a moving/unstable surface.
+    for (int i = 0; i < 80; ++i) {
+        (void)system.update(0.1f, false);
+    }
+    if (system.branchCount() != 4U) {
+        return fail("branches remain while the physical material is unstable");
+    }
+
+    // Even after the material is stable, the BPS signal must first decay below
+    // its threshold and then remain quiet for the configured dwell interval.
+    for (int i = 0; i < 100; ++i) {
+        (void)system.update(0.1f, true);
+    }
+    const BPSProbeStats settled = system.inspect();
+    if (!settled.valid ||
+        settled.anchorCount != 4U ||
+        settled.branchCount != 0U ||
+        settled.activeProbeCount != 4U ||
+        !symmetricLinks(system)) {
+        return fail("stable lifecycle prunes only temporary guides and retains anchors");
+    }
+
+    if (system.observeImpact({{}, 0.0f, 0.0f, 0.0f, 1U})) {
+        return fail("zero-radius impact is rejected");
+    }
+    if (!system.inspect().valid) {
+        return fail("invalid observations do not corrupt the graph");
+    }
+
+    system.clear();
+    if (system.inspect().valid || !system.probes().empty()) {
+        return fail("clear releases the complete probe network");
+    }
+
+    std::cout << "PASS: BPS sparse probe architecture tests.\n";
+    return 0;
+}

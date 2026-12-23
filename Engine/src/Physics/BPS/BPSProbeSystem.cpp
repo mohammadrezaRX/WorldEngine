@@ -1,0 +1,505 @@
+#include "YourWorld/Physics/BPS/BPSProbeSystem.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+
+namespace yw::physics::bps {
+namespace {
+
+bool finite(const Vec3& value) noexcept {
+    return std::isfinite(value.x) &&
+        std::isfinite(value.y) &&
+        std::isfinite(value.z);
+}
+
+bool validSeed(const BPSProbeSeed& seed) noexcept {
+    return seed.id != 0U &&
+        finite(seed.position) &&
+        std::isfinite(seed.influenceRadiusMeters) &&
+        seed.influenceRadiusMeters > 0.0f;
+}
+
+float saturate(float value) noexcept {
+    return std::clamp(value, 0.0f, 1.0f);
+}
+
+double distanceSquared(const Vec3& a, const Vec3& b) noexcept {
+    const double x = static_cast<double>(a.x) - b.x;
+    const double y = static_cast<double>(a.y) - b.y;
+    const double z = static_cast<double>(a.z) - b.z;
+    return x * x + y * y + z * z;
+}
+
+} // namespace
+
+BPSProbeSystem::BPSProbeSystem(const BPSProbeSystemSettings& settings)
+    : settings_(settings) {
+}
+
+bool BPSProbeSystem::validSettings() const noexcept {
+    return settings_.minimumAnchorCount >= 4U &&
+        settings_.maximumAnchorCount >= settings_.minimumAnchorCount &&
+        settings_.maximumActiveProbes >= settings_.maximumAnchorCount &&
+        settings_.maximumNeighborsPerProbe > 0U &&
+        std::isfinite(settings_.maximumConnectionDistanceMeters) &&
+        settings_.maximumConnectionDistanceMeters > 0.0f &&
+        std::isfinite(settings_.normalImpulseForFullActivityNs) &&
+        settings_.normalImpulseForFullActivityNs > 0.0f &&
+        std::isfinite(settings_.tangentialImpulseForFullActivityNs) &&
+        settings_.tangentialImpulseForFullActivityNs > 0.0f &&
+        std::isfinite(settings_.activityDecayPerSecond) &&
+        settings_.activityDecayPerSecond > 0.0f &&
+        std::isfinite(settings_.neighborInfluence) &&
+        settings_.neighborInfluence >= 0.0f &&
+        settings_.neighborInfluence <= 1.0f &&
+        std::isfinite(settings_.stableActivityThreshold) &&
+        settings_.stableActivityThreshold >= 0.0f &&
+        settings_.stableActivityThreshold < 1.0f &&
+        std::isfinite(settings_.stableDurationSeconds) &&
+        settings_.stableDurationSeconds > 0.0f;
+}
+
+std::size_t BPSProbeSystem::indexOf(ProbeId id) const noexcept {
+    const auto found = std::find_if(
+        probes_.begin(), probes_.end(),
+        [id](const BPSProbeNode& probe) { return probe.id == id; });
+    return found == probes_.end()
+        ? probes_.size()
+        : static_cast<std::size_t>(found - probes_.begin());
+}
+
+bool BPSProbeSystem::rebuildLinks(
+    std::vector<BPSProbeNode>& probes) const {
+    struct CandidateEdge final {
+        std::size_t a = 0U;
+        std::size_t b = 0U;
+        double distanceSquared = 0.0;
+    };
+
+    for (BPSProbeNode& probe : probes) {
+        probe.neighborIds.clear();
+    }
+    if (probes.size() < 2U) return true;
+
+    const double maximumDistanceSquared =
+        static_cast<double>(settings_.maximumConnectionDistanceMeters) *
+        settings_.maximumConnectionDistanceMeters;
+    std::vector<CandidateEdge> candidates;
+    candidates.reserve(probes.size() * settings_.maximumNeighborsPerProbe);
+
+    for (std::size_t i = 0U; i < probes.size(); ++i) {
+        for (std::size_t j = i + 1U; j < probes.size(); ++j) {
+            const double distance = distanceSquared(
+                probes[i].position, probes[j].position);
+            if (distance <= maximumDistanceSquared) {
+                candidates.push_back({i, j, distance});
+            }
+        }
+    }
+
+    std::sort(candidates.begin(), candidates.end(),
+        [](const CandidateEdge& a, const CandidateEdge& b) {
+            if (a.distanceSquared != b.distanceSquared) {
+                return a.distanceSquared < b.distanceSquared;
+            }
+            if (a.a != b.a) return a.a < b.a;
+            return a.b < b.b;
+        });
+
+    std::vector<std::size_t> degree(probes.size(), 0U);
+    for (const CandidateEdge& edge : candidates) {
+        if (degree[edge.a] >= settings_.maximumNeighborsPerProbe ||
+            degree[edge.b] >= settings_.maximumNeighborsPerProbe) {
+            continue;
+        }
+        probes[edge.a].neighborIds.push_back(probes[edge.b].id);
+        probes[edge.b].neighborIds.push_back(probes[edge.a].id);
+        ++degree[edge.a];
+        ++degree[edge.b];
+    }
+
+    // A sparse or elongated mound may leave an anchor isolated by the
+    // distance threshold. Give isolated guides one nearest structural link;
+    // this preserves a usable graph without making it a rigid chain.
+    for (std::size_t i = 0U; i < probes.size(); ++i) {
+        if (degree[i] != 0U) continue;
+        std::size_t nearest = probes.size();
+        double nearestDistance = std::numeric_limits<double>::max();
+        for (std::size_t j = 0U; j < probes.size(); ++j) {
+            if (i == j ||
+                degree[j] >= settings_.maximumNeighborsPerProbe) {
+                continue;
+            }
+            const double distance = distanceSquared(
+                probes[i].position, probes[j].position);
+            if (distance < nearestDistance) {
+                nearestDistance = distance;
+                nearest = j;
+            }
+        }
+        if (nearest < probes.size()) {
+            probes[i].neighborIds.push_back(probes[nearest].id);
+            probes[nearest].neighborIds.push_back(probes[i].id);
+            ++degree[i];
+            ++degree[nearest];
+        }
+    }
+
+    for (BPSProbeNode& probe : probes) {
+        std::sort(probe.neighborIds.begin(), probe.neighborIds.end());
+        probe.neighborIds.erase(
+            std::unique(probe.neighborIds.begin(), probe.neighborIds.end()),
+            probe.neighborIds.end());
+    }
+    return true;
+}
+
+bool BPSProbeSystem::initializeAnchors(
+    const std::vector<BPSProbeSeed>& anchors) {
+    if (!validSettings()) return false;
+    if (initialized_) return false;
+    if (anchors.size() < settings_.minimumAnchorCount ||
+        anchors.size() > settings_.maximumAnchorCount) {
+        return false;
+    }
+
+    std::unordered_set<ProbeId> ids;
+    ids.reserve(anchors.size());
+    std::vector<BPSProbeNode> candidate;
+    candidate.reserve(anchors.size());
+    for (const BPSProbeSeed& seed : anchors) {
+        if (!validSeed(seed) || !seed.anchor ||
+            !ids.insert(seed.id).second) {
+            return false;
+        }
+        BPSProbeNode probe;
+        probe.id = seed.id;
+        probe.position = seed.position;
+        probe.anchor = true;
+        probe.influenceRadiusMeters = seed.influenceRadiusMeters;
+        candidate.push_back(std::move(probe));
+    }
+
+    if (!rebuildLinks(candidate)) return false;
+    probes_ = std::move(candidate);
+    initialized_ = true;
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Monitoring;
+    return true;
+}
+
+bool BPSProbeSystem::addBranchProbes(
+    const std::vector<BPSProbeSeed>& branches) {
+    if (!initialized_ || !validSettings()) return false;
+    if (branches.empty()) return true;
+    if (branches.size() > settings_.maximumActiveProbes -
+            std::min(settings_.maximumActiveProbes, probes_.size())) {
+        return false;
+    }
+
+    std::unordered_set<ProbeId> ids;
+    ids.reserve(probes_.size() + branches.size());
+    for (const BPSProbeNode& probe : probes_) ids.insert(probe.id);
+
+    std::vector<BPSProbeNode> candidate = probes_;
+    candidate.reserve(candidate.size() + branches.size());
+    for (const BPSProbeSeed& seed : branches) {
+        if (!validSeed(seed) || seed.anchor ||
+            !ids.insert(seed.id).second) {
+            return false;
+        }
+        BPSProbeNode probe;
+        probe.id = seed.id;
+        probe.position = seed.position;
+        probe.anchor = false;
+        probe.influenceRadiusMeters = seed.influenceRadiusMeters;
+        candidate.push_back(std::move(probe));
+    }
+
+    if (!rebuildLinks(candidate)) return false;
+    probes_ = std::move(candidate);
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Branching;
+    return true;
+}
+
+bool BPSProbeSystem::observeImpact(const BPSProbeImpact& impact) {
+    if (!initialized_ ||
+        !finite(impact.position) ||
+        !std::isfinite(impact.normalImpulseNs) ||
+        impact.normalImpulseNs < 0.0f ||
+        !std::isfinite(impact.tangentialImpulseNs) ||
+        impact.tangentialImpulseNs < 0.0f ||
+        !std::isfinite(impact.influenceRadiusMeters) ||
+        impact.influenceRadiusMeters <= 0.0f ||
+        impact.contactCount == 0U) {
+        return false;
+    }
+
+    const float normalSignal = saturate(
+        impact.normalImpulseNs / settings_.normalImpulseForFullActivityNs);
+    const float tangentialSignal = saturate(
+        impact.tangentialImpulseNs /
+        settings_.tangentialImpulseForFullActivityNs);
+    const float sourceActivity = std::max(normalSignal, tangentialSignal);
+    if (sourceActivity <= 0.0f) return true;
+
+    const double radiusSquared =
+        static_cast<double>(impact.influenceRadiusMeters) *
+        impact.influenceRadiusMeters;
+    for (BPSProbeNode& probe : probes_) {
+        const double distance = distanceSquared(
+            probe.position, impact.position);
+        const float influence = static_cast<float>(
+            std::exp(-0.5 * distance / radiusSquared));
+        const float weightedActivity = sourceActivity * influence;
+        probe.activity = std::max(probe.activity, weightedActivity);
+        probe.normalImpulseNs = std::max(
+            probe.normalImpulseNs,
+            impact.normalImpulseNs * influence);
+        probe.tangentialImpulseNs = std::max(
+            probe.tangentialImpulseNs,
+            impact.tangentialImpulseNs * influence);
+        if (weightedActivity > 0.05f) {
+            probe.contactCount = std::max(
+                probe.contactCount, impact.contactCount);
+        }
+    }
+
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Activated;
+    return true;
+}
+
+bool BPSProbeSystem::update(
+    float deltaTimeSeconds, bool materialStable) {
+    if (!initialized_ || !std::isfinite(deltaTimeSeconds) ||
+        deltaTimeSeconds < 0.0f || deltaTimeSeconds > 1.0f) {
+        return false;
+    }
+    if (deltaTimeSeconds == 0.0f) return false;
+
+    std::vector<float> nextActivity(probes_.size(), 0.0f);
+    const float decay = std::exp(
+        -settings_.activityDecayPerSecond * deltaTimeSeconds);
+    float maximumNextActivity = 0.0f;
+
+    for (std::size_t i = 0U; i < probes_.size(); ++i) {
+        const BPSProbeNode& probe = probes_[i];
+        double weightedNeighborActivity = 0.0;
+        double totalWeight = 0.0;
+        for (const ProbeId neighborId : probe.neighborIds) {
+            const std::size_t neighborIndex = indexOf(neighborId);
+            if (neighborIndex >= probes_.size()) return false;
+            const double distance = std::sqrt(std::max(
+                distanceSquared(probe.position,
+                                probes_[neighborIndex].position),
+                1.0e-8));
+            const double weight = 1.0 / std::max(distance, 0.05);
+            weightedNeighborActivity +=
+                probes_[neighborIndex].activity * weight;
+            totalWeight += weight;
+        }
+        const float neighborAverage = totalWeight > 0.0
+            ? static_cast<float>(weightedNeighborActivity / totalWeight)
+            : probe.activity;
+        const float normalizedResponse =
+            probe.activity * (1.0f - settings_.neighborInfluence) +
+            neighborAverage * settings_.neighborInfluence;
+        nextActivity[i] = saturate(normalizedResponse * decay);
+        maximumNextActivity = std::max(
+            maximumNextActivity, nextActivity[i]);
+    }
+
+    for (std::size_t i = 0U; i < probes_.size(); ++i) {
+        BPSProbeNode& probe = probes_[i];
+        probe.activity = nextActivity[i];
+        probe.normalImpulseNs *= decay;
+        probe.tangentialImpulseNs *= decay;
+        if (probe.activity < 0.005f) probe.contactCount = 0U;
+    }
+
+    const bool settled =
+        materialStable &&
+        maximumNextActivity <= settings_.stableActivityThreshold;
+    if (settled) {
+        stableSeconds_ += deltaTimeSeconds;
+        state_ = ProbeLifecycleState::Settling;
+    } else {
+        stableSeconds_ = 0.0f;
+        state_ = maximumNextActivity > settings_.stableActivityThreshold
+            ? ProbeLifecycleState::ActiveSimulation
+            : ProbeLifecycleState::Monitoring;
+    }
+
+    if (stableSeconds_ >= settings_.stableDurationSeconds &&
+        branchCount() > 0U) {
+        if (!pruneTemporaryBranches()) return false;
+        state_ = ProbeLifecycleState::Monitoring;
+        stableSeconds_ = 0.0f;
+        return true;
+    }
+    return false;
+}
+
+bool BPSProbeSystem::pruneTemporaryBranches() {
+    if (!initialized_) return false;
+    std::vector<BPSProbeNode> anchors;
+    anchors.reserve(anchorCount());
+    for (const BPSProbeNode& probe : probes_) {
+        if (probe.anchor) {
+            BPSProbeNode retained = probe;
+            retained.activity = 0.0f;
+            retained.normalImpulseNs = 0.0f;
+            retained.tangentialImpulseNs = 0.0f;
+            retained.contactCount = 0U;
+            anchors.push_back(std::move(retained));
+        }
+    }
+    if (anchors.size() < settings_.minimumAnchorCount ||
+        anchors.size() > settings_.maximumAnchorCount) {
+        return false;
+    }
+    if (!rebuildLinks(anchors)) return false;
+    probes_ = std::move(anchors);
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Monitoring;
+    return true;
+}
+
+void BPSProbeSystem::clearActivity() noexcept {
+    for (BPSProbeNode& probe : probes_) {
+        probe.activity = 0.0f;
+        probe.normalImpulseNs = 0.0f;
+        probe.tangentialImpulseNs = 0.0f;
+        probe.contactCount = 0U;
+    }
+    stableSeconds_ = 0.0f;
+    state_ = initialized_
+        ? ProbeLifecycleState::Monitoring
+        : ProbeLifecycleState::Dormant;
+}
+
+void BPSProbeSystem::clear() noexcept {
+    probes_.clear();
+    initialized_ = false;
+    stableSeconds_ = 0.0f;
+    state_ = ProbeLifecycleState::Dormant;
+}
+
+float BPSProbeSystem::sampleLocalActivity(
+    const Vec3& worldPosition) const noexcept {
+    if (!initialized_ || !finite(worldPosition)) return 0.0f;
+    double weightedActivity = 0.0;
+    double totalWeight = 0.0;
+    for (const BPSProbeNode& probe : probes_) {
+        const double radius = probe.influenceRadiusMeters;
+        const double distance = distanceSquared(
+            probe.position, worldPosition);
+        const double weight = std::exp(
+            -0.5 * distance / std::max(radius * radius, 1.0e-12));
+        weightedActivity += probe.activity * weight;
+        totalWeight += weight;
+    }
+    return totalWeight > 0.0
+        ? saturate(static_cast<float>(weightedActivity / totalWeight))
+        : 0.0f;
+}
+
+const BPSProbeNode* BPSProbeSystem::findProbe(ProbeId id) const noexcept {
+    const std::size_t index = indexOf(id);
+    return index < probes_.size() ? &probes_[index] : nullptr;
+}
+
+std::size_t BPSProbeSystem::anchorCount() const noexcept {
+    return static_cast<std::size_t>(std::count_if(
+        probes_.begin(), probes_.end(),
+        [](const BPSProbeNode& probe) { return probe.anchor; }));
+}
+
+std::size_t BPSProbeSystem::branchCount() const noexcept {
+    return probes_.size() - anchorCount();
+}
+
+BPSProbeStats BPSProbeSystem::inspect() const noexcept {
+    BPSProbeStats result;
+    result.state = state_;
+    result.activeProbeCount = probes_.size();
+    result.anchorCount = anchorCount();
+    result.branchCount = branchCount();
+    result.stableSeconds = stableSeconds_;
+    if (!validSettings()) {
+        result.error = BPSProbeError::InvalidSettings;
+        return result;
+    }
+    if (!initialized_) {
+        result.error = BPSProbeError::NotInitialized;
+        return result;
+    }
+    if (result.anchorCount < settings_.minimumAnchorCount ||
+        result.anchorCount > settings_.maximumAnchorCount ||
+        result.activeProbeCount > settings_.maximumActiveProbes) {
+        result.error = BPSProbeError::InvalidAnchorCount;
+        return result;
+    }
+
+    std::unordered_map<ProbeId, std::size_t> indexById;
+    indexById.reserve(probes_.size());
+    double activitySum = 0.0;
+    for (std::size_t i = 0U; i < probes_.size(); ++i) {
+        const BPSProbeNode& probe = probes_[i];
+        if (probe.id == 0U || !finite(probe.position) ||
+            !std::isfinite(probe.influenceRadiusMeters) ||
+            probe.influenceRadiusMeters <= 0.0f ||
+            !std::isfinite(probe.activity) ||
+            probe.activity < 0.0f || probe.activity > 1.0f ||
+            !indexById.emplace(probe.id, i).second) {
+            result.error = BPSProbeError::InvalidProbe;
+            return result;
+        }
+        activitySum += probe.activity;
+        result.maximumActivity = std::max(
+            result.maximumActivity, probe.activity);
+        result.undirectedLinkCount += probe.neighborIds.size();
+    }
+
+    if ((result.undirectedLinkCount & 1U) != 0U) {
+        result.error = BPSProbeError::InvalidProbe;
+        return result;
+    }
+    result.undirectedLinkCount /= 2U;
+
+    for (const BPSProbeNode& probe : probes_) {
+        std::unordered_set<ProbeId> uniqueNeighbors;
+        uniqueNeighbors.reserve(probe.neighborIds.size());
+        for (const ProbeId neighborId : probe.neighborIds) {
+            const auto neighbor = indexById.find(neighborId);
+            if (neighbor == indexById.end() ||
+                neighborId == probe.id ||
+                !uniqueNeighbors.insert(neighborId).second) {
+                result.error = BPSProbeError::InvalidProbe;
+                return result;
+            }
+            const auto& reverse =
+                probes_[neighbor->second].neighborIds;
+            if (std::find(reverse.begin(), reverse.end(), probe.id) ==
+                reverse.end()) {
+                result.error = BPSProbeError::InvalidProbe;
+                return result;
+            }
+        }
+    }
+
+    result.meanActivity = probes_.empty()
+        ? 0.0f
+        : static_cast<float>(activitySum / probes_.size());
+    result.valid = true;
+    result.error = BPSProbeError::None;
+    return result;
+}
+
+} // namespace yw::physics::bps
