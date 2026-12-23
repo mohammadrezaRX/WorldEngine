@@ -1,0 +1,37 @@
+name: WorldEngine CI
+on:
+  push:
+    branches: [main, YourWorld, Pishtaz]
+  pull_request:
+    branches: [main, YourWorld, Pishtaz]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows-msvc:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Checkout source, submodules and LFS assets
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          lfs: true
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk --version=1.4.363 --yes --no-progress
+          $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Vulkan SDK installation was not found.' }
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - name: Configure
+        run: cmake --preset windows-ci
+      - name: Build engine and tests
+        run: cmake --build --preset windows-ci --parallel 2
+      - name: Run tests
+        run: ctest --preset windows-ci

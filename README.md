@@ -1,116 +1,83 @@
-# WorldEngine — Your World Engine — Vulkan 3D + Sand Lab
+# WorldEngine
 
-Your World Engine █î┌⌐ ┘à┘ê╪¬┘ê╪▒ C++20 ╪º╪│╪¬. ┘à╪│█î╪▒ ┘╛█î╪┤ΓÇî┘ü╪▒╪╢ ╪º╪¼╪▒╪º ┘à╪¡█î╪╖ **Sand Lab** ╪º╪│╪¬: SDL3 ┘╛┘å╪¼╪▒┘ç ┘ê ┘ê╪▒┘ê╪»█î ╪▒╪º ┘à╪»█î╪▒█î╪¬ ┘à█îΓÇî┌⌐┘å╪»╪î SDL GPU ╪¿╪º ╪»╪▒╪º█î┘ê╪▒ ╪╡╪▒█î╪¡ Vulkan ╪▒┘å╪»╪▒ ╪▒╪º ╪º┘å╪¼╪º┘à ┘à█îΓÇî╪»┘ç╪»╪î Jolt ╪¿╪▒╪º█î ┘ü█î╪▓█î┌⌐ ╪╣┘à┘ê┘à█î ╪º╪¼╪│╪º┘à ╪╡┘ä╪¿ ╪¿╪º┘é█î ┘à╪º┘å╪»┘ç ┘ê ╪▓█î╪▒╪│█î╪│╪¬┘à ╪┤┘å ╪¿╪º █î┌⌐ ╪¡┘äΓÇî┌»╪▒ DEM ╪º╪«╪¬╪╡╪º╪╡█î ┘ê ┘à╪│╪¬┘é┘ä ╪º╪¼╪▒╪º ┘à█îΓÇî╪┤┘ê╪».
+WorldEngine is a reusable C++20 engine library. Game-specific entry points,
+scenes, gameplay rules, save data and executable targets belong to the consuming
+game project, not to this repository's `main` branch.
 
-## Sand Lab
+## Platform scope
 
-### ┘à╪╣┘à╪º╪▒█î ╪┤╪¿█î┘çΓÇî╪│╪º╪▓█î
-- `SandWorld` ┘à╪│╪¬┘é┘ä ╪º╪▓ Jolt ╪¿╪▒╪º█î ┘ü█î╪▓█î┌⌐ ╪»╪º┘å┘çΓÇî╪º█î
-- `SandParticle` ╪¿╪º ┘à┘ê┘é╪╣█î╪¬╪î ╪│╪▒╪╣╪¬ ╪«╪╖█î/╪▓╪º┘ê█î┘çΓÇî╪º█î╪î ╪¼╪▒┘à╪î ╪┤╪╣╪º╪╣╪î ╪┤┘å╪º╪│┘ç┘ö ╪«╪º┘å┘ê╪º╪»┘ç ┘ê LOD
-- ┘ê╪º╪¡╪» ╪»╪▒╪┤╪¬ ┘å┘à╪º█î┘å╪»┘ç┘ö ╪¡╪¼┘à ┘ç╪┤╪¬ ╪»╪º┘å┘ç┘ö ╪▒█î╪▓ ╪º╪│╪¬.
-- refinement ╪¬╪╖╪¿█î┘é█î ╪»╪▒ ┘à╪¡╪»┘ê╪»┘ç┘ö ╪º╪¿╪▓╪º╪▒: ╪¬╪¿╪»█î┘ä █î┌⌐ ┘ê╪º╪¡╪» ╪»╪▒╪┤╪¬ ╪¿┘ç ┘ç╪┤╪¬ ┘ü╪▒╪▓┘å╪» ╪¿╪º ┘å╪╡┘ü ╪┤╪╣╪º╪╣ ┘ê █î┌⌐ΓÇî┘ç╪┤╪¬┘à ╪¼╪▒┘à
-- coarsening ╪«╪º┘å┘ê╪º╪»┘çΓÇî┘ç╪º█î ╪ó╪▒╪º┘à ┘ê ┘ü╪┤╪▒╪»┘ç ╪¿╪º ╪º┘å╪¬┘é╪º┘ä ╪¼╪▒┘à╪î ┘à╪▒┌⌐╪▓ ╪¼╪▒┘à ┘ê ╪¬┌⌐╪º┘å┘ç┘ö ╪«╪╖█î/╪▓╪º┘ê█î┘çΓÇî╪º█î
-- Spatial Hash ╪│┘çΓÇî╪¿╪╣╪»█î ╪¿╪▒╪º█î ┘ç┘à╪│╪º█î┘çΓÇî█î╪º╪¿█î ┘à┘ê╪╢╪╣█î
-- ╪¬┘à╪º╪│ ┘å╪▒┘à╪º┘ä ╪║█î╪▒╪«╪╖█î Hertz ╪¿╪º ┘à█î╪▒╪º█î█î ┘ê╪º╪¿╪│╪¬┘ç ╪¿┘ç ╪╢╪▒█î╪¿ ╪¿╪º╪▓┌»╪┤╪¬
-- ╪º╪╡╪╖┌⌐╪º┌⌐ ┘à┘à╪º╪│█î Mindlin-inspired ╪¿╪º ╪¡╪º┘ü╪╕┘ç┘ö ╪¬┘à╪º╪│ ┘ê ┘à╪¡╪»┘ê╪»█î╪¬ ╪º╪╡╪╖┌⌐╪º┌⌐ Coulomb
-- ╪│╪▒╪╣╪¬ ┘à┘à╪º╪│█î ┘å┘é╪╖┘ç┘ö ╪¬┘à╪º╪│ ╪¿╪º ┘ä╪¡╪º╪╕ ╪│╪▒╪╣╪¬ ╪▓╪º┘ê█î┘çΓÇî╪º█î╪¢ ┌»╪┤╪¬╪º┘ê╪▒ ╪º╪╡╪╖┌⌐╪º┌⌐ ┘ê ┘à┘é╪º┘ê┘à╪¬ ╪║┘ä╪¬╪┤█î
-- ┘ç╪┤╪¬ ╪▓█î╪▒┌»╪º┘à ╪¡┘ä ╪»╪▒ ┘ç╪▒ ┌»╪º┘à ╪¿█î╪▒┘ê┘å█î╪î ╪¬┘à╪º╪│ ┌⌐┘ü╪î ┌»╪▒╪º┘å╪┤ ┘ê ╪»╪▒┌» ╪¿╪º╪»
-- `SandMaterial` ╪¿╪▒╪º█î ╪¬┘å╪╕█î┘à ┘à╪»┘ê┘ä █î╪º┘å┌»╪î ┘å╪│╪¿╪¬ ┘╛┘ê╪º╪│┘ê┘å╪î ╪¿╪º╪▓┌»╪┤╪¬╪î ╪º╪╡╪╖┌⌐╪º┌⌐ ╪º█î╪│╪¬╪º█î█î/┘ä╪║╪▓╪┤█î/╪║┘ä╪¬╪┤█î ┘ê ┘à█î╪▒╪º█î█î
-- ╪¿╪º╪» ╪»╪º╪▒╪º█î gust╪î ╪│╪▒╪╣╪¬ ┘ê ╪¼┘ç╪¬ ┘é╪º╪¿┘ä ╪¬┘å╪╕█î┘à
-- ┌⌐┘ä█î┌⌐ ┘ê ┌⌐╪┤█î╪»┘å ╪º╪¿╪▓╪º╪▒ ┘à╪│╪¬┘é█î┘à╪º┘ï ╪¿┘ç ╪¡┘äΓÇî┌»╪▒ ╪┤┘å ╪╢╪▒╪¿┘ç ┘ê ╪¼╪º╪▒┘ê╪¿ ┘ê╪º╪▒╪» ┘à█îΓÇî┌⌐┘å╪».
+- **Primary target:** Windows x64 with MSVC.
+- **Rendering:** SDL3 GPU with the Vulkan backend and SPIR-V shaders.
+- **Physics:** Jolt for 3D rigid bodies and Box2D through the 2D adapter.
+- **Simulation:** reusable BPS/BPSNext modules.
+- **Android/APK:** not implemented or validated yet.
 
-┘à╪»┘ä ┘ü╪╣┘ä█î Hertz-Mindlin-inspired ╪º╪│╪¬╪î ┘å┘ç ╪¡┘äΓÇî┌»╪▒ ╪╡┘å╪╣╪¬█î┘É ┌⌐╪º┘ä█î╪¿╪▒┘çΓÇî╪┤╪»┘ç. ╪░╪▒╪º╪¬ ┘ü█î╪▓█î┌⌐█î ┘ç┘å┘ê╪▓ ┌⌐╪▒┘çΓÇî┘ç╪º█î ┘à╪╣╪º╪»┘äΓÇî╪º┘å╪»╪¢ ╪┤┌⌐┘ä ┘å╪º┘à┘å╪╕┘à ┘ü╪╣┘ä╪º┘ï ╪»╪▒ ┘ä╪º█î┘ç┘ö ╪▒┘å╪»╪▒ ╪º╪╣┘à╪º┘ä ╪┤╪»┘ç ╪º╪│╪¬. ╪º█î┘å ┘å╪│╪«┘ç ╪»┘ê ╪│╪╖╪¡ ┘ü█î╪▓█î┌⌐█î (╪»╪▒╪┤╪¬/╪▒█î╪▓) ╪¿┘çΓÇî╪╣┘ä╪º┘ê┘ç┘ö ╪»╪º┘å┘çΓÇî┘ç╪º█î ┘å┘à╪º█î╪┤█î ┘à╪│╪¬┘é┘ä ╪»╪º╪▒╪». ╪¬╪¼┘à█î╪╣ continuum ╪»┘ê╪▒╪»╪│╪¬ ┘ê LOD ╪¿╪▒ ╪º╪│╪º╪│ ┘ü╪º╪╡┘ä┘ç┘ö ╪»┘ê╪▒╪¿█î┘å ┘ç┘å┘ê╪▓ ╪»╪▒ ┘å┘é╪┤┘ç┘ö ╪▒╪º┘ç ╪º╪│╪¬.
+## Requirements
 
-### ╪▒┘å╪»╪▒ ┘ê ╪¬┌⌐╪│┌å╪▒
-- SandRenderer ╪¿╪º GPU Instancing ┘ê ┘à╪┤ ┘à╪┤╪¬╪▒┌⌐ ╪»╪º┘å┘ç┘ö ┌å┘å╪»┘ê╪¼┘ç█î ┘ê ┘å╪º┘à┘å╪╕┘à ╪¿╪º ┌å╪▒╪«╪┤/┌⌐╪┤█î╪»┌»█î ┘à╪│╪¬┘é┘ä
-- ╪¬┌⌐╪│┌å╪▒┘ç╪º█î CC0 ╪º╪▓ Poly Haven DenseSand ┘ê ambientCG Ground061
-- Albedo╪î NormalGL ┘ê Roughness ╪¿╪▒╪º█î ╪┤┘å ┘ê ╪▓┘à█î┘å
-- ┘à┘å╪º╪¿╪╣ JPG ╪º╪╡┘ä█î 8K╪¢ runtime Albedo/Normal ╪¿╪º ┘ü█î┘ä╪¬╪▒ box ╪¿┘ç 4K ┘ê Roughness ╪¿┘ç 2K ┌⌐╪º┘ç╪┤ ┘à█îΓÇî█î╪º╪¿╪» ╪¬╪º ╪»╪▒ ╪¿┘ê╪»╪¼┘ç┘ö VRAM ┌⌐╪º╪▒╪¬ 4GB ╪¼╪º ╪┤┘ê╪»
-- Mipmap chain╪î Linear filtering ┘ê Anisotropy 8x
-- Normal Mapping ┘ê ┘å┘ê╪▒┘╛╪▒╪»╪º╪▓█î ┘à╪│╪¬┘é█î┘à PBR ╪¿╪▒ ┘╛╪º█î┘ç┘ö GGX / Smith / Schlick
-- ╪▓┘à█î┘å 34├ù34 ┘ê╪º╪¡╪» ┘ê █î┌⌐ ╪¬┘╛┘ç┘ö ╪┤┘å ┌⌐┘ê┌å┌⌐ ╪»╪▒ ┘à╪▒┌⌐╪▓ ┘à╪¡█î╪╖
+- CMake 3.26 or newer
+- Visual Studio 2022 or newer, with the Desktop development with C++ workload
+- Vulkan SDK with `glslc`
+- Git and Git LFS
 
-IBL╪î shadow maps╪î AO/height/displacement╪î ╪┤┌⌐┘ä ╪║█î╪▒┌⌐╪▒┘ê█î ╪»╪▒ ╪¿╪▒╪«┘ê╪▒╪» ┘ü█î╪▓█î┌⌐█î╪î CFD ╪¿╪º╪» ┘ê ╪º╪¿╪▒ ╪¡╪¼┘à█î ┌»╪▒╪»┘ê╪║╪¿╪º╪▒ ┘ç┘å┘ê╪▓ ┌⌐╪º┘à┘ä ┘å╪┤╪»┘çΓÇî╪º┘å╪».
+SDL3 and Box2D are fetched by CMake. Jolt is pinned as a Git submodule.
 
-### ┌⌐┘å╪¬╪▒┘äΓÇî┘ç╪º█î Sand Lab
+## Get the source
 
-| ┘ê╪▒┘ê╪»█î | ╪╣┘à┘ä┌⌐╪▒╪» |
-|---|---|
-| ┌⌐┘ä█î┌⌐ ┌å┘╛ | ╪╢╪▒╪¿┘ç ╪¿┘ç ╪┤┘å ╪¿╪º ╪º╪¿╪▓╪º╪▒ ╪º┘å╪¬╪«╪º╪¿ΓÇî╪┤╪»┘ç |
-| ┌⌐┘ä█î┌⌐ ┌å┘╛ + ┌⌐╪┤█î╪»┘å | ╪¼╪º╪▒┘ê╪¿/┘ç┘äΓÇî╪»╪º╪»┘å ╪┤┘å ╪»╪▒ ┘à╪│█î╪▒ ╪º╪¿╪▓╪º╪▒ |
-| 1 | ╪º┘å╪¬╪«╪º╪¿ ╪¿█î┘ä |
-| 2 | ╪º┘å╪¬╪«╪º╪¿ ┌⌐┘ê╪¿┘ç |
-| ╪▒╪º╪│╪¬ΓÇî┌⌐┘ä█î┌⌐ + ┌⌐╪┤█î╪»┘å | ┌å╪▒╪«╪º┘å╪»┘å ╪»┘ê╪▒╪¿█î┘å |
-| ┌å╪▒╪« ┘à╪º┘ê╪│ | Zoom |
-| B | ╪▒┘ê╪┤┘å / ╪«╪º┘à┘ê╪┤ ┌⌐╪▒╪»┘å ╪¿╪º╪» |
-| [ / ] | ┌⌐╪º┘ç╪┤ / ╪º┘ü╪▓╪º█î╪┤ ╪│╪▒╪╣╪¬ ╪¿╪º╪» |
-| N | ┌å╪▒╪«╪º┘å╪»┘å ╪¼┘ç╪¬ ╪¿╪º╪» |
-| Space | ╪¬┘ê┘é┘ü / ╪º╪»╪º┘à┘ç┘ö ╪┤╪¿█î┘çΓÇî╪│╪º╪▓█î |
-| R | ╪¿╪º╪▓┘å╪┤╪º┘å█î ╪»┘ê╪▒╪¿█î┘å |
-| WASD | ╪¼╪º╪¿┘çΓÇî╪¼╪º█î█î ┘ç╪»┘ü ╪»┘ê╪▒╪¿█î┘å |
-| Q / E | ┘╛╪º█î█î┘å / ╪¿╪º┘ä╪º ╪¿╪▒╪»┘å ┘ç╪»┘ü ╪»┘ê╪▒╪¿█î┘å |
-| - / = | ╪»┘ê╪▒ / ┘å╪▓╪»█î┌⌐ ┌⌐╪▒╪»┘å ╪»┘ê╪▒╪¿█î┘å |
+For a fresh clone:
 
-╪¼╪▓╪ª█î╪º╪¬ ┘à╪╣┘à╪º╪▒█î ┘ê ┘à╪¡╪»┘ê╪»█î╪¬ΓÇî┘ç╪º█î ┘ü╪╣┘ä█î: `Docs/SandLabArchitecture.md`.
+```powershell
+git clone --recurse-submodules https://github.com/mohammadrezaRX/WorldEngine.git
+cd WorldEngine
+git lfs install
+git lfs pull
+git submodule update --init --recursive
+```
 
-## ┘ç╪│╪¬┘ç┘ö 3D
-- SDL3 window/event layer
-- SDL GPU ╪¿╪º ╪»╪▒╪«┘ê╪º╪│╪¬ ┘ê ╪¿╪▒╪▒╪│█î ╪╡╪▒█î╪¡ Vulkan backend
-- SPIR-V shaders ┌⌐╪º┘à┘╛╪º█î┘äΓÇî╪┤╪»┘ç ╪¿╪º Vulkan SDK ┘ê glslc
-- GPU vertex/instance buffers╪î command buffers╪î swapchain ┘ê depth texture
-- `Vec3`╪î `Mat4`╪î `Transform3D`╪î `Camera3D`╪î `GameObject3D` ┘ê `World3D`
-- Jolt Physics 5.7.0 ╪¿╪▒╪º█î Box/Sphere colliders ┘ê Dynamic/Static/Kinematic bodies
-- Box2D ┘ê ╪▓█î╪▒╪│█î╪│╪¬┘àΓÇî┘ç╪º█î ╪»┘ê╪¿╪╣╪»█î ╪¿╪▒╪º█î ╪│╪º╪▓┌»╪º╪▒█î ╪¡┘ü╪╕ ╪┤╪»┘çΓÇî╪º┘å╪».
+For an existing checkout, run the last three commands from the repository root.
+Set `VULKAN_SDK` to your Vulkan SDK installation directory.
 
-## Build ┘ê ╪¬╪│╪¬
+## Build and test on Windows
 
-Vulkan SDK ╪»╪▒ ╪º█î┘å ╪│█î╪│╪¬┘à:
+The build script detects an installed Visual Studio CMake generator:
 
-    E:\SDKs\VulkanSDK-1.4.363.1
+```powershell
+./Tools/build.ps1 -Configuration Release -Test
+```
 
-Build ╪º╪▓ PowerShell:
+To remove the repository's `Build` directory before rebuilding:
 
-    $env:VULKAN_SDK = "E:\SDKs\VulkanSDK-1.4.363.1"
-    cmake -S "E:\World Engine" -B "E:\World Engine\Build" -G "Visual Studio 18 2026" -A x64 -DYW_GLSLC_EXECUTABLE="E:/SDKs/VulkanSDK-1.4.363.1/Bin/glslc.exe"
-    cmake --build "E:\World Engine\Build" --config Release --parallel 1
-    ctest --test-dir "E:\World Engine\Build" -C Release --output-on-failure
+```powershell
+./Tools/build.ps1 -Configuration Release -Clean -Test
+```
 
-╪«╪▒┘ê╪¼█î ╪º╪╡┘ä█î:
+The `windows-ci` CMake preset is used by GitHub Actions and targets Visual Studio
+2022 on GitHub's Windows runner.
 
-    E:\World Engine\Build\bin\Release\YourWorldSandbox.exe
+## Use WorldEngine from a game project
 
-## ╪¬╪│╪¬ΓÇî┘ç╪º
-- `YourWorldPhysicsRegression`: ╪¬╪│╪¬ΓÇî┘ç╪º█î Box2D legacy
-- `YourWorldWorldPhysicsIntegration`: █î┌⌐┘╛╪º╪▒┌å┌»█î World2D/┘ü█î╪▓█î┌⌐ ┘é╪»█î┘à█î
-- `YourWorldMaterialSimulation`: ╪▒┌»╪▒╪│█î┘ê┘å DEM batch╪î ╪ó╪¿ ┘ê ┘à┘ê╪º╪» 2D
-- `YourWorldMath3D`: Vec3╪î Mat4╪î Projection╪î Transform3D╪î Mesh3D ┘ê World3D
-- `YourWorldPhysics3D`: ╪│┘é┘ê╪╖╪î ╪¬┘à╪º╪│╪î ╪º╪│╪¬┘é╪▒╪º╪▒ ┘ê ┘ç┘à┌»╪º┘àΓÇî╪│╪º╪▓█î Jolt
-- `YourWorldSandSimulation`: ╪¬┘╛┘ç╪î LOD ┘ç╪┤╪¬ΓÇî╪¿┘çΓÇî█î┌⌐╪î ╪¡┘ü╪╕ ╪¼╪▒┘à ┘ê ╪¬┌⌐╪º┘å┘ç╪î ┘╛╪º█î╪»╪º╪▒█î╪î ╪╢╪▒╪¿┘ç┘ö ╪«╪º╪▒╪¼ ╪º╪▓ ┘à╪▒┌⌐╪▓ ┘ê ╪¿╪º╪»
+Add this repository as a CMake subdirectory and link the game executable to
+the public engine target:
 
-╪ó╪«╪▒█î┘å ╪º╪¼╪▒╪º█î Release CTest: **6/6 passed**. ╪º╪¼╪▒╪º█î Vulkan ┘å█î╪▓ ╪┤╪┤ ┘å┘é╪┤┘ç┘ö ┘à┘å╪¿╪╣ ╪▒╪º ╪¿╪º╪▒┌»╪░╪º╪▒█î ┌⌐╪▒╪» ┘ê ╪╡╪¡┘å┘ç ╪▒╪º ╪¿╪º ┘à┘ê┘ü┘é█î╪¬ ╪▒╪º┘çΓÇî╪º┘å╪»╪º╪▓█î ┌⌐╪▒╪»╪¢ ┘ê╪╢┘ê╪¡ runtime ╪¿╪▒╪º█î ┌⌐┘å╪¬╪▒┘ä ╪¡╪º┘ü╪╕┘ç 4K/2K ╪º╪│╪¬.
+```cmake
+add_subdirectory(path/to/WorldEngine WorldEngineBuild)
+target_link_libraries(MyGame PRIVATE WorldEngine::Engine)
+```
 
-## ┌»╪º┘àΓÇî┘ç╪º█î ╪¿╪╣╪»█î
-- ┌⌐╪º┘ä█î╪¿╪▒╪º╪│█î┘ê┘å DEM ╪¿╪º angle of repose╪î density╪î settling ┘ê impact ╪ó╪▓┘à╪º█î╪┤┌»╪º┘ç█î
-- ╪┤┌⌐┘äΓÇî┘ç╪º█î ╪║█î╪▒┌⌐╪▒┘ê█î ╪»╪▒ ┘ü█î╪▓█î┌⌐ ╪¬┘à╪º╪│
-- coupling ┘ê╪º┘é╪╣█î SandWorld ╪¿╪º rigid bodies ┘ê ╪│╪╖┘ê╪¡ ┘à╪¬╪¡╪▒┌⌐ Jolt
-- ╪º╪¿╪▒ ╪¡╪¼┘à█î ┌»╪▒╪»┘ê╪║╪¿╪º╪▒ ┘ê ┘à█î╪»╪º┘å ┘ç┘ê╪º█î ╪│┘çΓÇî╪¿╪╣╪»█î
-- far-field chunk aggregation ┘ê LOD ╪│┘çΓÇî╪│╪╖╪¡█î ╪¿╪▒ ╪º╪│╪º╪│ ┘ü╪º╪╡┘ä┘ç/╪¬╪╣╪º┘à┘ä
-- IBL╪î ╪│╪º█î┘çΓÇî┘ç╪º ┘ê displacement/height rendering
-- benchmark ┌⌐┘å╪¬╪▒┘äΓÇî╪┤╪»┘ç┘ö CPU/GPU/VRAM ╪▒┘ê█î RTX 3050 Ti Laptop GPU
+Implement `yw::Application` in the game project. The Engine owns the window,
+renderer and frame loop; the game owns its scene, gameplay, physics-world
+instances and save data. The application receives input events and frame
+updates, supplies its camera, and renders through the engine's renderer.
 
-## ╪│╪º╪«╪¬╪º╪▒ ╪º╪╡┘ä█î
+## Repository layout
 
-    Engine/include/YourWorld/Sand/
-      SandMaterial.hpp
-      SandWorld.hpp
-    Engine/src/Sand/
-      SandWorld.cpp
-    Engine/include/YourWorld/Renderer/
-      Renderer3D.hpp
-    Engine/src/Renderer/
-      Renderer3D.cpp
-    Assets/Shaders/
-      sand_instanced.vert
-      sand_pbr.frag
-    Tests/Sand/
-      SandSimulationTests.cpp
+- `Engine/`: public headers and engine implementation
+- `Assets/Shaders/`: runtime shaders used by the renderer
+- `Assets/Materials/` and `Assets/Particles/`: engine runtime resources
+- `External/`: pinned third-party source
+- `Tests/`: engine regression and integration tests
+- `Docs/`: engine architecture and subsystem documentation
+- `Tools/`: build and asset utilities
+- `.github/workflows/`: Windows build and test workflow
+
+Game projects use separate branches and consume the engine target rather than
+adding their own executable or gameplay code to this branch.

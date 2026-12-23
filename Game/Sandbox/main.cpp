@@ -1,13 +1,21 @@
 #include "YourWorld/Core/Engine.hpp"
+#include "YourWorldApplication.hpp"
 
 #include <cstdlib>
 #include <iostream>
 
 int main() {
     yw::Engine engine;
-    if (!engine.initialize()) {
-        std::cerr << "Your World Engine failed to initialize.\n";
+    yw::EngineConfig config;
+    config.windowTitle = "Your World";
+    config.windowWidth = 1280;
+    config.windowHeight = 720;
+
+    if (!engine.initialize(config)) {
+        std::cerr << "WorldEngine failed to initialize Your World.\n";
         return EXIT_FAILURE;
     }
-    return engine.run();
+
+    yw::YourWorldApplication application;
+    return engine.run(application);
 }
