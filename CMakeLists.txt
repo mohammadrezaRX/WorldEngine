@@ -194,7 +194,9 @@ target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
     set(WORLDENGINE_SHADER_RUNTIME_DIR "Shaders")
-    set(WORLDENGINE_ASSET_RUNTIME_DIR "Assets")
+    # Gradle merges this source directory into the APK assets root.
+    # SDL 3.4.20 resolves relative SDL I/O paths against packaged assets.
+    set(WORLDENGINE_ASSET_RUNTIME_DIR ".")
     set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_SOURCE_DIR}/Android/app/src/main/assets")
     add_custom_target(WorldEngineAndroidAssets
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders"

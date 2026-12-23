@@ -5,6 +5,7 @@ on:
     branches: [YourWorld]
     paths:
       - "Android/**"
+      - "Game/**"
       - "AndroidTemplate/**"
       - "Engine/**"
       - "Assets/**"
@@ -16,6 +17,7 @@ on:
     branches: [YourWorld]
     paths:
       - "Android/**"
+      - "Game/**"
       - "AndroidTemplate/**"
       - "Engine/**"
       - "Assets/**"
