@@ -46,7 +46,7 @@ private:
 
     void updateTouchControls() noexcept;
     void updateVehiclePhysics(float deltaTime) noexcept;
-    void updateCamera(int viewportWidth, int viewportHeight) noexcept;
+    void updateCamera(int viewportWidth, int viewportHeight, float deltaTime) noexcept;
     void drawTouchControls(yw::renderer::Renderer3D& renderer) const noexcept;
     void drawTouchButton(
         yw::renderer::Renderer3D& renderer,
