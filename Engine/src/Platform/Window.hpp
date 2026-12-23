@@ -1,11 +1,13 @@
 #pragma once
 
+#include <cstdint>
 #include <string>
 
 namespace yw::platform {
 
 enum class EventType {
-    None, Quit, FocusLost, KeyDown, KeyUp, MouseButtonDown, MouseButtonUp, MouseMotion, MouseWheel
+    None, Quit, FocusLost, KeyDown, KeyUp, MouseButtonDown, MouseButtonUp, MouseMotion, MouseWheel,
+    TouchDown, TouchMotion, TouchUp
 };
 
 enum class KeyCode {
@@ -27,6 +29,11 @@ struct WindowEvent final {
     bool leftMouseButton = false;
     bool rightMouseButton = false;
     bool middleMouseButton = false;
+    float touchX = 0.0f;
+    float touchY = 0.0f;
+    float touchPressure = 0.0f;
+    std::int64_t touchId = 0;
+    std::int64_t fingerId = 0;
 };
 
 class Window final {
