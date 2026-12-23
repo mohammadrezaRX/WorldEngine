@@ -630,7 +630,7 @@ void PishtazApplication::onUpdate(
 }
 
 void PishtazApplication::updateCamera(
-    int viewportWidth, int viewportHeight) noexcept {
+    int viewportWidth, int viewportHeight, float deltaTime) noexcept {
     const yw::Vec3 forward{std::sin(carYaw_), 0.0f, std::cos(carYaw_)};
     const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
     const yw::Vec3 right{forward.z, 0.0f, -forward.x};
