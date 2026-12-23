@@ -48,6 +48,9 @@ private:
     struct RuntimeModelPart final {
         yw::renderer::MeshHandle mesh = 0;
         yw::renderer::Material3D material{};
+        yw::renderer::TextureHandle baseColorTexture = 0;
+        yw::Vec3 wheelLocalCenter{};
+        std::int32_t wheelIndex = -1;
         bool paintedBody = false;
     };
 
@@ -102,6 +105,7 @@ private:
     std::vector<RuntimeModelPart> grandStandModelParts_;
     std::vector<RuntimeModelPart> garageModelParts_;
     std::vector<WorldModelInstance> worldModelInstances_;
+    std::vector<yw::renderer::TextureHandle> importedTextures_;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};
