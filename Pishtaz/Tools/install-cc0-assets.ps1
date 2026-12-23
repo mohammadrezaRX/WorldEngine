@@ -90,7 +90,7 @@ if (-not $uiFiles) { throw 'No PNG/SVG/font/license files were found in Kenney U
 $uiDestination = Join-Path $env:GITHUB_WORKSPACE 'Pishtaz/Assets/Imported/UI/Kenney'
 New-Item -ItemType Directory -Force -Path $uiDestination | Out-Null
 foreach ($file in $uiFiles) {
-    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\\', '/')
+    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart([char[]]@(92, 47))
     $target = Join-Path $uiDestination $relative
     $targetDirectory = Split-Path -Parent $target
     New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
