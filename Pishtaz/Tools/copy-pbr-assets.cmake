@@ -2,7 +2,7 @@ if(NOT DEFINED ASSET_SOURCE_DIR OR NOT DEFINED ASSET_DESTINATION_DIR)
     message(FATAL_ERROR "PBR texture source and destination directories are required.")
 endif()
 
-set(PACKS Asphalt033 Grass001 Plaster001 Concrete034)
+set(PACKS Asphalt033 Grass001 Plaster001 Concrete034 PaintedMetal004)
 set(REQUIRED_MAPS Color NormalGL Roughness)
 
 foreach(PACK IN LISTS PACKS)
