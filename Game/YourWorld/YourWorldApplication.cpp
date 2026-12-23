@@ -18,6 +18,7 @@
 #include "YourWorld/Core/Application.hpp"
 
 #include "YourWorld/Physics/PhysicsWorld3D.hpp"
+#include "YourWorld/Physics/BPS/BPSProbeSystem.hpp"
 #include "YourWorld/Physics/BPSNext/BPSDemBridge.hpp"
 #include "YourWorld/Physics/BPSNext/GrainPopulation.hpp"
 #include "YourWorld/Physics/BPSNext/ParticleGeometry.hpp"
@@ -120,35 +121,22 @@ public:
         : context(appContext), renderer(appContext.renderer()) {}
 
     PhysicsWorld3D physics;
-    ::yw::physics::bpsnext::BPSParticleSystem sandParticles;
+    ::yw::physics::bps::BPSProbeSystem sandBps;
     ::yw::physics::bpsnext::BPSDemBridge sandBridge{makeSandBridgeSettings()};
     ::yw::physics::bpsnext::BPSSandWorld sandArena;
-    struct SandSupportNode final {
-        Vec3 referencePosition{};
-        Vec3 lastObservedVelocity{};
-        float influenceRadius = 0.45f;
-        bool isAnchor = false;
-    };
-    ::yw::physics::bpsnext::ParticleGeometry sandSupportGeometry;
-    std::unordered_map<std::uint64_t, ::yw::physics::bpsnext::ParticleGeometry> sandGeometryById;
-    std::unordered_map<std::uint64_t, SandSupportNode> sandSupportNodes;
-    std::map<std::pair<std::uint64_t, std::uint64_t>, float> sandBranchRestLengths;
+    std::uint64_t nextSandProbeId = 1U;
     std::vector<float> sandCommittedHeightField;
     std::vector<float> sandWorkingHeightField;
     std::uint64_t nextSandParticleId = 1U;
     std::size_t sandMaximumActiveParticles = maximumSandParticleCount;
-    ::yw::physics::bpsnext::SimulationStepResult sandLastStepDiagnostics{};
-    float sandPhysicsAccumulator = 0.0f;
-    float sandSupportQuietSeconds = 0.0f;
     float sandSupportDetailCooldown = 0.0f;
-    bool sandSupportMonitoringArmed = false;
     bool sandCollisionRefinementActive = false;
     Vec3 sandCollisionPatchCenter{};
     float debugTitleAccumulator = 0.0f;
     bool bpsDebugEnabled = false;
     Vec3 sandGranularFlowCenter{};
     float sandGranularFlowRadius = 0.0f;
-    float sandGranularFlowRemainingSeconds = 0.0f;
+    bool sandGranularUnsettled = false;
 
     World3D world;
     renderer::Camera3D camera;
@@ -243,43 +231,18 @@ public:
     }
 
     void updateBpsDebugTitle() {
-        if (!bpsDebugEnabled) return;
-        const auto& network = sandParticles.network();
-        const auto& simulation = sandBridge.simulationWorld();
-        std::size_t dynamicBodies = 0U;
-        std::size_t staticBodies = 0U;
-        std::size_t sleepingBodies = 0U;
-        std::size_t anchorCount = 0U;
-        std::size_t branchCount = 0U;
-        for (const auto& [id, node] : sandSupportNodes) {
-            (void)id;
-            if (node.isAnchor) ++anchorCount;
-            else ++branchCount;
-        }
-        for (std::size_t i = 0; i < simulation.bodyCount(); ++i) {
-            const auto* body = simulation.bodyAt(i);
-            if (body == nullptr) continue;
-            if (body->isStatic) ++staticBodies;
-            else {
-                ++dynamicBodies;
-                if (body->isSleeping) ++sleepingBodies;
-            }
-        }
+        const auto stats = sandBps.inspect();
         std::ostringstream title;
-        title << "BPS AGGREGATE | Nodes " << network.particleCount()
-              << '/' << sandMaximumActiveParticles
-              << " | Anchors " << anchorCount
-              << " | Branches " << branchCount
-              << " | Links " << network.linkCount()
-              << " | DEM " << dynamicBodies << '+' << staticBodies
-              << " | Sleep " << sleepingBodies
-              << " | Geo " << sandGeometryById.size()
-              << " | Dust " << dustRenderInstances.size()
-              << " | Tri " << sandSurfaceVertices.size() / 3U
-              << " | Contact " << sandLastStepDiagnostics.confirmedContacts
-              << " | Pairs " << sandLastStepDiagnostics.solvedPairs;
+        title << "BPS GUIDE NETWORK"
+              << " | Probes " << stats.activeProbeCount
+              << " | Anchors " << stats.anchorCount
+              << " | Branches " << stats.branchCount
+              << " | Links " << stats.undirectedLinkCount
+              << " | Activity " << stats.maximumActivity
+              << " | Stable " << stats.stableSeconds << "s";
         context.setWindowTitle(title.str());
     }
+
     void updateCameraMovement(float deltaTime) noexcept {
         if (!cameraLookActive || deltaTime <= 0.0f) return;
         const Vec3 forward = cameraForward();
@@ -337,35 +300,24 @@ public:
             up * (ndcY * tangent)).normalized();
     }
 
-    [[nodiscard]] bool initializeBpsNextSand() {
+    [[nodiscard]] bool initializeSandAndBps() {
         using namespace ::yw::physics::bpsnext;
         (void)sandArena.clear(sandBridge);
         sandBridge.clear();
+        sandBps.clear();
         sandSurfaceColliderIds.clear();
         sandSurfaceColliderGeneration = 0U;
-        sandParticles.clear();
-        sandGeometryById.clear();
-        sandSupportNodes.clear();
-        sandBranchRestLengths.clear();
         sandCommittedHeightField.clear();
         sandWorkingHeightField.clear();
-        sandSupportQuietSeconds = 0.0f;
         sandSupportDetailCooldown = 0.0f;
-        sandSupportMonitoringArmed = false;
         sandCollisionRefinementActive = false;
         sandCollisionPatchCenter = {};
         sandGranularFlowCenter = {};
         sandGranularFlowRadius = 0.0f;
-        sandGranularFlowRemainingSeconds = 0.0f;
-        sandPhysicsAccumulator = 0.0f;
+        sandGranularUnsettled = false;
         debugTitleAccumulator = 0.0f;
-        sandLastStepDiagnostics = {};
-        nextSandParticleId = 1U;
-        sandMaximumActiveParticles = maximumSandParticleCount;
-        if (!makeIcosahedronGeometry(sandSupportGeometry)) {
-            std::cerr << "[BPSNext] Could not build invisible BPS marker geometry.\n";
-            return false;
-        }
+        nextSandProbeId = 1U;
+
         constexpr float moundHeight = 3.00f;
         constexpr float moundSigma = 2.90f;
         const std::size_t sampleCount =
@@ -375,8 +327,8 @@ public:
             static_cast<float>(sandSurfaceGridSizeX - 1);
         const float stepZ = (sandSurfaceMaxZ - sandSurfaceMinZ) /
             static_cast<float>(sandSurfaceGridSizeZ - 1);
-        // Sand owns its continuous geometry and volume. This initial shape is
-        // generated directly into the sand heightfield, never from BPS nodes.
+        // Sand owns its continuous geometry and volume. BPS only samples
+        // structural changes; its guides never create material or collision bodies.
         for (int z = 0; z < sandSurfaceGridSizeZ; ++z) {
             const float worldZ = sandSurfaceMinZ + static_cast<float>(z) * stepZ;
             for (int x = 0; x < sandSurfaceGridSizeX; ++x) {
@@ -389,6 +341,7 @@ public:
             }
         }
         sandWorkingHeightField = sandCommittedHeightField;
+
         BPSSandArenaSettings arenaSettings;
         arenaSettings.firstStaticBodyId = 1000000000ULL;
         arenaSettings.floorHeight = 0.0f;
@@ -399,33 +352,34 @@ public:
         arenaSettings.wallHeight = 5.0f;
         if (sandArena.createRectangularArena(sandBridge, arenaSettings) !=
             BPSSandWorldError::None) {
-            std::cerr << "[BPSNext] Static sand arena construction failed.\n";
+            std::cerr << "[Sand] Static arena construction failed.\n";
             return false;
         }
         if (!addSandSupportNodes(
                 {0.0f, 0.0f, 0.0f},
                 initialSandSupportParticleCount, {1.0f, 0.0f, 0.0f})) {
-            std::cerr << "[BPSNext] Initial BPS anchor network creation failed.\n";
+            std::cerr << "[BPS] Could not initialize 4-10 sparse guide anchors.\n";
             return false;
         }
         rebuildSandSurface();
         if (!updateSandSurfaceCollision()) {
-            std::cerr << "[BPSNext] Initial continuous sand collider construction failed.\n";
+            std::cerr << "[Sand] Initial continuous-surface collision build failed.\n";
             return false;
         }
         updateSandDustRenderData();
-        std::cout << "[BPSNext] Independent continuous sand mound initialized"
-                     " | height=" << moundHeight << " m\n";
-        std::cout << "[BPSNext] BPS monitoring anchors="
-                  << sandSupportNodes.size()
-                  << " | local branch budget=" << maximumSandImpactDetailParticles
-                  << " | maximum active BPS nodes=" << maximumSandParticleCount
-                  << " | sand geometry independent from BPS\n";
-        std::cout << "[BPSNext] DEM bodies=" << sandBridge.bodyCount()
-                  << " | static arena bodies=" << sandArena.obstacleCount()
-                  << " | fixed step=120 Hz\n";
-        return true;
+        std::cout << "[Sand] Independent continuous mound initialized"
+                  << " | height=" << moundHeight << " m\n";
+        const auto stats = sandBps.inspect();
+        std::cout << "[BPS] Non-physical guide network"
+                  << " | anchors=" << stats.anchorCount
+                  << " | active probes=" << stats.activeProbeCount
+                  << " | branch budget="
+                  << sandBps.settings().maximumActiveProbes - stats.anchorCount
+                  << " | static DEM arena bodies=" << sandArena.obstacleCount()
+                  << "\n";
+        return stats.valid;
     }
+
     [[nodiscard]] float sampleSandHeight(
         const std::vector<float>& field, float worldX, float worldZ) const noexcept {
         const std::size_t expected =
@@ -504,6 +458,13 @@ public:
             (center.z + radiusMeters - sandSurfaceMinZ) / stepZ)),
             0, sandSurfaceGridSizeZ - 1);
         const float radiusSquared = radiusMeters * radiusMeters;
+        const auto insideRadius = [&](int x, int z) {
+            const float worldX = sandSurfaceMinX + static_cast<float>(x) * stepX;
+            const float worldZ = sandSurfaceMinZ + static_cast<float>(z) * stepZ;
+            const float dx = worldX - center.x;
+            const float dz = worldZ - center.z;
+            return dx * dx + dz * dz <= radiusSquared;
+        };
         std::vector<float> delta(field.size(), 0.0f);
 
         const auto transferPair = [&](std::size_t first, std::size_t second,
@@ -535,20 +496,24 @@ public:
                     if (dx * dx + dz * dz > radiusSquared) continue;
                     const std::size_t index = static_cast<std::size_t>(
                         z * sandSurfaceGridSizeX + x);
-                    if (x + 1 <= maxX) {
+                    if (x + 1 <= maxX && insideRadius(x + 1, z)) {
                         transferPair(index, index + 1U, stepX);
                     }
-                    if (z + 1 <= maxZ) {
+                    if (z + 1 <= maxZ && insideRadius(x, z + 1)) {
                         transferPair(index, index + static_cast<std::size_t>(
                             sandSurfaceGridSizeX), stepZ);
                     }
-                    if (x + 1 <= maxX && z + 1 <= maxZ) {
+                    if (x + 1 <= maxX && z + 1 <= maxZ &&
+                        insideRadius(x + 1, z + 1)) {
                         transferPair(index, index + static_cast<std::size_t>(
-                            sandSurfaceGridSizeX + 1), std::sqrt(stepX * stepX + stepZ * stepZ));
+                            sandSurfaceGridSizeX + 1),
+                            std::sqrt(stepX * stepX + stepZ * stepZ));
                     }
-                    if (x > minX && z + 1 <= maxZ) {
+                    if (x > minX && z + 1 <= maxZ &&
+                        insideRadius(x - 1, z + 1)) {
                         transferPair(index, index + static_cast<std::size_t>(
-                            sandSurfaceGridSizeX - 1), std::sqrt(stepX * stepX + stepZ * stepZ));
+                            sandSurfaceGridSizeX - 1),
+                            std::sqrt(stepX * stepX + stepZ * stepZ));
                     }
                 }
             }
@@ -576,16 +541,18 @@ public:
                 if (dx * dx + dz * dz > radiusSquared) continue;
                 const std::size_t index = static_cast<std::size_t>(
                     z * sandSurfaceGridSizeX + x);
-                if (x + 1 <= maxX)
+                if (x + 1 <= maxX && insideRadius(x + 1, z))
                     inspectSlope(index, index + 1U, stepX);
-                if (z + 1 <= maxZ)
+                if (z + 1 <= maxZ && insideRadius(x, z + 1))
                     inspectSlope(index, index + static_cast<std::size_t>(
                         sandSurfaceGridSizeX), stepZ);
-                if (x + 1 <= maxX && z + 1 <= maxZ)
+                if (x + 1 <= maxX && z + 1 <= maxZ &&
+                    insideRadius(x + 1, z + 1))
                     inspectSlope(index, index + static_cast<std::size_t>(
                         sandSurfaceGridSizeX + 1),
                         std::sqrt(stepX * stepX + stepZ * stepZ));
-                if (x > minX && z + 1 <= maxZ)
+                if (x > minX && z + 1 <= maxZ &&
+                    insideRadius(x - 1, z + 1))
                     inspectSlope(index, index + static_cast<std::size_t>(
                         sandSurfaceGridSizeX - 1),
                         std::sqrt(stepX * stepX + stepZ * stepZ));
@@ -600,6 +567,8 @@ public:
     void applyGranularImpactCrater(const Vec3& hitPoint, float impulseNs) {
         if (sandCommittedHeightField.size() != static_cast<std::size_t>(
                 sandSurfaceGridSizeX * sandSurfaceGridSizeZ)) return;
+
+        const std::vector<float> originalField = sandCommittedHeightField;
         const float strength = std::clamp(impulseNs / 1.0f, 0.35f, 1.4f);
         const float craterRadius = 0.68f + 0.10f * strength;
         const float craterDepth = 0.055f + 0.040f * strength;
@@ -620,10 +589,10 @@ public:
         const int maxZ = std::clamp(static_cast<int>(std::ceil(
             (hitPoint.z + craterRadius * 3.2f - sandSurfaceMinZ) / stepZ)),
             0, sandSurfaceGridSizeZ - 1);
-        std::vector<float> rimWeights(sandCommittedHeightField.size(), 0.0f);
-        float removedHeightSum = 0.0f;
-        float rimWeightSum = 0.0f;
 
+        std::vector<float> rimWeights(sandCommittedHeightField.size(), 0.0f);
+        double removedHeightSum = 0.0;
+        double rimWeightSum = 0.0;
         for (int z = minZ; z <= maxZ; ++z) {
             const float worldZ = sandSurfaceMinZ + static_cast<float>(z) * stepZ;
             for (int x = minX; x <= maxX; ++x) {
@@ -637,17 +606,20 @@ public:
                     const float kernel = std::exp(-0.5f * (dx * dx + dz * dz) /
                         (sigma * sigma));
                     const float edgeT = std::clamp(
-                        (craterRadius - distance) / (0.18f * craterRadius), 0.0f, 1.0f);
+                        (craterRadius - distance) / (0.18f * craterRadius),
+                        0.0f, 1.0f);
                     const float edgeFade = edgeT * edgeT * (3.0f - 2.0f * edgeT);
                     const float removal = std::min(
-                        sandCommittedHeightField[index], craterDepth * kernel * edgeFade);
+                        sandCommittedHeightField[index],
+                        craterDepth * kernel * edgeFade);
                     sandCommittedHeightField[index] -= removal;
                     removedHeightSum += removal;
                 } else if (distance <= craterRadius * 3.2f) {
                     const float ringDistance =
                         (distance - craterRadius * 1.65f) / (craterRadius * 0.88f);
                     const float edgeT = std::clamp(
-                        (distance - craterRadius) / (0.50f * craterRadius), 0.0f, 1.0f);
+                        (distance - craterRadius) / (0.50f * craterRadius),
+                        0.0f, 1.0f);
                     const float edgeFade = edgeT * edgeT * (3.0f - 2.0f * edgeT);
                     const float weight = edgeFade *
                         std::exp(-0.5f * ringDistance * ringDistance);
@@ -656,8 +628,12 @@ public:
                 }
             }
         }
-        if (removedHeightSum > 0.0f && rimWeightSum > 1.0e-6f) {
-            const float depositScale = removedHeightSum / rimWeightSum;
+
+        // If the deposit support is degenerate (for example, an impact at the
+        // boundary), roll back the excavation rather than losing represented sand.
+        if (removedHeightSum > 0.0 && rimWeightSum > 1.0e-8) {
+            const float depositScale = static_cast<float>(
+                removedHeightSum / rimWeightSum);
             for (int z = minZ; z <= maxZ; ++z) {
                 for (int x = minX; x <= maxX; ++x) {
                     const std::size_t index = static_cast<std::size_t>(
@@ -665,114 +641,35 @@ public:
                     sandCommittedHeightField[index] += rimWeights[index] * depositScale;
                 }
             }
+        } else if (removedHeightSum > 0.0) {
+            sandCommittedHeightField = originalField;
         }
-        sandWorkingHeightField = sandCommittedHeightField;
+
         sandGranularFlowCenter = hitPoint;
-        // Include the upper slope feeding the impact hollow, not only the rim.
+        // The entire disturbed neighborhood is solved repeatedly until its
+        // measured slope excess reaches the angle-of-repose tolerance.
         sandGranularFlowRadius = std::max(4.0f, craterRadius * 5.5f);
-        sandGranularFlowRemainingSeconds = 1.0f;
-        const bool stillUnsettled = relaxGranularHeightField(
+        sandGranularUnsettled = relaxGranularHeightField(
             sandCommittedHeightField, hitPoint, sandGranularFlowRadius, 24);
-        sandGranularFlowRemainingSeconds = stillUnsettled ? 1.0f : 0.0f;
         sandWorkingHeightField = sandCommittedHeightField;
-    }
-
-
-
-    [[nodiscard]] bool connectSandSupportBranch(
-        std::uint64_t idA, std::uint64_t idB) {
-        if (idA == idB) return false;
-        const auto* aParticle = sandParticles.network().findParticle(idA);
-        const auto* bParticle = sandParticles.network().findParticle(idB);
-        if (aParticle == nullptr || bParticle == nullptr) return false;
-        const bool alreadyConnected = std::find(
-            aParticle->neighborIds.begin(), aParticle->neighborIds.end(), idB) !=
-            aParticle->neighborIds.end();
-        if (!alreadyConnected && !sandParticles.network().connect(idA, idB)) {
-            return false;
-        }
-        const auto a = sandSupportNodes.find(idA);
-        const auto b = sandSupportNodes.find(idB);
-        if (a == sandSupportNodes.end() || b == sandSupportNodes.end()) return false;
-        const auto key = std::minmax(idA, idB);
-        sandBranchRestLengths[{key.first, key.second}] =
-            (b->second.referencePosition - a->second.referencePosition).length();
-        return true;
-    }
-
-    // BPS links exchange momentum, not position-restoring spring forces.
-    // A connected neighborhood gradually shares velocity differences, so
-    // several probes produce a local average response without pulling one
-    // another into a rigid chain or forcing their spacing back to a rest length.
-    void applySandNetworkCollectiveResponse(float timeStepSeconds) {
-        if (timeStepSeconds <= 0.0f || sandBranchRestLengths.empty()) return;
-        constexpr float helperMassKg = 0.12f;
-        constexpr float consensusRatePerSecond = 3.2f;
-        constexpr float maximumEdgeImpulseNs = 0.0025f;
-        const float blend = 1.0f - std::exp(
-            -consensusRatePerSecond * timeStepSeconds);
-
-        std::unordered_map<std::uint64_t, float> incidentWeights;
-        const auto edgeWeight = [](float referenceLength) {
-            return 1.0f / std::max(referenceLength, 0.12f);
-        };
-        for (const auto& [edge, referenceLength] : sandBranchRestLengths) {
-            const float weight = edgeWeight(referenceLength);
-            incidentWeights[edge.first] += weight;
-            incidentWeights[edge.second] += weight;
-        }
-
-        // Accumulate all edge exchanges first. Applying them after this pass
-        // avoids making the result depend on unordered_map iteration order.
-        std::unordered_map<std::uint64_t, Vec3> netImpulses;
-        for (const auto& [edge, referenceLength] : sandBranchRestLengths) {
-            const auto* bodyA = sandBridge.findBody(edge.first);
-            const auto* bodyB = sandBridge.findBody(edge.second);
-            if (bodyA == nullptr || bodyB == nullptr ||
-                bodyA->isStatic || bodyB->isStatic) continue;
-
-            const Vec3 relativeVelocity =
-                bodyB->motion.linearVelocity - bodyA->motion.linearVelocity;
-            const float relativeSpeed = relativeVelocity.length();
-            if (!std::isfinite(relativeSpeed) || relativeSpeed <= 1.0e-4f) continue;
-
-            const float weight = edgeWeight(referenceLength);
-            const float denominator = std::sqrt(std::max(
-                1.0e-8f,
-                incidentWeights[edge.first] * incidentWeights[edge.second]));
-            const float normalizedWeight = weight / denominator;
-            Vec3 impulse = relativeVelocity *
-                (0.5f * helperMassKg * blend * normalizedWeight);
-            const float impulseLength = impulse.length();
-            if (impulseLength > maximumEdgeImpulseNs) {
-                impulse *= maximumEdgeImpulseNs / impulseLength;
-            }
-            netImpulses[edge.first] += impulse;
-            netImpulses[edge.second] -= impulse;
-        }
-
-        for (const auto& [id, impulse] : netImpulses) {
-            if (impulse.lengthSquared() <= 1.0e-12f) continue;
-            const auto* body = sandBridge.findBody(id);
-            if (body == nullptr) continue;
-            (void)sandBridge.applyImpulseAtPoint(
-                id, impulse, body->motion.position);
-        }
     }
 
     [[nodiscard]] bool addSandSupportNodes(
         const Vec3& center, std::size_t requestedCount, const Vec3& preferredAxis) {
-        using namespace ::yw::physics::bpsnext;
-        const std::size_t currentCount = sandSupportNodes.size();
-        const bool creatingAnchors = currentCount == 0U;
+        using ::yw::physics::bps::BPSProbeSeed;
+        const bool creatingAnchors = sandBps.probes().empty();
         if (requestedCount == 0U ||
-            (creatingAnchors && requestedCount < minimumSandSupportParticleCount) ||
-            (creatingAnchors && requestedCount > maximumSandBaseParticleCount) ||
-            currentCount >= maximumSandParticleCount ||
-            requestedCount > maximumSandParticleCount - currentCount ||
+            (creatingAnchors &&
+                (requestedCount < minimumSandSupportParticleCount ||
+                 requestedCount > maximumSandBaseParticleCount)) ||
+            requestedCount > sandBps.settings().maximumActiveProbes -
+                std::min(sandBps.settings().maximumActiveProbes,
+                         sandBps.inspect().activeProbeCount) ||
             sandCommittedHeightField.empty() ||
             !std::isfinite(center.x) || !std::isfinite(center.y) ||
-            !std::isfinite(center.z)) return false;
+            !std::isfinite(center.z)) {
+            return false;
+        }
 
         Vec3 axis{preferredAxis.x, 0.0f, preferredAxis.z};
         if (axis.lengthSquared() <= 1.0e-8f) axis = {1.0f, 0.0f, 0.0f};
@@ -783,7 +680,6 @@ public:
         std::vector<Vec3> positions;
         positions.reserve(requestedCount);
         if (creatingAnchors) {
-            // Derive principal axes from the actual sand footprint.
             const float stepX = (sandSurfaceMaxX - sandSurfaceMinX) /
                 static_cast<float>(sandSurfaceGridSizeX - 1);
             const float stepZ = (sandSurfaceMaxZ - sandSurfaceMinZ) /
@@ -845,13 +741,14 @@ public:
                 {{-0.70f, 0.70f}}, {{0.70f, 0.70f}},
                 {{0.95f, 0.00f}}
             }};
-            for (std::size_t i = 0; i < requestedCount; ++i) {
+            for (std::size_t i = 0U; i < requestedCount; ++i) {
                 positions.push_back(centroid +
                     axis * (anchorPattern[i][0] * footprintRadius) +
                     side * (anchorPattern[i][1] * footprintRadius));
             }
         } else {
-            // Local branches are concentrated around the disturbed region.
+            // New guides are concentrated at the disturbed region and never
+            // split, instantiate, or add physical sand.
             constexpr float goldenAngle = 2.39996323f;
             constexpr float innerRadius = 0.16f;
             constexpr float outerRadius = 1.20f;
@@ -860,143 +757,58 @@ public:
                     static_cast<float>(requestedCount);
                 const float radius = innerRadius +
                     (outerRadius - innerRadius) * std::sqrt(t);
-                const float angle = goldenAngle * static_cast<float>(i);
+                const float angle = goldenAngle *
+                    static_cast<float>(sandBps.branchCount() + i);
                 positions.push_back(center +
                     axis * (radius * std::cos(angle)) +
                     side * (radius * std::sin(angle)));
             }
         }
 
-        constexpr float helperRadiusMeters = 0.04f;
-        constexpr float helperMassKg = 0.12f;
-        constexpr float helperVolumeM3 =
-            4.0f / 3.0f * 3.14159265358979323846f *
-            helperRadiusMeters * helperRadiusMeters * helperRadiusMeters;
-        const std::vector<std::uint64_t> existingIds =
-            sandParticles.network().particleIds();
-        std::vector<BPSParticleSeed> seeds;
-        std::vector<std::uint64_t> newIds;
+        const float stepX = (sandSurfaceMaxX - sandSurfaceMinX) /
+            static_cast<float>(sandSurfaceGridSizeX - 1);
+        const float stepZ = (sandSurfaceMaxZ - sandSurfaceMinZ) /
+            static_cast<float>(sandSurfaceGridSizeZ - 1);
+        std::vector<BPSProbeSeed> seeds;
         seeds.reserve(requestedCount);
-        newIds.reserve(requestedCount);
-        for (const Vec3& markerBasePosition : positions) {
-            const float x = markerBasePosition.x;
-            const float z = markerBasePosition.z;
-            // Put each probe on the actual render surface normal, with only
-            // enough clearance for its diagnostic marker. Do not seed probes
-            // from the coarse DEM collision approximation.
-            const Vec3 surfacePoint{
-                x, sampleSandHeight(sandWorkingHeightField, x, z), z};
-            const Vec3 surfaceNormal = sampleSandNormal(
-                sandWorkingHeightField, x, z);
-            const Vec3 markerPosition = surfacePoint + surfaceNormal * 0.085f;
-            BPSParticleState state;
-            state.position = markerPosition;
-            state.orientation = {};
-            state.massKg = helperMassKg;
-            state.solidVolumeM3 = helperVolumeM3;
-            const std::uint64_t id = nextSandParticleId++;
-            seeds.push_back({id, state});
-            newIds.push_back(id);
+        for (const Vec3& guidePosition : positions) {
+            const float x = std::clamp(
+                guidePosition.x, sandSurfaceMinX, sandSurfaceMaxX);
+            const float z = std::clamp(
+                guidePosition.z, sandSurfaceMinZ, sandSurfaceMaxZ);
+            const Vec3 position{
+                x,
+                sampleSandHeight(sandWorkingHeightField.empty()
+                    ? sandCommittedHeightField : sandWorkingHeightField, x, z),
+                z
+            };
+            seeds.push_back({
+                nextSandProbeId++,
+                position,
+                creatingAnchors,
+                creatingAnchors ? 0.55f : 0.24f
+            });
         }
-        if (!sandParticles.addInitialParticles(seeds)) {
-            std::cerr << "[BPSNext] Could not add BPS support/branch nodes.\n";
+
+        if (creatingAnchors) {
+            if (!sandBps.initializeAnchors(seeds)) {
+                std::cerr << "[BPS] Anchor network initialization rejected.\n";
+                return false;
+            }
+        } else if (!sandBps.addBranchProbes(seeds)) {
+            std::cerr << "[BPS] Local guide branching rejected.\n";
             return false;
         }
 
-        bool registrationOk = true;
-        for (const BPSParticleSeed& seed : seeds) {
-            if (!sandBridge.registerParticleGeometry(
-                    sandParticles, seed.id, sandSupportGeometry)) {
-                registrationOk = false;
-                break;
-            }
-            sandGeometryById.emplace(seed.id, sandSupportGeometry);
-            sandSupportNodes.emplace(seed.id, SandSupportNode{
-                seed.state.position, seed.state.linearVelocity,
-                creatingAnchors ? 0.55f : 0.24f, creatingAnchors});
-        }
-        if (registrationOk) {
-            std::vector<std::uint64_t> candidates = existingIds;
-            for (std::size_t i = 0; i < newIds.size(); ++i) {
-                if (creatingAnchors && i == 0U) {
-                    candidates.push_back(newIds[i]);
-                    continue;
-                }
-                std::uint64_t nearestId = 0U;
-                float nearestDistanceSquared = std::numeric_limits<float>::max();
-                const Vec3 p = sandSupportNodes.at(newIds[i]).referencePosition;
-                for (const std::uint64_t candidateId : candidates) {
-                    const auto candidate = sandSupportNodes.find(candidateId);
-                    if (candidate == sandSupportNodes.end()) continue;
-                    const float distanceSquared =
-                        (candidate->second.referencePosition - p).lengthSquared();
-                    if (distanceSquared < nearestDistanceSquared) {
-                        nearestDistanceSquared = distanceSquared;
-                        nearestId = candidateId;
-                    }
-                }
-                if (nearestId == 0U ||
-                    !connectSandSupportBranch(nearestId, newIds[i])) {
-                    registrationOk = false;
-                    break;
-                }
-
-                // Add a second independent neighbor whenever available.
-                // This closes local loops so load can be shared across a mesh
-                // instead of propagating through a single parent-child chain.
-                std::uint64_t secondNearestId = 0U;
-                float secondNearestDistanceSquared =
-                    std::numeric_limits<float>::max();
-                for (const std::uint64_t candidateId : candidates) {
-                    if (candidateId == nearestId) continue;
-                    const auto candidate = sandSupportNodes.find(candidateId);
-                    if (candidate == sandSupportNodes.end()) continue;
-                    const float distanceSquared =
-                        (candidate->second.referencePosition - p).lengthSquared();
-                    if (distanceSquared < secondNearestDistanceSquared) {
-                        secondNearestDistanceSquared = distanceSquared;
-                        secondNearestId = candidateId;
-                    }
-                }
-                if (secondNearestId != 0U &&
-                    !connectSandSupportBranch(secondNearestId, newIds[i])) {
-                    registrationOk = false;
-                    break;
-                }
-                candidates.push_back(newIds[i]);
-            }
-        }
-        const auto rollbackNodes = [&]() {
-            for (const std::uint64_t id : newIds) {
-                (void)sandParticles.network().removeParticle(id);
-                sandSupportNodes.erase(id);
-                sandGeometryById.erase(id);
-            }
-            for (auto it = sandBranchRestLengths.begin();
-                 it != sandBranchRestLengths.end();) {
-                const bool touchesNew =
-                    std::find(newIds.begin(), newIds.end(), it->first.first) != newIds.end() ||
-                    std::find(newIds.begin(), newIds.end(), it->first.second) != newIds.end();
-                if (touchesNew) it = sandBranchRestLengths.erase(it);
-                else ++it;
-            }
-            (void)sandBridge.synchronize(sandParticles);
-        };
-        if (!registrationOk) {
-            rollbackNodes();
-            std::cerr << "[BPSNext] BPS anchor/branch topology construction failed.\n";
-            return false;
-        }
-        const BPSDemBridgeError syncError = sandBridge.synchronize(sandParticles);
-        if (syncError != BPSDemBridgeError::None) {
-            rollbackNodes();
-            std::cerr << "[BPSNext] BPS marker DEM synchronization failed; error="
-                      << static_cast<int>(syncError) << '\n';
-            return false;
-        }
-        sandSupportQuietSeconds = 0.0f;
         sandSupportDetailCooldown = 0.30f;
-        return true;
+        return sandBps.inspect().valid;
+    }
+
+    void rebaseSandAnchorReferences() {
+        // BPS probes are references for observation only. Reset their activity
+        // when a new material-stability window begins; do not move the guides
+        // to chase DEM bodies or the rendered surface.
+        sandBps.clearActivity();
     }
 
     void rebaseSandAnchorReferences() {
@@ -1010,162 +822,37 @@ public:
     }
 
     void removeSandSupportBranches() {
-        std::vector<std::uint64_t> branchIds;
-        for (const auto& [id, node] : sandSupportNodes) {
-            if (!node.isAnchor) branchIds.push_back(id);
-        }
-        for (const std::uint64_t id : branchIds) {
-            (void)sandParticles.network().removeParticle(id);
-            sandSupportNodes.erase(id);
-            sandGeometryById.erase(id);
-        }
-        for (auto it = sandBranchRestLengths.begin();
-             it != sandBranchRestLengths.end();) {
-            const bool endpointRemoved =
-                std::find(branchIds.begin(), branchIds.end(), it->first.first) != branchIds.end() ||
-                std::find(branchIds.begin(), branchIds.end(), it->first.second) != branchIds.end();
-            if (endpointRemoved) it = sandBranchRestLengths.erase(it);
-            else ++it;
-        }
-        const auto syncError = sandBridge.synchronize(sandParticles);
-        if (syncError != ::yw::physics::bpsnext::BPSDemBridgeError::None) {
-            std::cerr << "[BPSNext] Could not prune temporary BPS branches; simulation paused.\n";
-            simulationPaused = true;
+        if (sandBps.branchCount() == 0U) return;
+        if (!sandBps.pruneTemporaryBranches()) {
+            std::cerr << "[BPS] Temporary guide pruning failed.\n";
             return;
         }
-        rebaseSandAnchorReferences();
         sandCollisionRefinementActive = false;
-        sandSupportQuietSeconds = 0.0f;
         sandSupportDetailCooldown = 0.0f;
+        sandWorkingHeightField = sandCommittedHeightField;
+        sandSurfaceNeedsRebuild = true;
+        std::cout << "[BPS] Material stable | temporary guide branches pruned"
+                  << " | anchors retained=" << sandBps.anchorCount()
+                  << " | material geometry unchanged\n";
     }
 
     void updateSandSupportLifecycle(float deltaTime) {
-        if (sandSupportNodes.empty()) return;
-        const float safeDelta = std::max(deltaTime, 1.0e-4f);
+        if (sandBps.probes().empty()) return;
+        const float safeDelta = std::clamp(deltaTime, 0.0f, 0.25f);
+        if (safeDelta <= 0.0f) return;
         sandSupportDetailCooldown = std::max(
             0.0f, sandSupportDetailCooldown - safeDelta);
-        float maximumSpeed = 0.0f;
-        float maximumAcceleration = 0.0f;
-        float maximumDisplacement = 0.0f;
-        float maximumShearSpeed = 0.0f;
-        std::uint64_t fastestParticleId = 0U;
-        Vec3 fastestPosition{};
-        Vec3 fastestVelocity{};
-        for (auto& [id, node] : sandSupportNodes) {
-            const auto* body = sandBridge.findBody(id);
-            if (body == nullptr) continue;
-            const Vec3 velocity = body->motion.linearVelocity;
-            const float speed = velocity.length();
-            const float acceleration =
-                (velocity - node.lastObservedVelocity).length() / safeDelta;
-            const float displacement =
-                (body->motion.position - node.referencePosition).length();
-            node.lastObservedVelocity = velocity;
-            maximumAcceleration = std::max(maximumAcceleration, acceleration);
-            maximumDisplacement = std::max(maximumDisplacement, displacement);
-            if (speed > maximumSpeed) {
-                maximumSpeed = speed;
-                fastestParticleId = id;
-                fastestPosition = body->motion.position;
-                fastestVelocity = velocity;
-            }
-        }
-        const auto& network = sandParticles.network();
-        for (const std::uint64_t id : network.particleIds()) {
-            const auto* particle = network.findParticle(id);
-            const auto* bodyA = sandBridge.findBody(id);
-            if (particle == nullptr || bodyA == nullptr) continue;
-            for (const std::uint64_t neighborId : particle->neighborIds) {
-                if (neighborId <= id) continue;
-                const auto* bodyB = sandBridge.findBody(neighborId);
-                if (bodyB == nullptr) continue;
-                const Vec3 relative =
-                    bodyA->motion.linearVelocity - bodyB->motion.linearVelocity;
-                maximumShearSpeed = std::max(
-                    maximumShearSpeed, std::sqrt(
-                        relative.x * relative.x + relative.z * relative.z));
-            }
-        }
 
-        constexpr float stableSpeedThreshold = 0.055f;
-        constexpr float stableDurationSeconds = 3.50f;
-        if (!sandSupportMonitoringArmed) {
-            if (maximumSpeed <= stableSpeedThreshold) {
-                sandSupportQuietSeconds += safeDelta;
-            } else {
-                sandSupportQuietSeconds = 0.0f;
-            }
-            if (sandSupportQuietSeconds >= 0.85f) {
-                sandSupportMonitoringArmed = true;
-                sandSupportQuietSeconds = 0.0f;
-                rebaseSandAnchorReferences();
-            }
-            return;
-        }
-
-        const bool disturbed =
-            maximumSpeed >= 0.10f ||
-            maximumAcceleration >= 2.0f ||
-            maximumShearSpeed >= 0.10f ||
-            (maximumDisplacement >= 0.035f && maximumSpeed >= 0.035f);
-        if (disturbed) {
-            sandSurfaceNeedsRebuild = true;
-            sandSupportQuietSeconds = 0.0f;
-            const std::size_t anchorCount = static_cast<std::size_t>(
-                std::count_if(sandSupportNodes.begin(), sandSupportNodes.end(),
-                    [](const auto& item) { return item.second.isAnchor; }));
-            const std::size_t branchCount = sandSupportNodes.size() - anchorCount;
-            if (branchCount < impactSandDetailTarget &&
-                sandSupportDetailCooldown <= 0.0f &&
-                fastestParticleId != 0U) {
-                Vec3 branchAxis{fastestVelocity.x, 0.0f, fastestVelocity.z};
-                if (branchAxis.lengthSquared() <= 1.0e-8f) {
-                    branchAxis = {fastestPosition.x, 0.0f, fastestPosition.z};
-                }
-                if (branchAxis.lengthSquared() <= 1.0e-8f)
-                    branchAxis = {1.0f, 0.0f, 0.0f};
-                const std::size_t count = std::min<std::size_t>(
-                    8U, impactSandDetailTarget - branchCount);
-                if (addSandSupportNodes(fastestPosition, count, branchAxis)) {
-                    std::cout << "[BPSNext] Local BPS branching"
-                              << " | anchors=" << anchorCount
-                              << " | branches="
-                              << sandSupportNodes.size() - anchorCount
-                              << " | shear=" << maximumShearSpeed
-                              << " | acceleration=" << maximumAcceleration
-                              << '\n';
-                }
-            }
-        } else {
-            sandSupportQuietSeconds += safeDelta;
-        }
-
-        if (sandSupportQuietSeconds >= stableDurationSeconds) {
-            const bool hadTemporaryBranches =
-                sandSupportNodes.size() > maximumSandBaseParticleCount;
-            const bool collisionNeedsRefresh =
-                hadTemporaryBranches || sandCollisionRefinementActive;
-            if (hadTemporaryBranches) {
-                sandSurfaceNeedsRebuild = true;
-                rebuildSandSurface();
-                sandCommittedHeightField = sandWorkingHeightField;
-                removeSandSupportBranches();
-            }
-            rebaseSandAnchorReferences();
-            sandSupportMonitoringArmed = false;
-            sandSupportQuietSeconds = 0.0f;
-            if (collisionNeedsRefresh && !simulationPaused) {
-                sandCollisionRefinementActive = false;
-                sandWorkingHeightField = sandCommittedHeightField;
-                rebuildSandSurface();
-                sandSurfaceNeedsRebuild = false;
-                (void)updateSandSurfaceCollision();
-                std::cout << "[BPSNext] Stable again | temporary branches removed"
-                          << " | anchors retained=" << sandSupportNodes.size()
-                          << " | sand geometry preserved\n";
-            }
+        // Physical settling is decided by the material solver, not by BPS
+        // probe movement or a wall-clock timeout. BPS only waits for both the
+        // material and its own guide activity to remain stable.
+        const bool pruned = sandBps.update(
+            safeDelta, !sandGranularUnsettled);
+        if (pruned) {
+            removeSandSupportBranches();
         }
     }
+
     void rebuildSandSurface() {
         constexpr float extentX = sandSurfaceMaxX - sandSurfaceMinX;
         constexpr float extentZ = sandSurfaceMaxZ - sandSurfaceMinZ;
@@ -1189,8 +876,7 @@ public:
         // Commit ONLY the solver's material-transfer delta to the persistent
         // field. Without this, every rebuild restarted from the same committed
         // surface and the avalanche could never accumulate over time.
-        if (sandGranularFlowRemainingSeconds > 0.0f &&
-            sandGranularFlowRadius > 0.0f) {
+        if (sandGranularUnsettled && sandGranularFlowRadius > 0.0f) {
             const std::vector<float> beforeAvalanche = heights;
             const bool stillUnsettled = relaxGranularHeightField(
                 heights, sandGranularFlowCenter, sandGranularFlowRadius, 16);
@@ -1200,7 +886,8 @@ public:
                 sandCommittedHeightField[i] = std::max(
                     groundY, sandCommittedHeightField[i] + transferredHeight);
             }
-            sandGranularFlowRemainingSeconds = stillUnsettled ? 1.0f : 0.0f;
+            sandGranularUnsettled = stillUnsettled;
+            if (stillUnsettled) sandSurfaceNeedsRebuild = true;
         }
         sandWorkingHeightField = heights;
 
@@ -1458,118 +1145,67 @@ public:
     }
 
     [[nodiscard]] bool trySandImpact() {
-        using namespace ::yw::physics::bpsnext;
+        using namespace ::yw::physics::bps;
         const Vec3 direction = screenRay(
             static_cast<float>(windowWidth) * 0.5f,
             static_cast<float>(windowHeight) * 0.5f);
         Vec3 hitPoint{};
         if (!findSandSurfaceHit(camera.position, direction, hitPoint)) return false;
-        if (sandSupportNodes.empty() &&
+        if (sandBps.probes().empty() &&
             !addSandSupportNodes(
                 {0.0f, 0.0f, 0.0f},
-                initialSandSupportParticleCount, {1.0f, 0.0f, 0.0f})) return false;
+                initialSandSupportParticleCount, {1.0f, 0.0f, 0.0f})) {
+            return false;
+        }
 
-        sandSupportMonitoringArmed = true;
-        rebaseSandAnchorReferences();
+        // The material field is changed by a conservative transfer. BPS only
+        // receives the impact observation and decides where extra guides help.
         applyGranularImpactCrater(hitPoint, 1.15f);
         sandWorkingHeightField = sandCommittedHeightField;
         sandCollisionPatchCenter = hitPoint;
         sandCollisionRefinementActive = true;
         if (!updateSandSurfaceCollision()) {
             sandCollisionRefinementActive = false;
-            std::cerr << "[BPSNext] Local sand collision refinement failed.\n";
+            std::cerr << "[Sand] Local collision refinement failed.\n";
             return false;
         }
 
-        const Vec3 impactAxis{direction.x, 0.0f, direction.z};
-        const std::size_t anchorCount = static_cast<std::size_t>(
-            std::count_if(sandSupportNodes.begin(), sandSupportNodes.end(),
-                [](const auto& item) { return item.second.isAnchor; }));
-        const std::size_t branchCount = sandSupportNodes.size() - anchorCount;
-        if (branchCount < impactSandDetailTarget) {
-            const std::size_t addCount = impactSandDetailTarget - branchCount;
-            if (!addSandSupportNodes(hitPoint, addCount, impactAxis)) {
-                std::cerr << "[BPSNext] Could not allocate local BPS impact branches.\n";
+        const BPSProbeImpact observation{
+            hitPoint, 1.15f, 0.30f, 1.80f, 3U
+        };
+        if (!sandBps.observeImpact(observation)) {
+            std::cerr << "[BPS] Impact observation was rejected.\n";
+            return false;
+        }
+
+        const std::size_t branchCount = sandBps.branchCount();
+        const std::size_t branchBudget =
+            sandBps.settings().maximumActiveProbes -
+            sandBps.anchorCount();
+        if (branchCount < branchBudget && sandSupportDetailCooldown <= 0.0f) {
+            const std::size_t addCount = std::min<std::size_t>(
+                8U, branchBudget - branchCount);
+            const Vec3 impactAxis{direction.x, 0.0f, direction.z};
+            if (addCount > 0U &&
+                !addSandSupportNodes(hitPoint, addCount, impactAxis)) {
+                std::cerr << "[BPS] Local guide refinement could not be allocated.\n";
             }
         }
 
-        // Feed the network a real compressive component as well as lateral
-        // shear. The heightfield remains the sand; probes only report its local
-        // collective response and are stopped by the current surface collider.
-        const Vec3 anchorImpulse{
-            direction.x * 0.12f, -0.10f, direction.z * 0.12f};
-        float anchorWeightSum = 0.0f;
-        std::vector<std::pair<std::uint64_t, float>> anchors;
-        for (const auto& [id, node] : sandSupportNodes) {
-            if (!node.isAnchor) continue;
-            const auto* body = sandBridge.findBody(id);
-            if (body == nullptr) continue;
-            const float dx = body->motion.position.x - hitPoint.x;
-            const float dz = body->motion.position.z - hitPoint.z;
-            const float weight = std::exp(
-                -0.5f * (dx * dx + dz * dz) / 9.0f);
-            anchors.emplace_back(id, weight);
-            anchorWeightSum += weight;
-        }
-        if (anchorWeightSum > 1.0e-6f) {
-            for (const auto& [id, weight] : anchors) {
-                const auto* body = sandBridge.findBody(id);
-                if (body == nullptr) continue;
-                const Vec3 point = body->motion.position;
-                const Vec3 weightedImpulse =
-                    anchorImpulse * (weight / anchorWeightSum);
-                (void)sandBridge.applyImpulseAtPoint(id, weightedImpulse, point);
-            }
-        }
-
-        const Vec3 branchImpulse{
-            direction.x * 0.24f, -0.48f, direction.z * 0.24f};
-        std::vector<std::pair<std::uint64_t, float>> affectedBranches;
-        float branchWeightSum = 0.0f;
-        for (const auto& [id, node] : sandSupportNodes) {
-            if (node.isAnchor) continue;
-            const auto* body = sandBridge.findBody(id);
-            if (body == nullptr) continue;
-            const float dx = body->motion.position.x - hitPoint.x;
-            const float dz = body->motion.position.z - hitPoint.z;
-            const float distanceSquared = dx * dx + dz * dz;
-            if (distanceSquared > 1.65f * 1.65f) continue;
-            const float weight = std::exp(
-                -0.5f * distanceSquared / (0.72f * 0.72f));
-            affectedBranches.emplace_back(id, weight);
-            branchWeightSum += weight;
-        }
-        if (branchWeightSum > 1.0e-6f) {
-            for (const auto& [id, weight] : affectedBranches) {
-                const auto* body = sandBridge.findBody(id);
-                if (body == nullptr) continue;
-                const Vec3 radial{
-                    body->motion.position.x - hitPoint.x,
-                    0.0f,
-                    body->motion.position.z - hitPoint.z};
-                const Vec3 outward = radial.lengthSquared() > 1.0e-8f
-                    ? radial.normalized() : Vec3{};
-                const Vec3 desiredImpulse =
-                    branchImpulse * (weight / branchWeightSum) +
-                    outward * (0.18f * weight / branchWeightSum);
-                (void)sandBridge.applyImpulseAtPoint(
-                    id, desiredImpulse, body->motion.position);
-            }
-        }
-
-        sandSupportQuietSeconds = 0.0f;
-        sandSurfaceRebuildAccumulator = 0.10f;
         sandSurfaceNeedsRebuild = true;
+        sandSurfaceRebuildAccumulator = 0.10f;
         rebuildSandSurface();
         sandSurfaceNeedsRebuild = false;
         updateSandDustRenderData();
-        std::cout << "[BPSNext] Impact activated BPS locally"
-                  << " | anchors=" << anchorCount
-                  << " | local branches=" << sandSupportNodes.size() - anchorCount
-                  << " | affected probes=" << affectedBranches.size()
-                  << " | continuous sand field retained\n";
+        const auto stats = sandBps.inspect();
+        std::cout << "[BPS] Local impact observed"
+                  << " | anchors=" << stats.anchorCount
+                  << " | branches=" << stats.branchCount
+                  << " | max activity=" << stats.maximumActivity
+                  << " | material remains independently owned\n";
         return true;
     }
+
     [[nodiscard]] GameObject3D& createBoxObject(
         const std::string& name,
         Vec3 position,
@@ -1644,8 +1280,8 @@ public:
         }
 
         // Preserve the legacy SandLab scene, but source all sand state from
-        // the new convex BPSNext + DEM runtime.
-        if (!initializeBpsNextSand()) return false;
+        // the continuous material field with DEM static collision and sparse BPS guides.
+        if (!initializeSandAndBps()) return false;
         rebuildSandSurface();
         updateSandDustRenderData();
 
@@ -1701,7 +1337,7 @@ public:
                 debugTitleAccumulator = 0.0f;
                 if (bpsDebugEnabled) {
                     updateBpsDebugTitle();
-                    std::cout << "[BPS DEBUG] Enabled. Live particles and branch links are rendered in the scene; counters are shown in the window title.\n";
+                    std::cout << "[BPS DEBUG] Enabled. Non-physical guide probes and links are rendered in the scene; counters are shown in the window title.\n";
                 } else {
                     context.setWindowTitle("Your World Engine - Ground Stage");
                     std::cout << "[BPS DEBUG] Disabled.\n";
@@ -1711,9 +1347,8 @@ public:
             case KeyCode::Equals:
                 // The sandbox budget is fixed by design; keyboard input cannot
                 // raise it above the required hard limit.
-                sandMaximumActiveParticles = maximumSandParticleCount;
-                std::cout << "[BPS] Particle limit is fixed at "
-                          << maximumSandParticleCount << ".\n";
+                std::cout << "[BPS] Guide-node budget is fixed at "
+                          << sandBps.settings().maximumActiveProbes << ".\n";
                 updateBpsDebugTitle();
                 break;
             case KeyCode::Escape:
@@ -1772,52 +1407,26 @@ public:
         }
         if (simulationPaused) return;
 
-        sandPhysicsAccumulator += safeDelta;
-        std::uint32_t sandSubsteps = 0U;
-        sandGranularFlowRemainingSeconds = std::max(
-            0.0f, sandGranularFlowRemainingSeconds - safeDelta);
-        while (sandPhysicsAccumulator >= sandFixedPhysicsStep && sandSubsteps < 6U) {
-            // Diffuse momentum across linked neighbors before DEM integration.
-            applySandNetworkCollectiveResponse(sandFixedPhysicsStep);
-            const ::yw::physics::bpsnext::BPSDemBridgeStepResult step =
-                sandBridge.step(sandParticles, sandFixedPhysicsStep);
-            sandLastStepDiagnostics = step.simulation;
-            if (!step.valid) {
-                std::cerr << "[BPSNext] DEM step failed; bridge error="
-                          << static_cast<int>(step.error)
-                          << " | CCD reason="
-                          << static_cast<int>(step.simulation.ccdFailureReason)
-                          << "\n";
-                simulationPaused = true;
-                break;
-            }
-            sandPhysicsAccumulator -= sandFixedPhysicsStep;
-            ++sandSubsteps;
-        }
-        if (sandSubsteps == 6U) {
-            sandPhysicsAccumulator = std::min(
-                sandPhysicsAccumulator, sandFixedPhysicsStep);
-        }
-
         updateSandSupportLifecycle(safeDelta);
-
         sandSurfaceRebuildAccumulator += safeDelta;
         if (sandSurfaceRebuildAccumulator >= 0.10f) {
-            // Rebuild only when probes or the local avalanche actually changed
-            // the field. Keep DEM collision frozen during motion: recreating
-            // hundreds of convex terrain bodies every 100 ms caused large
-            // frame-time spikes and made probes chase a moving collider.
-            if (sandSurfaceNeedsRebuild || sandGranularFlowRemainingSeconds > 0.0f) {
+            if (sandSurfaceNeedsRebuild || sandGranularUnsettled) {
                 rebuildSandSurface();
                 sandSurfaceNeedsRebuild = false;
                 updateSandDustRenderData();
+
+                // The physical collision approximation is rebuilt from the
+                // same committed heightfield as the rendered surface. Never
+                // leave stale collider geometry after a visible deformation.
+                if (!updateSandSurfaceCollision()) {
+                    std::cerr << "[Sand] Collision surface refresh failed; pausing.\n";
+                    simulationPaused = true;
+                }
             }
             sandSurfaceRebuildAccumulator = 0.0f;
         }
 
         physicsAccumulator += safeDelta;
-
-        // Fixed-step Jolt updates prevent frame-rate-dependent contact instability.
         int substeps = 0;
         while (physicsAccumulator >= fixedPhysicsStep && substeps < 4) {
             physics.step(world, fixedPhysicsStep, 1);
@@ -1825,7 +1434,8 @@ public:
             ++substeps;
         }
         if (substeps == 4) {
-            physicsAccumulator = std::min(physicsAccumulator, fixedPhysicsStep);
+            physicsAccumulator = std::min(
+                physicsAccumulator, fixedPhysicsStep);
         }
     }
 
@@ -1838,8 +1448,8 @@ public:
         renderer.drawSandGround();
         renderer.drawSandSurface();
 
-        // F1 overlays the live BPS DEM proxies and their actual network links.
-        // These are diagnostic markers, not the visible sand mass.
+        // F1 overlays the sparse, non-physical guide network. The markers are
+        // diagnostic only: they are never DEM bodies or rendered sand grains.
         if (bpsDebugEnabled) {
             renderer::Material3D nodeMaterial;
             nodeMaterial.baseColor = {1.0f, 0.48f, 0.08f};
@@ -1848,23 +1458,21 @@ public:
             linkMaterial.baseColor = {0.08f, 0.86f, 1.0f};
             linkMaterial.roughness = 0.72f;
 
-            const auto& network = sandParticles.network();
-            for (const std::uint64_t id : network.particleIds()) {
-                const auto* particle = network.findParticle(id);
-                if (particle == nullptr) continue;
-                for (const std::uint64_t neighborId : particle->neighborIds) {
-                    if (neighborId <= id) continue;
-                    const auto* bodyA = sandBridge.findBody(id);
-                    const auto* bodyB = sandBridge.findBody(neighborId);
-                    if (bodyA == nullptr || bodyB == nullptr) continue;
-                    const Vec3 offset = bodyB->motion.position - bodyA->motion.position;
+            for (const auto& probe : sandBps.probes()) {
+                for (const auto neighborId : probe.neighborIds) {
+                    if (neighborId <= probe.id) continue;
+                    const auto* neighbor = sandBps.findProbe(neighborId);
+                    if (neighbor == nullptr) continue;
+                    const Vec3 offset = neighbor->position - probe.position;
                     const float length = offset.length();
                     if (!std::isfinite(length) || length <= 1.0e-4f) continue;
                     const Vec3 direction = offset / length;
                     Transform3D link;
-                    link.position = (bodyA->motion.position + bodyB->motion.position) * 0.5f;
+                    link.position = (probe.position + neighbor->position) * 0.5f;
                     link.rotation = {
-                        std::atan2(std::sqrt(direction.x * direction.x + direction.z * direction.z), direction.y),
+                        std::atan2(std::sqrt(
+                            direction.x * direction.x +
+                            direction.z * direction.z), direction.y),
                         std::atan2(direction.x, direction.z),
                         0.0f
                     };
@@ -1874,18 +1482,16 @@ public:
             }
 
             if (sphereMesh != 0) {
-                for (const auto& [id, node] : sandSupportNodes) {
-                    const auto* body = sandBridge.findBody(id);
-                    if (body == nullptr) continue;
+                for (const auto& probe : sandBps.probes()) {
                     Transform3D marker;
-                    marker.position = body->motion.position;
-                    const float diameter = node.isAnchor ? 0.14f : 0.09f;
+                    marker.position = probe.position;
+                    const float diameter = probe.anchor ? 0.14f : 0.09f;
                     marker.scale = {diameter, diameter, diameter};
                     renderer.drawMesh(sphereMesh, marker, nodeMaterial);
                 }
             }
         }
-        renderer.drawDustParticles();
+        renderer.drawDustParticles();        renderer.drawDustParticles();
 
         // Render ordinary world objects above the ground. The invisible collider
         // is deliberately excluded; it exists only for physical contact.
@@ -1964,7 +1570,7 @@ public:
         std::cout << "[YourWorld] Game application initialized through WorldEngine.\n";
         std::cout << "[Renderer] Vulkan via SDL GPU, SPIR-V shaders, GPU meshes and depth target.\n";
         std::cout << "[Physics] Jolt 3D rigid-body simulation initialized.\n";
-        std::cout << "[Scene] SandLab and the BPS simulation are owned by Your World.\n";
+        std::cout << "[Scene] SandLab material state, DEM collision and sparse BPS guides are owned by Your World.\n";
         return true;
     }
 };
