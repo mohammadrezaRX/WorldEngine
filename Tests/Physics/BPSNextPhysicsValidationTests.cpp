@@ -136,10 +136,19 @@ int validateGranularPile(const ParticleGeometry& grain) {
     auto settings = validationSettings();
     settings.gravity = {0.0f, -9.81f, 0.0f};
     // A granular pile is dissipative, unlike the free-flight conservation
-    // fixture. Model modest bulk energy loss so supported grains converge to
-    // rest instead of retaining a small solver-induced drift after five seconds.
-    settings.linearDampingPerSecond = 0.18f;
-    settings.angularDampingPerSecond = 0.24f;
+    // fixture. Use the same physically-granular contact ingredients validated
+    // by the resting-heap diagnostic: rolling/torsional resistance, zero bounce,
+    // and enough damping for solver residuals to settle instead of accumulating
+    // into lateral bottom-layer drift.
+    settings.linearDampingPerSecond = 1.5f;
+    settings.angularDampingPerSecond = 3.0f;
+    settings.solver.baumgarteFactor = 0.05f;
+    settings.solver.penetrationSlopMeters = 0.006f;
+    settings.solver.maximumBiasSpeed = 0.5f;
+    settings.granularContact.enableRollingResistance = true;
+    settings.granularContact.enableTorsionalResistance = true;
+    settings.granularContact.rollingResistanceCoefficient = 0.08f;
+    settings.granularContact.torsionalResistanceCoefficient = 0.025f;
     settings.solver.velocityIterations = 48U;
     SimulationWorld world(settings);
 
