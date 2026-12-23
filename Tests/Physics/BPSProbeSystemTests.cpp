@@ -124,6 +124,10 @@ int main() {
         return fail("branching adds local guide nodes without splitting material");
     }
 
+    if (system.pruneTemporaryBranches() || system.branchCount() != 4U) {
+        return fail("direct pruning cannot bypass the material-stability dwell window");
+    }
+
     const auto invalidBefore = system.inspect();
     const std::vector<BPSProbeSeed> duplicate{
         branch(5U, {0.0f, 0.0f, 0.0f})

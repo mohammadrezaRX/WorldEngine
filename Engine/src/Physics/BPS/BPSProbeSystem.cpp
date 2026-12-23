@@ -402,7 +402,11 @@ bool BPSProbeSystem::update(
 }
 
 bool BPSProbeSystem::pruneTemporaryBranches() {
-    if (!initialized_) return false;
+    // Keep the lifecycle invariant true even for direct API callers: temporary
+    // guides may be retired only after the externally observed material is
+    // stable and the BPS quiet-time window has fully elapsed.
+    if (!initialized_ ||
+        stableSeconds_ < settings_.stableDurationSeconds) return false;
     std::vector<BPSProbeNode> anchors;
     anchors.reserve(anchorCount());
     for (const BPSProbeNode& probe : probes_) {
