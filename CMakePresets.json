@@ -13,7 +13,8 @@
       "architecture": "x64",
       "binaryDir": "${sourceDir}/build/ci",
       "cacheVariables": {
-        "BUILD_TESTING": "ON"
+        "BUILD_TESTING": "ON",
+        "WORLDENGINE_BUILD_TESTS": "ON"
       }
     },
     {
@@ -23,7 +24,8 @@
       "architecture": "x64",
       "binaryDir": "${sourceDir}/Build",
       "cacheVariables": {
-        "BUILD_TESTING": "ON"
+        "BUILD_TESTING": "ON",
+        "WORLDENGINE_BUILD_TESTS": "ON"
       }
     }
   ],
