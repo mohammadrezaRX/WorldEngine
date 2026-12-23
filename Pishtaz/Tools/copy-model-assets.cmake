@@ -24,7 +24,6 @@ set(REQUIRED_MODELS
     "Environment/tent.glb"
     "Environment/tree-pine.glb"
     "Environment/tree-small.glb"
-    "Environment/road-corner-large.glb"
 )
 
 foreach(MODEL IN LISTS REQUIRED_MODELS)
