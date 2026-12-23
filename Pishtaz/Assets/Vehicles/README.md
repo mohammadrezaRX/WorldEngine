@@ -1,14 +1,47 @@
 # Vehicle model provenance
 
-The current playable car is an original low-poly sedan assembled from engine
-meshes and separate visual parts. It uses a front-wheel-drive handling preset,
-independently simulated Jolt wheels, suspension springs, anti-roll bars and
-separate longitudinal/lateral tire-slip response.
+## Current game vehicle
 
-A downloadable 1994 Peugeot 405 model was reviewed, but its creator's page says
-not to redistribute or resell the model as-is. It is therefore not copied into
-this public repository. The current sedan is a temporary 405-inspired proportion
-prototype, not a licensed or exact Peugeot 405/Pars/Pride production mesh.
+The playable car currently uses the original procedural vehicle visual with separate
+visual parts and independently simulated Jolt wheels, suspension springs, anti-roll
+bars and longitudinal/lateral tire-slip response.
 
-A production vehicle model can be added when an asset with an explicit license
-that allows repository redistribution and in-game use is approved.
+## Generic CC0 vehicle alternatives
+
+Six additional GLB vehicles are installed under
+`Assets/Imported/Models/Vehicles/GenericCC0/`:
+
+- White Car
+- Beige Sedan Car
+- Gray Station Wagon
+- Red Sedan Car
+- Yellow Sedan Car
+- Orange Sedan Car
+
+These are legitimate, redistributable CC0 1.0 generic vehicle assets. They are
+temporary visual alternatives only. They are **not** exact Peugeot 405, Samand,
+Pride, Tiba, Saina or Soren models, and the repository does not mislabel them as
+such. Source pages and license details are recorded in
+`Assets/Imported/Models/LICENSES.txt`.
+
+The Mint GLBs are static single-mesh models with embedded PBR textures. Their
+wheels are not separate animated nodes. Before using them as the final player
+vehicle, wheel geometry must be separated/rigged so the visible wheels can follow
+the game's independent wheel physics.
+
+## Exact Iranian vehicle candidates
+
+- Peugeot 405: a Sketchfab creator permits commercial in-game use but explicitly
+  prohibits redistribution/resale of the unmodified model. It is not copied into
+  this public repository.
+- Samand X7 and Tiba 2: candidates were found, but their mesh weight and/or
+  integration readiness need further work.
+- Pride 132: a candidate exists, but its license status was not sufficiently clear.
+- Saina: no correctly identified, redistributable model was verified.
+- Soren: the located paid model is marked Editorial Only and is not suitable for
+  a commercial game.
+
+The current generic CC0 models are not claimed to be accurate substitutes for
+these production cars. Exact models can replace them only after their identity,
+downloadability, commercial-use rights and repository redistribution rights are
+verified.
