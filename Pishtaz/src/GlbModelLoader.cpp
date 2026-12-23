@@ -22,8 +22,8 @@ struct CgltfDeleter final {
 
 using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
-[[nodiscard]] bool decodeMeshoptViews(cgltf_data& data, std::string& error) {
-    std::vector<std::vector<std::uint8_t>> decoded;
+[[nodiscard]] bool decodeMeshoptViews(cgltf_data& data,
+    std::vector<std::vector<std::uint8_t>>& decoded, std::string& error) {
     decoded.reserve(data.buffer_views_count);
 
     for (cgltf_size i = 0; i < data.buffer_views_count; ++i) {
@@ -267,7 +267,9 @@ bool loadGlbModel(
         return false;
     }
 
-    if (!decodeMeshoptViews(*data, error)) return false;
+    // Keep decoded meshopt buffers alive until all accessors have been expanded.
+    std::vector<std::vector<std::uint8_t>> decodedMeshoptBuffers;
+    if (!decodeMeshoptViews(*data, decodedMeshoptBuffers, error)) return false;
 
     bool foundSceneNode = false;
     if (data->scene != nullptr) {
