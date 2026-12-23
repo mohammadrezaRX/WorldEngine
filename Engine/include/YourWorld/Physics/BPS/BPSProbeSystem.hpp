@@ -50,6 +50,7 @@ struct BPSProbeNode final {
     float normalImpulseNs = 0.0f;
     float tangentialImpulseNs = 0.0f;
     Vec3 motionSignal{};
+    Vec3 pendingDisplacement{};
     std::uint32_t contactCount = 0U;
     std::vector<ProbeId> neighborIds;
 };

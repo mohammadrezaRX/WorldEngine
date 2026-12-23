@@ -146,6 +146,23 @@ int main() {
         return fail("meaningful guide displacement restarts the stability lifecycle");
     }
 
+    BPSProbeSystem slowMotionSystem(settings);
+    if (!slowMotionSystem.initializeAnchors(anchors)) {
+        return fail("slow-motion fixture initializes anchors");
+    }
+    for (int step = 1; step <= 3; ++step) {
+        const float y = 0.001f * static_cast<float>(step);
+        if (!slowMotionSystem.updateProbePosition(
+                1U, {-1.0f, y, 0.0f})) {
+            return fail("small material displacement samples are accepted");
+        }
+    }
+    if (slowMotionSystem.inspect().state != ProbeLifecycleState::Activated ||
+        slowMotionSystem.findProbe(1U)->activity <=
+            settings.stableActivityThreshold) {
+        return fail("slow cumulative material motion eventually activates a BPS guide");
+    }
+
     const BPSProbeImpact impact{
         {0.0f, 0.0f, 0.0f}, 1.0f, 0.25f, 0.65f, 3U,
         {1.0f, 0.0f, 0.0f}

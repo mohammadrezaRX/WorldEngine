@@ -327,16 +327,21 @@ bool BPSProbeSystem::updateObservedPositions(
         if (distance <= 1.0e-6f) continue;
 
         probe.position = update.observedMaterialPosition;
+        probe.pendingDisplacement += displacement;
+        const float accumulatedDistance = probe.pendingDisplacement.length();
+        if (!std::isfinite(accumulatedDistance)) return false;
         const float displacementActivity = saturate(
-            distance / settings_.displacementForFullActivityMeters);
+            accumulatedDistance / settings_.displacementForFullActivityMeters);
         if (displacementActivity > settings_.stableActivityThreshold) {
             probe.activity = std::max(probe.activity, displacementActivity);
-            probe.motionSignal = displacement.normalized() * probe.activity;
+            probe.motionSignal =
+                probe.pendingDisplacement.normalized() * probe.activity;
+            probe.pendingDisplacement = {};
             meaningfulMotion = true;
         }
         // Sub-threshold position drift still tracks the material surface and
-        // rebuilds graph distances, but it does not restart the stability
-        // dwell window or activate the network by numerical noise.
+        // accumulates its net displacement. Slow motion therefore eventually
+        // activates the guide once the cumulative movement crosses the threshold.
         changed = true;
     }
 
@@ -518,6 +523,7 @@ bool BPSProbeSystem::pruneTemporaryBranches() {
             retained.normalImpulseNs = 0.0f;
             retained.tangentialImpulseNs = 0.0f;
             retained.motionSignal = {};
+            retained.pendingDisplacement = {};
             retained.contactCount = 0U;
             anchors.push_back(std::move(retained));
         }
@@ -539,6 +545,7 @@ void BPSProbeSystem::clearActivity() noexcept {
         probe.normalImpulseNs = 0.0f;
         probe.tangentialImpulseNs = 0.0f;
         probe.motionSignal = {};
+        probe.pendingDisplacement = {};
         probe.contactCount = 0U;
     }
     stableSeconds_ = 0.0f;
@@ -642,6 +649,7 @@ BPSProbeStats BPSProbeSystem::inspect() const noexcept {
             probe.activity < 0.0f || probe.activity > 1.0f ||
             !finite(probe.motionSignal) ||
             probe.motionSignal.lengthSquared() > 1.00001f ||
+            !finite(probe.pendingDisplacement) ||
             !std::isfinite(probe.normalImpulseNs) ||
             probe.normalImpulseNs < 0.0f ||
             !std::isfinite(probe.tangentialImpulseNs) ||
