@@ -13,6 +13,18 @@ set(REQUIRED_MODELS
     "Environment/billboard-low.glb"
     "Environment/grand-stand.glb"
     "Environment/pits-garage.glb"
+    "Environment/banner-tower-green.glb"
+    "Environment/banner-tower-red.glb"
+    "Environment/barrier-wall.glb"
+    "Environment/fence-straight.glb"
+    "Environment/grand-stand-awning.glb"
+    "Environment/grand-stand-covered.glb"
+    "Environment/pits-office-roof.glb"
+    "Environment/tent-long.glb"
+    "Environment/tent.glb"
+    "Environment/tree-pine.glb"
+    "Environment/tree-small.glb"
+    "Environment/road-corner-large.glb"
 )
 
 foreach(MODEL IN LISTS REQUIRED_MODELS)
