@@ -52,7 +52,7 @@ private:
         yw::renderer::Renderer3D& renderer,
         const Part& part,
         const yw::Vec3& position,
-        float yaw) const noexcept;
+        const yw::Vec3& rotation) const noexcept;
     void resetCar() noexcept;
     [[nodiscard]] bool createPhysicsScene() noexcept;
 
@@ -72,6 +72,7 @@ private:
     std::vector<yw::Transform3D> barriers_;
 
     yw::Vec3 carPosition_{0.0f, 0.74f, 0.0f};
+    yw::Vec3 carRotation_{};
     float carYaw_ = 0.0f;
     float speedMetersPerSecond_ = 0.0f;
     float steering_ = 0.0f;
