@@ -53,6 +53,9 @@ public:
     [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
     [[nodiscard]] TextureHandle createWorldTexture(const std::string& path,
         std::uint32_t maxDimension = 1024);
+    [[nodiscard]] TextureHandle createWorldTextureFromMemory(
+        const std::uint8_t* encodedBytes, std::size_t encodedSize,
+        std::uint32_t maxDimension = 1024);
     void destroyUiTexture(TextureHandle handle) noexcept;
     void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f}) noexcept;
