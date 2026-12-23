@@ -97,112 +97,6 @@ bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures) noexcept {
         textures.roughness != 0;
 }
 
-yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
-    using yw::renderer::Mesh3D;
-    using yw::renderer::MeshVertex3D;
-    Mesh3D mesh;
-    segments = std::clamp(segments, 12, 64);
-    mesh.vertices.reserve(static_cast<std::size_t>((segments + 1) * 4 + 2));
-    mesh.indices.reserve(static_cast<std::size_t>(segments * 12));
-
-    // The wheel axle is local X. The tyre remains a separate, rotatable mesh.
-    for (int i = 0; i <= segments; ++i) {
-        const float angle = 2.0f * kPi * static_cast<float>(i) /
-            static_cast<float>(segments);
-        const float y = 0.5f * std::cos(angle);
-        const float z = 0.5f * std::sin(angle);
-        const yw::Vec3 normal{0.0f, std::cos(angle), std::sin(angle)};
-        mesh.vertices.push_back({{-0.5f, y, z}, normal, {
-            static_cast<float>(i) / static_cast<float>(segments), 0.0f}});
-        mesh.vertices.push_back({{0.5f, y, z}, normal, {
-            static_cast<float>(i) / static_cast<float>(segments), 1.0f}});
-    }
-
-    for (int i = 0; i < segments; ++i) {
-        const std::uint32_t left = static_cast<std::uint32_t>(i * 2);
-        const std::uint32_t right = left + 1U;
-        const std::uint32_t nextLeft = left + 2U;
-        const std::uint32_t nextRight = left + 3U;
-        // Keep the side faces counter-clockwise when viewed from outside.
-        mesh.indices.insert(mesh.indices.end(), {
-            left, nextLeft, nextRight, left, nextRight, right
-        });
-    }
-
-    const std::uint32_t leftCenter = static_cast<std::uint32_t>(mesh.vertices.size());
-    mesh.vertices.push_back({{-0.5f, 0.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}});
-    const std::uint32_t rightCenter = static_cast<std::uint32_t>(mesh.vertices.size());
-    mesh.vertices.push_back({{0.5f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {0.5f, 0.5f}});
-    const std::uint32_t leftRing = static_cast<std::uint32_t>(mesh.vertices.size());
-
-    for (int i = 0; i < segments; ++i) {
-        const float angle = 2.0f * kPi * static_cast<float>(i) /
-            static_cast<float>(segments);
-        const float y = 0.5f * std::cos(angle);
-        const float z = 0.5f * std::sin(angle);
-        mesh.vertices.push_back({{-0.5f, y, z}, {-1.0f, 0.0f, 0.0f}, {0.5f + y, 0.5f + z}});
-        mesh.vertices.push_back({{0.5f, y, z}, {1.0f, 0.0f, 0.0f}, {0.5f + y, 0.5f + z}});
-    }
-
-    for (int i = 0; i < segments; ++i) {
-        const std::uint32_t current = leftRing + static_cast<std::uint32_t>(i * 2);
-        const std::uint32_t next = leftRing + static_cast<std::uint32_t>(((i + 1) % segments) * 2);
-        mesh.indices.insert(mesh.indices.end(), {
-            leftCenter, next, current,
-            rightCenter, current + 1U, next + 1U
-        });
-    }
-    return mesh;
-}
-
-
-yw::renderer::Mesh3D makeSuspensionSpringMesh(int turns = 7, int segmentsPerTurn = 12) {
-    using yw::renderer::Mesh3D;
-    Mesh3D mesh;
-    turns = std::clamp(turns, 3, 12);
-    segmentsPerTurn = std::clamp(segmentsPerTurn, 6, 24);
-    constexpr float coilRadius = 0.075f;
-    constexpr float tubeRadius = 0.018f;
-    const int longitudinalSegments = turns * segmentsPerTurn;
-    mesh.vertices.reserve(static_cast<std::size_t>((longitudinalSegments + 1) * 8));
-    mesh.indices.reserve(static_cast<std::size_t>(longitudinalSegments * 8 * 6));
-
-    for (int i = 0; i <= longitudinalSegments; ++i) {
-        const float u = static_cast<float>(i) / static_cast<float>(longitudinalSegments);
-        const float angle = u * static_cast<float>(turns) * 2.0f * kPi;
-        const yw::Vec3 radial{std::cos(angle), 0.0f, std::sin(angle)};
-        const yw::Vec3 tangent{
-            -coilRadius * std::sin(angle),
-            1.0f / (static_cast<float>(turns) * 2.0f * kPi),
-            coilRadius * std::cos(angle)};
-        const yw::Vec3 binormal = yw::cross(tangent, radial).normalized();
-        const yw::Vec3 center{
-            coilRadius * std::cos(angle),
-            u - 0.5f,
-            coilRadius * std::sin(angle)};
-        for (int j = 0; j < 8; ++j) {
-            const float ringAngle = static_cast<float>(j) * (2.0f * kPi / 8.0f);
-            const yw::Vec3 normal =
-                radial * std::cos(ringAngle) + binormal * std::sin(ringAngle);
-            mesh.vertices.push_back({
-                center + normal * tubeRadius,
-                normal,
-                {u, static_cast<float>(j) / 8.0f}});
-        }
-    }
-
-    for (int i = 0; i < longitudinalSegments; ++i) {
-        for (int j = 0; j < 8; ++j) {
-            const std::uint32_t a = static_cast<std::uint32_t>(i * 8 + j);
-            const std::uint32_t b = static_cast<std::uint32_t>(i * 8 + (j + 1) % 8);
-            const std::uint32_t c = a + 8U;
-            const std::uint32_t d = b + 8U;
-            mesh.indices.insert(mesh.indices.end(), {a, c, d, a, d, b});
-        }
-    }
-    return mesh;
-}
-
 yw::renderer::Mesh3D makeHudPanelMesh() {
     using yw::renderer::Mesh3D;
     using yw::renderer::MeshVertex3D;
@@ -255,13 +149,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
     sidewalkSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(1.6f, 354.0f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
-    wheelMesh_ = renderer.createMesh(makeWheelMesh());
-    suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
     sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(16, 10));
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
+        arrowMesh_ == 0 || sphereMesh_ == 0) {
         return false;
     }
 
@@ -923,8 +815,8 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     for (const WorldModelInstance& instance : worldModelInstances_) {
         if (instance.baseColorTexture != 0) {
             yw::renderer::PbrTextureSet3D textures{
-                instance.baseColorTexture, carPaintTextures_.normal,
-                carPaintTextures_.roughness, 0};
+                instance.baseColorTexture, sidewalkTextures_.normal,
+                sidewalkTextures_.roughness, 0};
             renderer.drawPbrTexturedMesh(instance.mesh, instance.transform,
                 instance.material, textures);
         } else {
@@ -943,7 +835,15 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
                     static_cast<std::size_t>(part.wheelIndex), wheelState)) continue;
             yw::Transform3D wheelTransform = wheelState.transform;
             wheelTransform.scale = {2.35f, 2.35f, 2.35f};
-            renderer.drawMesh(part.mesh, wheelTransform, part.material);
+            if (part.baseColorTexture != 0) {
+                yw::renderer::PbrTextureSet3D textures{
+                    part.baseColorTexture, carPaintTextures_.normal,
+                    carPaintTextures_.roughness, 0};
+                renderer.drawPbrTexturedMesh(part.mesh, wheelTransform,
+                    part.material, textures);
+            } else {
+                renderer.drawMesh(part.mesh, wheelTransform, part.material);
+            }
         } else if (part.baseColorTexture != 0) {
             yw::renderer::PbrTextureSet3D textures{
                 part.baseColorTexture, carPaintTextures_.normal,
