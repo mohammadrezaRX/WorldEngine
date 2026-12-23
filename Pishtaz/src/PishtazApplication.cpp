@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <string>
 
 namespace pishtaz {
@@ -366,7 +367,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 part.wheelIndex = frontAxle
                     ? (leftSide ? 0 : 1)
                     : (leftSide ? 2 : 3);
-                for (auto& vertex : mesh.vertices) vertex.position -= center;
+                for (auto& vertex : mesh.vertices) vertex.position = vertex.position - center;
                 ++dynamicWheelParts;
             }
 
