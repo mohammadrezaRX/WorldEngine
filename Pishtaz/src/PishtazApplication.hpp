@@ -116,7 +116,6 @@ private:
     std::vector<RuntimeModelPart> tentModelParts_;
     std::vector<RuntimeModelPart> treePineModelParts_;
     std::vector<RuntimeModelPart> treeSmallModelParts_;
-    std::vector<RuntimeModelPart> roadCornerModelParts_;
     std::vector<WorldModelInstance> worldModelInstances_;
     std::vector<yw::renderer::TextureHandle> importedTextures_;
 
