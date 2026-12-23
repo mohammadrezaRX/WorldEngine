@@ -23,6 +23,15 @@ public:
 
     [[nodiscard]] bool createBody(const GameObject3D& object);
     [[nodiscard]] bool removeBody(ObjectId3D objectId) noexcept;
+
+    // Runtime controls for dynamic bodies (e.g. vehicle drivetrain and steering).
+    [[nodiscard]] bool setPositionAndRotation(
+        ObjectId3D objectId, Vec3 position, Vec3 rotation,
+        bool activate = true) noexcept;
+    [[nodiscard]] bool setLinearVelocity(ObjectId3D objectId, Vec3 velocity) noexcept;
+    [[nodiscard]] bool setAngularVelocity(ObjectId3D objectId, Vec3 velocity) noexcept;
+    [[nodiscard]] bool addForce(ObjectId3D objectId, Vec3 force) noexcept;
+    [[nodiscard]] bool addTorque(ObjectId3D objectId, Vec3 torque) noexcept;
     void removeAllBodies() noexcept;
 
     void setGravity(Vec3 gravity) noexcept;
