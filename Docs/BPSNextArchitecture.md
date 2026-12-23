@@ -1,12 +1,24 @@
 # BPSNext — physics core and SandLab integration
 
-Status: The 20 BPSNext physics-core systems remain implemented and Release-tested. The production `YourWorldSandbox` runtime now uses the **unified aggregate model** below: the sand is one persistent continuous geometry, while BPS DEM particles are temporary, invisible support markers. The low-level grain-population, split and pair-merge modules remain available for independent experiments/tests, but they no longer define the live SandLab mound.
+Status: **Updated 2026-12-23.** The current `YourWorld` runtime separates the physical material representation from the BPS guide network. The live game uses `yw::physics::bps::BPSProbeSystem` for sparse, non-physical guide nodes; those nodes have no mass, volume, collision geometry or DEM bodies. The low-level BPSNext grain population and DEM simulation remain available as physical simulation modules, but the live continuous-heightfield SandLab does not yet run a discrete grain population.
 
-## Separation rule
+## Current separation rule — 2026-12-23
 
-The legacy `yw::physics::bps::BPSWorld` remains the frozen comparison baseline. The active SandLab uses modules under `yw::physics::bpsnext`: `BPSParticleSystem` owns the hidden support network and lineage, while `BPSDemBridge` advances the temporary DEM markers. `Engine/src/Core/Engine.cpp` is the runtime orchestration point. The renderer receives one continuous sand surface; it never draws internal BPS markers as pebbles. The committed surface survives after all temporary markers are retired. Dust rendering remains empty until a mass-transfer implementation exists.
+- `BPSProbeSystem` owns only guide IDs, observed positions, activity, influence radii and symmetric neighbor links.
+- `BPSProbeSystem` receives impact and material-displacement observations. It computes normalized, distance-weighted neighborhood activity; links are not springs, rigid rods or position-restoring constraints.
+- Branching adds local guide nodes only. It never splits physical geometry or creates material.
+- The material field and rendered continuous surface are independently owned by YourWorld. Surface deformation is applied through conservative material redistribution and the local angle-of-repose solver.
+- `BPSDemBridge` in the current scene owns static arena and surface collision bodies only. It does not step BPS guides as dynamic DEM proxies.
+- Surface collision patches are rebuilt from the same material field used by the renderer after deformation, so the collision approximation is not intentionally left frozen while the visible surface changes.
+- Temporary guide branches are pruned only after the material solver reports stability and guide activity remains below its threshold for the configured dwell interval. Base anchors and material geometry remain.
 
-## Active sand aggregate runtime — 2026-12-08
+**Important scope note:** the live SandLab currently uses a persistent continuous heightfield plus conservative local redistribution. The standalone `BPSNext::SimulationWorld` and `BPSGrainPopulationGenerator` provide discrete-grain DEM building blocks, but they are not yet integrated as the active material solver in this scene. This implementation therefore fixes BPS ownership and lifecycle; it does not claim that the current live mound is already a fully coupled grain-level DEM simulation.
+
+## Historical separation rule (superseded 2026-12-23)
+
+The earlier runtime used `BPSParticleSystem` as a hidden support network and `BPSDemBridge` to advance temporary DEM marker bodies. That arrangement is retained below as historical context only; it is not the current YourWorld BPS architecture.
+
+## Historical active sand aggregate runtime — 2026-12-08 (superseded 2026-12-23)
 
 **The sand itself is not a DEM particle population.** It is a single continuous heightfield mesh with a persistent committed shape. Hidden BPS particles are auxiliary DEM markers used to describe local motion and support the aggregate's branch structure. Their virtual mass and collision volume are solver parameters only; they are not added to the bulk sand mass and are never rendered.
 
@@ -19,7 +31,7 @@ The legacy `yw::physics::bps::BPSWorld` remains the frozen comparison baseline. 
 
 The runtime intentionally does **not** call `BPSBranchingEngine` to split one marker's convex mesh into two visible sand pieces, and it does not use `BPSMergingEngine` to merge adjacent sand grains. In this model, a branch is a connection in the hidden support graph, not an instruction to create another piece of visible sand.
 
-### Current runtime collision and force model — 2026-12-08
+### Historical runtime collision and force model — 2026-12-08
 
 The continuous render heightfield is now coupled to DEM through a bounded set of static convex triangular-prism patches. A 16×16 collision tessellation samples the current 128×128 working heightfield; each active cell is split into two closed convex prisms whose top triangles follow the sampled surface. New patches are registered before the previous set is retired, and the collision set is refreshed alongside the surface deformation. This gives DEM markers a real convex-contact surface rather than a render-only mesh.
 
