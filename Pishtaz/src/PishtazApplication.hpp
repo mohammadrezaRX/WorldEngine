@@ -49,7 +49,7 @@ private:
         yw::renderer::MeshHandle mesh = 0;
         yw::renderer::Material3D material{};
         yw::renderer::TextureHandle baseColorTexture = 0;
-        yw::Vec3 wheelLocalCenter{};
+        yw::Vec3 wheelLocalOffset{};
         std::int32_t wheelIndex = -1;
         bool paintedBody = false;
     };
