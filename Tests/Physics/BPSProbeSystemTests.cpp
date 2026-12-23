@@ -131,13 +131,11 @@ int main() {
     if (!system.observeImpact({
             {10.0f, 0.0f, 10.0f}, 1.0f, 0.2f, 0.7f, 3U,
             {0.0f, 1.0f, 0.0f}
-        }) ||
-        !system.update(0.1f, false)) {
-        // update() returns false while material is unstable; this is expected.
-        if (system.inspect().state == ProbeLifecycleState::Dormant) {
-            return fail("distant branch impact is observed");
-        }
+        })) {
+        return fail("distant branch impact is observed");
     }
+    // update() returns false while material is unstable; that is expected.
+    (void)system.update(0.1f, false);
     const BPSProbeNode* remoteBranch = system.findProbe(5U);
     const BPSProbeNode* distantAnchor = system.findProbe(1U);
     if (remoteBranch == nullptr || distantAnchor == nullptr ||

@@ -437,12 +437,18 @@ bool BPSProbeSystem::update(
         const Vec3 neighborMotionAverage = totalWeight > 0.0
             ? weightedNeighborMotion / static_cast<float>(totalWeight)
             : probe.motionSignal;
+        // The total spatial weight controls the effective neighbor blend.
+        // Long inter-component bridge links preserve graph connectivity but
+        // must not spread a local impact across the whole mound in one step.
+        const float effectiveNeighborInfluence =
+            settings_.neighborInfluence *
+            saturate(static_cast<float>(totalWeight));
         const Vec3 normalizedMotionResponse =
-            probe.motionSignal * (1.0f - settings_.neighborInfluence) +
-            neighborMotionAverage * settings_.neighborInfluence;
+            probe.motionSignal * (1.0f - effectiveNeighborInfluence) +
+            neighborMotionAverage * effectiveNeighborInfluence;
         const float normalizedResponse =
-            probe.activity * (1.0f - settings_.neighborInfluence) +
-            neighborAverage * settings_.neighborInfluence;
+            probe.activity * (1.0f - effectiveNeighborInfluence) +
+            neighborAverage * effectiveNeighborInfluence;
         nextActivity[i] = saturate(normalizedResponse * decay);
         nextMotion[i] = normalizedMotionResponse * decay;
         maximumNextActivity = std::max(
