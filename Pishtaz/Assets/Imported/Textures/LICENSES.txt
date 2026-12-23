@@ -1,0 +1,4 @@
+Imported from ambientCG, licensed CC0 1.0 Universal:
+- Asphalt 033: https://ambientcg.com/view?id=Asphalt033
+- Road Lines 033 A: https://ambientcg.com/view?id=RoadLines033A
+Resolution: 1K JPG. Source archives are downloaded by the Pishtaz asset workflow.
