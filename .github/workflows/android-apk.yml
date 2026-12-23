@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 jobs:
-  assemble-debug-apk:
+  assemble-release-apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -58,16 +58,16 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y glslc
 
-      - name: Build debug APK
+      - name: Build optimized release APK
         working-directory: Pishtaz/Android
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleDebug
+          ./gradlew --no-daemon --stacktrace clean assembleRelease
 
-      - name: Upload debug APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: pishtaz-arm64-debug-apk
-          path: Pishtaz/Android/app/build/outputs/apk/debug/app-debug.apk
+          name: pishtaz-arm64-release-apk
+          path: Pishtaz/Android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
