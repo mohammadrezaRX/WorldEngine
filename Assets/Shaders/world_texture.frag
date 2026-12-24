@@ -26,14 +26,21 @@ const float PI = 3.14159265359;
 mat3 cotangentFrame(vec3 N, vec3 P, vec2 texcoord) {
     vec3 dp1 = dFdx(P), dp2 = dFdy(P);
     vec2 duv1 = dFdx(texcoord), duv2 = dFdy(texcoord);
-    vec3 T = dp1 * duv2.y - dp2 * duv1.y;
-    vec3 B = -dp1 * duv2.x + dp2 * duv1.x;
-    float invMax = inversesqrt(max(max(dot(T,T), dot(B,B)), 1.0e-8));
-    T = normalize(T * invMax);
-    B = normalize(B * invMax);
-    // Keep the frame right-handed so tangent-space normal maps use a
-    // consistent green-channel direction on both road and imported meshes.
-    if (dot(cross(T, B), N) < 0.0) B = -B;
+    float determinant = duv1.x * duv2.y - duv1.y * duv2.x;
+    if (abs(determinant) < 1.0e-8) {
+        vec3 helper = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0) :
+            vec3(1.0, 0.0, 0.0);
+        vec3 T = normalize(cross(helper, N));
+        vec3 B = normalize(cross(N, T));
+        return mat3(T, B, N);
+    }
+
+    // Divide by the signed UV determinant. This preserves mirrored UV
+    // islands instead of forcing every tangent frame to one handedness.
+    vec3 T = (dp1 * duv2.y - dp2 * duv1.y) / determinant;
+    vec3 B = (-dp1 * duv2.x + dp2 * duv1.x) / determinant;
+    T = normalize(T - N * dot(N, T));
+    B = normalize(B - N * dot(N, B) - T * dot(T, B));
     return mat3(T, B, N);
 }
 

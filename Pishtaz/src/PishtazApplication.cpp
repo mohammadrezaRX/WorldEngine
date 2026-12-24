@@ -255,7 +255,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
-    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
+    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(12.0f, 390.0f));
     groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
     sidewalkSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(1.6f, 354.0f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
