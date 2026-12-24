@@ -257,10 +257,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
-    sphereMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeUvSphere(16, 10));
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0 || sphereMesh_ == 0) {
+        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) {
         return false;
     }
 
@@ -280,12 +279,40 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
-    buildingTextures_ = loadPbrTextureSet(renderer, "Plaster001", 512, false);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
 
+    const auto normalizeVehicleGeometry = [](std::vector<ImportedGlbPrimitive>& primitives) {
+        yw::Vec3 minimum{1.0e9f, 1.0e9f, 1.0e9f};
+        yw::Vec3 maximum{-1.0e9f, -1.0e9f, -1.0e9f};
+        bool foundVertex = false;
+        for (const ImportedGlbPrimitive& primitive : primitives) {
+            for (const auto& vertex : primitive.mesh.vertices) {
+                minimum.x = std::min(minimum.x, vertex.position.x);
+                minimum.y = std::min(minimum.y, vertex.position.y);
+                minimum.z = std::min(minimum.z, vertex.position.z);
+                maximum.x = std::max(maximum.x, vertex.position.x);
+                maximum.y = std::max(maximum.y, vertex.position.y);
+                maximum.z = std::max(maximum.z, vertex.position.z);
+                foundVertex = true;
+            }
+        }
+        if (!foundVertex) return;
+        const yw::Vec3 extent = maximum - minimum;
+        const float fitScale = std::min({
+            1.82f / std::max(extent.x, 0.001f),
+            1.48f / std::max(extent.y, 0.001f),
+            4.30f / std::max(extent.z, 0.001f)
+        });
+        const yw::Vec3 center = (minimum + maximum) * 0.5f;
+        for (ImportedGlbPrimitive& primitive : primitives) {
+            for (auto& vertex : primitive.mesh.vertices)
+                vertex.position = (vertex.position - center) * fitScale;
+        }
+    };
+
     const auto importModel = [&](const std::string& relativePath,
-        std::vector<RuntimeModelPart>& destination) {
+        std::vector<RuntimeModelPart>& destination, bool vehicleModel = false) {
         std::vector<ImportedGlbPrimitive> imported;
         std::string error;
         if (!loadGlbModel(modelAssetPath(relativePath), imported, error)) {
@@ -293,6 +320,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                       << "): " << error << '\n';
             return false;
         }
+        if (vehicleModel) normalizeVehicleGeometry(imported);
         for (const ImportedGlbPrimitive& primitive : imported) {
             const auto handle = renderer.createMesh(primitive.mesh);
             if (handle == 0) {
@@ -306,11 +334,14 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             RuntimeModelPart part;
             part.mesh = handle;
             part.material = primitive.material;
-            part.paintedBody = primitive.material.baseColor.x > 0.45f &&
-                primitive.material.baseColor.y < 0.38f &&
-                primitive.material.baseColor.z < 0.38f &&
+            const float brightest = std::max({
+                primitive.material.baseColor.x,
+                primitive.material.baseColor.y,
+                primitive.material.baseColor.z
+            });
+            part.paintedBody = vehicleModel && brightest > 0.34f &&
                 primitive.material.roughness > 0.18f &&
-                primitive.material.metallic < 0.65f;
+                primitive.material.metallic < 0.70f;
             destination.push_back(part);
         }
         std::cout << "[Pishtaz] Imported " << destination.size()
@@ -318,7 +349,25 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return !destination.empty();
     };
 
-    (void)importModel("Vehicles/race-car-red.glb", vehicleModelParts_);
+    // The player now uses a real CC0 sedan mesh, with the race-kit mesh as
+    // a real-model fallback. The old box-built vehicle is no longer rendered.
+    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true) &&
+        !importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true)) {
+        std::cerr << "[Pishtaz] No supported player vehicle model was imported.\n";
+        return false;
+    }
+
+    const std::array<std::string, 5> parkedVehiclePaths{{
+        "Vehicles/GenericCC0/white-sedan.glb",
+        "Vehicles/GenericCC0/gray-station-wagon.glb",
+        "Vehicles/GenericCC0/red-sedan.glb",
+        "Vehicles/GenericCC0/yellow-sedan.glb",
+        "Vehicles/GenericCC0/orange-sedan.glb"
+    }};
+    parkedVehicleModelParts_.resize(parkedVehiclePaths.size());
+    for (std::size_t i = 0; i < parkedVehiclePaths.size(); ++i)
+        (void)importModel(parkedVehiclePaths[i], parkedVehicleModelParts_[i], true);
+
     (void)importModel("Environment/tree-large.glb", treeModelParts_);
     (void)importModel("Environment/light-post-modern.glb", lightPostModelParts_);
     (void)importModel("Environment/billboard-low.glb", billboardModelParts_);
@@ -327,80 +376,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
-              << ", buildings=" << hasPbrTextureSet(buildingTextures_)
               << ", sidewalks=" << hasPbrTextureSet(sidewalkTextures_) << '\n';
 
-    const auto bodyPaint = material({0.72f, 0.045f, 0.028f}, 0.28f, 0.32f);
-    const auto glass = material({0.018f, 0.085f, 0.13f}, 0.18f, 0.32f);
-    const auto trim = material({0.055f, 0.060f, 0.065f}, 0.72f, 0.12f);
-    const auto chrome = material({0.58f, 0.62f, 0.66f}, 0.24f, 0.78f);
-    carParts_ = {
-        // Original low-poly Iranian-family-sedan silhouette, not a copied production mesh.
-        {{0.0f, 0.0f, 0.0f}, {1.72f, 0.56f, 4.30f}, bodyPaint},
-        {{0.0f, 0.56f, -0.12f}, {1.46f, 0.72f, 2.12f}, glass},
-        {{0.0f, 1.00f, -0.12f}, {1.32f, 0.10f, 1.48f}, bodyPaint},
-        {{0.0f, 0.30f, 1.44f}, {1.64f, 0.18f, 1.08f}, bodyPaint},
-        {{0.0f, 0.28f, -1.62f}, {1.62f, 0.20f, 0.84f}, bodyPaint},
-        {{0.0f, -0.20f, 2.16f}, {1.78f, 0.18f, 0.18f}, trim},
-        {{0.0f, -0.20f, -2.16f}, {1.78f, 0.18f, 0.18f}, trim},
-        {{0.0f, 0.10f, 2.19f}, {0.70f, 0.15f, 0.055f}, trim},
-        {{0.0f, 0.11f, 2.225f}, {0.46f, 0.045f, 0.018f}, chrome},
-        {{-0.56f, 0.31f, 2.19f}, {0.34f, 0.17f, 0.065f}, material({0.92f, 0.88f, 0.72f}, 0.18f)},
-        {{0.56f, 0.31f, 2.19f}, {0.34f, 0.17f, 0.065f}, material({0.92f, 0.88f, 0.72f}, 0.18f)},
-        {{-0.58f, 0.25f, -2.19f}, {0.28f, 0.19f, 0.06f}, material({0.70f, 0.035f, 0.025f}, 0.25f)},
-        {{0.58f, 0.25f, -2.19f}, {0.28f, 0.19f, 0.06f}, material({0.70f, 0.035f, 0.025f}, 0.25f)},
-        {{-0.88f, 0.48f, 0.62f}, {0.16f, 0.12f, 0.20f}, trim},
-        {{0.88f, 0.48f, 0.62f}, {0.16f, 0.12f, 0.20f}, trim},
-        {{-0.88f, 0.12f, 0.10f}, {0.035f, 0.045f, 0.18f}, chrome},
-        {{0.88f, 0.12f, 0.10f}, {0.035f, 0.045f, 0.18f}, chrome},
-        {{-0.87f, 0.10f, -0.78f}, {0.035f, 0.045f, 0.18f}, chrome},
-        {{0.87f, 0.10f, -0.78f}, {0.035f, 0.045f, 0.18f}, chrome},
-        {{-0.74f, 0.60f, 0.48f}, {0.035f, 0.38f, 0.92f}, glass},
-        {{0.74f, 0.60f, 0.48f}, {0.035f, 0.38f, 0.92f}, glass},
-        {{-0.74f, 0.60f, -0.62f}, {0.035f, 0.38f, 0.72f}, glass},
-        {{0.74f, 0.60f, -0.62f}, {0.035f, 0.38f, 0.72f}, glass},
-        {{-0.72f, -0.16f, 0.0f}, {0.08f, 0.12f, 2.70f}, trim},
-        {{0.72f, -0.16f, 0.0f}, {0.08f, 0.12f, 2.70f}, trim}
-    };
-
-    roadMarkings_.clear();
-    barriers_.clear();
-    cityProps_.clear();
-    for (int i = 0; i < 38; ++i) {
-        yw::Transform3D dash;
-        dash.position = {0.0f, 0.018f, -16.0f + static_cast<float>(i) * 11.0f};
-        dash.scale = {0.18f, 0.025f, 5.0f};
-        roadMarkings_.push_back(dash);
-
-        for (const float side : {-1.0f, 1.0f}) {
-            yw::Transform3D barrier;
-            barrier.position = {side * 7.0f, 0.55f,
-                -16.0f + static_cast<float>(i) * 11.0f};
-            barrier.scale = {0.48f, 1.1f, 8.0f};
-            barriers_.push_back(barrier);
-        }
-    }
-
-    // Buildings retain the tiled PBR facade fallback; imported CC0 props replace
-    // the former primitive trees and streetlights when their GLB files are present.
-    const auto addCityProp = [this](yw::Vec3 position, yw::Vec3 scale,
-        yw::renderer::Material3D propMaterial, bool sphere) {
-        SceneProp prop;
-        prop.transform.position = position;
-        prop.transform.scale = scale;
-        prop.material = propMaterial;
-        prop.sphere = sphere;
-        prop.texturedBuilding = !sphere && scale.x >= 5.5f && scale.y >= 5.5f;
-        cityProps_.push_back(prop);
-    };
-    const std::array<yw::Vec3, 4> facadeColors{{
-        {0.52f, 0.48f, 0.42f}, {0.40f, 0.44f, 0.47f},
-        {0.58f, 0.53f, 0.46f}, {0.35f, 0.38f, 0.40f}
-    }};
-    const auto windowMaterial = material({0.07f, 0.16f, 0.21f}, 0.20f, 0.18f);
-    const auto poleMaterial = material({0.19f, 0.21f, 0.23f}, 0.65f, 0.42f);
-    const auto foliageMaterial = material({0.10f, 0.27f, 0.13f}, 0.95f);
-    const auto trunkMaterial = material({0.23f, 0.14f, 0.08f}, 0.96f);
     const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
         yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
         for (const RuntimeModelPart& part : parts) {
@@ -410,64 +387,59 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             instance.transform.position = position;
             instance.transform.scale = scale;
             instance.transform.rotation = rotation;
+            instance.paintedBody = part.paintedBody;
             worldModelInstances_.push_back(instance);
         }
     };
-    for (int i = 0; i < 11; ++i) {
-        const float z = -18.0f + static_cast<float>(i) * 32.0f;
-        const float width = 6.0f + static_cast<float>(i % 3) * 1.1f;
-        const float height = 6.0f + static_cast<float>(i % 4) * 1.7f;
-        const float depth = 14.0f + static_cast<float>((i + 1) % 3) * 2.0f;
+
+    // Populate the trackside with actual imported trees and lamp posts only.
+    for (int i = 0; i < 15; ++i) {
+        const float z = -10.0f + static_cast<float>(i) * 27.0f;
         for (const float side : {-1.0f, 1.0f}) {
-            const float centerX = side * (11.4f + width * 0.5f);
-            addCityProp({centerX, height * 0.5f - 0.04f, z},
-                {width, height, depth}, material(facadeColors[static_cast<std::size_t>(i % 4)], 0.92f), false);
-            for (int window = 0; window < 3; ++window) {
-                addCityProp({side * 11.38f, 1.8f + static_cast<float>(window % 2) * 2.1f,
-                    z - 4.2f + static_cast<float>(window) * 4.2f},
-                    {0.055f, 0.72f, 1.15f}, windowMaterial, false);
+            if ((i % 2) == 0 && !treeModelParts_.empty()) {
+                addImportedInstances(treeModelParts_,
+                    {side * 14.0f, 0.0f, z + 7.0f}, {4.5f, 4.5f, 4.5f});
             }
-            if (i % 2 == 0) {
-                if (!lightPostModelParts_.empty()) {
-                    addImportedInstances(lightPostModelParts_,
-                        {side * 8.35f, 0.0f, z + 6.0f}, {6.0f, 6.0f, 6.0f});
-                } else {
-                    addCityProp({side * 8.35f, 2.6f, z + 6.0f},
-                        {0.12f, 5.2f, 0.12f}, poleMaterial, false);
-                    addCityProp({side * 7.85f, 5.05f, z + 6.0f},
-                        {1.05f, 0.12f, 0.12f}, poleMaterial, false);
-                    addCityProp({side * 7.38f, 4.92f, z + 6.0f},
-                        {0.34f, 0.16f, 0.34f}, material({0.88f, 0.77f, 0.48f}, 0.3f), true);
-                }
-            } else {
-                if (!treeModelParts_.empty()) {
-                    addImportedInstances(treeModelParts_,
-                        {side * 9.55f, 0.0f, z + 5.0f}, {4.5f, 4.5f, 4.5f});
-                } else {
-                    addCityProp({side * 9.55f, 0.85f, z + 5.0f},
-                        {0.24f, 1.7f, 0.24f}, trunkMaterial, false);
-                    addCityProp({side * 9.55f, 2.0f, z + 5.0f},
-                        {1.35f, 1.45f, 1.35f}, foliageMaterial, true);
-                }
+            if ((i % 2) != 0 && !lightPostModelParts_.empty()) {
+                addImportedInstances(lightPostModelParts_,
+                    {side * 8.6f, 0.0f, z + 7.0f}, {4.0f, 4.0f, 4.0f});
             }
         }
     }
 
     if (!billboardModelParts_.empty()) {
         for (int i = 0; i < 5; ++i) {
-            const float z = 12.0f + static_cast<float>(i) * 58.0f;
+            const float z = 24.0f + static_cast<float>(i) * 70.0f;
             for (const float side : {-1.0f, 1.0f})
                 addImportedInstances(billboardModelParts_,
-                    {side * 9.3f, 1.6f, z}, {3.0f, 3.0f, 3.0f},
+                    {side * 10.2f, 0.0f, z}, {3.0f, 3.0f, 3.0f},
                     {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
         }
     }
+
     if (!grandStandModelParts_.empty())
-        addImportedInstances(grandStandModelParts_, {-14.0f, 0.0f, 132.0f},
+        addImportedInstances(grandStandModelParts_, {-19.0f, 0.0f, 145.0f},
             {8.0f, 8.0f, 8.0f});
-    if (!garageModelParts_.empty())
-        addImportedInstances(garageModelParts_, {14.0f, 0.0f, 214.0f},
+    if (!garageModelParts_.empty()) {
+        addImportedInstances(garageModelParts_, {19.0f, 0.0f, 205.0f},
             {8.0f, 8.0f, 8.0f});
+        addImportedInstances(garageModelParts_, {19.0f, 0.0f, 245.0f},
+            {8.0f, 8.0f, 8.0f});
+    }
+
+    // Display the other five imported vehicle models around the paddock.
+    const std::array<yw::Vec3, 5> parkedVehiclePositions{{
+        {-17.0f, 0.74f, 42.0f},
+        {17.0f, 0.74f, 92.0f},
+        {-17.0f, 0.74f, 176.0f},
+        {17.0f, 0.74f, 276.0f},
+        {-17.0f, 0.74f, 346.0f}
+    }};
+    for (std::size_t i = 0; i < parkedVehicleModelParts_.size(); ++i) {
+        if (parkedVehicleModelParts_[i].empty()) continue;
+        addImportedInstances(parkedVehicleModelParts_[i],
+            parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
+    }
 
     if (!createPhysicsScene()) {
         physics_.shutdown();
@@ -496,47 +468,6 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     ground.body.isStatic = true;
     ground.body.friction = 0.95f;
     if (!physics_.createBody(ground)) return false;
-
-    // Every visible roadside barrier now has a matching static Jolt box collider.
-    const auto barrierMaterial = material({0.34f, 0.37f, 0.40f}, 0.86f);
-    for (std::size_t i = 0; i < barriers_.size(); ++i) {
-        yw::Transform3D colliderTransform = barriers_[i];
-        // Collider3D extents are already expressed in world units; do not
-        // multiply them by the visual mesh's full-size scale a second time.
-        colliderTransform.scale = {1.0f, 1.0f, 1.0f};
-        auto& barrier = physicsWorld_.createObject(
-            "Road Barrier " + std::to_string(i), cubeMesh_, colliderTransform, barrierMaterial);
-        barrier.collider = yw::Collider3D::makeBox({0.24f, 0.55f, 4.0f});
-        barrier.body.isStatic = true;
-        barrier.body.friction = 0.82f;
-        barrier.body.restitution = 0.04f;
-        if (!physics_.createBody(barrier)) return false;
-    }
-
-    // Give large procedural buildings real static collision bodies.
-    // Small facade details, foliage and street furniture remain visual-only.
-    std::size_t buildingColliderCount = 0;
-    for (std::size_t i = 0; i < cityProps_.size(); ++i) {
-        const SceneProp& prop = cityProps_[i];
-        const yw::Vec3 size = prop.transform.scale;
-        const bool isBuilding = !prop.sphere &&
-            size.x >= 6.0f && size.y >= 6.0f && size.z >= 14.0f;
-        if (!isBuilding) continue;
-
-        yw::Transform3D colliderTransform = prop.transform;
-        colliderTransform.scale = {1.0f, 1.0f, 1.0f};
-        auto& building = physicsWorld_.createObject(
-            "City Building Collider " + std::to_string(i),
-            cubeMesh_, colliderTransform,
-            material({0.42f, 0.42f, 0.42f}, 0.95f));
-        building.collider = yw::Collider3D::makeBox({
-            size.x * 0.5f, size.y * 0.5f, size.z * 0.5f});
-        building.body.isStatic = true;
-        building.body.friction = 0.86f;
-        building.body.restitution = 0.015f;
-        if (!physics_.createBody(building)) return false;
-        ++buildingColliderCount;
-    }
 
     yw::Transform3D chassisTransform;
     chassisTransform.position = {0.0f, 0.74f, 0.0f};
@@ -584,8 +515,7 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     vehicleSettings.enableAntiRollBars = true;
     if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
 
-    return physics_.bodyCount() ==
-        barriers_.size() + buildingColliderCount + 2U;
+    return physics_.bodyCount() == 2U;
 }
 
 void PishtazApplication::resetCar() noexcept {
@@ -827,18 +757,6 @@ yw::renderer::Camera3D PishtazApplication::getCamera() const {
     return camera_;
 }
 
-void PishtazApplication::drawPart(
-    yw::renderer::Renderer3D& renderer,
-    const Part& part,
-    const yw::Vec3& position,
-    const yw::Vec3& rotation) const noexcept {
-    yw::Transform3D transform;
-    transform.position = position + rotateLocal(part.offset, rotation);
-    transform.rotation = rotation + part.rotation;
-    transform.scale = part.scale;
-    renderer.drawMesh(cubeMesh_, transform, part.material);
-}
-
 void PishtazApplication::drawTouchButton(
     yw::renderer::Renderer3D& renderer,
     float centerX, float centerY,
@@ -926,7 +844,8 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
 
-    // Real CC0 PBR maps drive the road, terrain, building facades and sidewalks.
+    // PBR road, grass and concrete surfaces replace flat world-color planes.
+    // The 3D dressing and vehicles below are imported meshes, not box-built props.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
@@ -947,8 +866,6 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
     }
 
-    const auto sidewalkMaterial = material({0.34f, 0.35f, 0.36f}, 0.96f);
-    const auto curbMaterial = material({0.63f, 0.62f, 0.56f}, 0.9f);
     for (const float side : {-1.0f, 1.0f}) {
         yw::Transform3D sidewalk;
         sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
@@ -957,66 +874,38 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
                 material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
         } else {
-            renderer.drawMesh(planeMesh_, sidewalk, sidewalkMaterial);
-        }
-        yw::Transform3D curb;
-        curb.position = {side * 6.82f, 0.055f, 165.0f};
-        curb.scale = {0.18f, 0.12f, 390.0f};
-        renderer.drawMesh(cubeMesh_, curb, curbMaterial);
-    }
-    for (const SceneProp& prop : cityProps_) {
-        if (prop.texturedBuilding && hasPbrTextureSet(buildingTextures_)) {
-            const float tilingU = std::max(1.0f, prop.transform.scale.x / 2.2f);
-            const float tilingV = std::max(1.0f, prop.transform.scale.y / 2.2f);
-            renderer.drawPbrTexturedMesh(cubeMesh_, prop.transform,
-                material({1.0f, 1.0f, 1.0f}, 0.88f),
-                buildingTextures_, tilingU, tilingV);
-        } else {
-            renderer.drawMesh(prop.sphere ? sphereMesh_ : cubeMesh_,
-                prop.transform, prop.material);
+            renderer.drawMesh(planeMesh_, sidewalk,
+                material({0.34f, 0.35f, 0.36f}, 0.96f));
         }
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
-        renderer.drawMesh(instance.mesh, instance.transform, instance.material);
-    }
-
-    const auto white = material({0.90f, 0.89f, 0.79f}, 0.9f);
-    for (const auto& marking : roadMarkings_) {
-        renderer.drawMesh(cubeMesh_, marking, white);
-    }
-
-    const auto barrierColor = material({0.34f, 0.37f, 0.40f}, 0.86f);
-    for (const auto& barrier : barriers_) {
-        renderer.drawMesh(cubeMesh_, barrier, barrierColor);
-    }
-
-    if (!vehicleModelParts_.empty()) {
-        yw::Transform3D vehicleTransform;
-        vehicleTransform.position = carPosition_;
-        vehicleTransform.rotation = carRotation_;
-        vehicleTransform.scale = {2.35f, 2.1f, 3.2f};
-        for (const RuntimeModelPart& part : vehicleModelParts_) {
-            if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
-                renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
-                    part.material, carPaintTextures_, 2.0f, 2.0f);
-            } else {
-                renderer.drawMesh(part.mesh, vehicleTransform, part.material);
-            }
+        if (instance.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
+            renderer.drawPbrTexturedMesh(instance.mesh, instance.transform,
+                instance.material, carPaintTextures_, 2.0f, 2.0f);
+        } else {
+            renderer.drawMesh(instance.mesh, instance.transform, instance.material);
         }
-    } else {
-        for (const Part& part : carParts_)
-            drawPart(renderer, part, carPosition_, carRotation_);
     }
 
-    // Keep the live Jolt suspension and wheel visuals for the procedural fallback.
+    yw::Transform3D vehicleTransform;
+    vehicleTransform.position = carPosition_;
+    vehicleTransform.rotation = carRotation_;
+    vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
+    for (const RuntimeModelPart& part : vehicleModelParts_) {
+        if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
+            renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
+                part.material, carPaintTextures_, 2.0f, 2.0f);
+        } else {
+            renderer.drawMesh(part.mesh, vehicleTransform, part.material);
+        }
+    }
+
+    // Keep independently simulated Jolt wheels and suspension visible on the sedan.
     const auto tire = material({0.025f, 0.028f, 0.032f}, 0.98f);
-    if (vehicleModelParts_.empty()) for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
+    for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
         yw::VehicleWheelState3D wheelState;
         if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
-        // The spring is a separate rendered component following the live
-        // Jolt suspension travel; the tire remains its own independently
-        // steered and rotating visual mesh.
         const float side = (wheelIndex == 0 || wheelIndex == 2) ? 1.0f : -1.0f;
         const float axleZ = wheelIndex < 2 ? 1.27f : -1.27f;
         const yw::Vec3 springAnchor = carPosition_ +
@@ -1054,7 +943,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
-    if (sphereMesh_ != 0) renderer.destroyMesh(sphereMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
     const yw::renderer::TextureHandle worldTextures[] = {
@@ -1062,8 +950,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         roadTextures_.roughness, roadTextures_.ambientOcclusion,
         groundTextures_.baseColor, groundTextures_.normal,
         groundTextures_.roughness, groundTextures_.ambientOcclusion,
-        buildingTextures_.baseColor, buildingTextures_.normal,
-        buildingTextures_.roughness, buildingTextures_.ambientOcclusion,
         sidewalkTextures_.baseColor, sidewalkTextures_.normal,
         sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion,
         carPaintTextures_.baseColor, carPaintTextures_.normal,
@@ -1074,7 +960,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     }
     roadTextures_ = {};
     groundTextures_ = {};
-    buildingTextures_ = {};
     sidewalkTextures_ = {};
     carPaintTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
@@ -1085,6 +970,8 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         parts.clear();
     };
     destroyModelParts(vehicleModelParts_);
+    for (auto& parts : parkedVehicleModelParts_) destroyModelParts(parts);
+    parkedVehicleModelParts_.clear();
     destroyModelParts(treeModelParts_);
     destroyModelParts(lightPostModelParts_);
     destroyModelParts(billboardModelParts_);
@@ -1093,7 +980,7 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
-        arrowMesh_ = sphereMesh_ = 0;
+        arrowMesh_ = 0;
     carBodyId_ = 0;
 }
 
