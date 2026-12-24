@@ -104,7 +104,7 @@ void main() {
               geometrySchlickGGX(NdotL,roughness);
     vec3 specular = (D*G*F)/max(4.0*NdotV*NdotL,0.001);
     vec3 kD = (vec3(1.0)-F)*(1.0-metallic);
-    vec3 radiance = vec3(3.2,3.0,2.75);
+    vec3 radiance = vec3(2.0,1.92,1.78);
     vec3 direct = (kD*albedo/PI+specular)*radiance*NdotL;
     vec3 ambient = albedo*material.materialParameters.z*ao;
     vec3 emissiveSample = hasEmissive

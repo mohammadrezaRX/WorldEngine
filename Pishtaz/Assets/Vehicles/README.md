@@ -2,9 +2,11 @@
 
 ## Current game vehicle
 
-The playable car currently uses the original procedural vehicle visual with separate
-visual parts and independently simulated Jolt wheels, suspension springs, anti-roll
-bars and longitudinal/lateral tire-slip response.
+The playable car uses the CC0 Mint Red Sedan GLB with its embedded paint, glass and
+wheel textures. Its wheel geometry is integrated into the static model, so the game
+does not overlay duplicate procedural wheels. Jolt continues to simulate wheel,
+suspension, anti-roll-bar and tire-slip physics; visible wheel animation requires a
+future rigged/separated-wheel vehicle asset.
 
 ## Generic CC0 vehicle alternatives
 

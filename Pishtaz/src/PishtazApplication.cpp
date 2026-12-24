@@ -266,7 +266,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
-    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(12.0f, 390.0f));
+    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
     groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
     sidewalkSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(1.6f, 354.0f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
@@ -445,7 +445,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return !destination.empty();
     };
 
-    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true)) {
+    if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModelParts_, true)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz] Selected player vehicle failed strict model/material loading.");
         return false;
@@ -454,7 +454,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const std::array<std::string, 5> parkedVehiclePaths{{
         "Vehicles/GenericCC0/white-sedan.glb",
         "Vehicles/GenericCC0/gray-station-wagon.glb",
-        "Vehicles/GenericCC0/red-sedan.glb",
+        "Vehicles/GenericCC0/beige-sedan.glb",
         "Vehicles/GenericCC0/yellow-sedan.glb",
         "Vehicles/GenericCC0/orange-sedan.glb"
     }};
@@ -982,7 +982,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     if (hasPbrTextureSet(sidewalkTextures_)) {
         for (const float side : {-1.0f, 1.0f}) {
             yw::Transform3D sidewalk;
-            sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
+            sidewalk.position = {side * 6.875f, -0.012f, 165.0f};
             sidewalk.scale = {1.75f, 0.035f, 390.0f};
             renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
                 material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
@@ -1003,30 +1003,9 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             part.textures);
     }
 
-    // Keep independently simulated Jolt wheels and suspension visible on the sedan.
-    const auto tire = material({0.025f, 0.028f, 0.032f}, 0.98f);
-    for (std::size_t wheelIndex = 0; wheelIndex < 4; ++wheelIndex) {
-        yw::VehicleWheelState3D wheelState;
-        if (!physics_.getVehicleWheelState(carBodyId_, wheelIndex, wheelState)) continue;
-        const float side = (wheelIndex == 0 || wheelIndex == 2) ? 1.0f : -1.0f;
-        const float axleZ = wheelIndex < 2 ? 1.27f : -1.27f;
-        const yw::Vec3 springAnchor = carPosition_ +
-            rotateLocal({side * 0.74f, -0.28f, axleZ}, carRotation_);
-        yw::Transform3D spring;
-        spring.position = (springAnchor + wheelState.transform.position) * 0.5f;
-        spring.rotation = carRotation_;
-        spring.scale = {1.0f, std::clamp(
-            (springAnchor - wheelState.transform.position).length(), 0.22f, 0.72f), 1.0f};
-        renderer.drawMesh(suspensionSpringMesh_, spring,
-            material({0.36f, 0.39f, 0.42f}, 0.34f, 0.76f));
-
-        yw::Transform3D wheel = wheelState.transform;
-        wheel.scale = {0.21f, 0.64f, 0.64f};
-        renderer.drawMesh(wheelMesh_, wheel, tire);
-        yw::Transform3D rim = wheel;
-        rim.scale = {0.225f, 0.34f, 0.34f};
-        renderer.drawMesh(wheelMesh_, rim, material({0.42f, 0.45f, 0.48f}, 0.28f, 0.82f));
-    }
+    // The selected GLB contains complete, integrated wheel geometry.
+    // Do not draw a second set of procedural wheels/springs over those baked wheels.
+    // Jolt still simulates all four wheels for vehicle handling and suspension.
 
     drawTouchControls(renderer);
 }
