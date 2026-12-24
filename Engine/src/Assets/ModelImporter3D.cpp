@@ -325,7 +325,12 @@ void readTextureUvTransform(
     const cgltf_data& data,
     std::vector<ModelPrimitive3D>& output,
     std::string& error) {
-    if (primitive.type != cgltf_primitive_type_triangles) return true;
+    if (primitive.type != cgltf_primitive_type_triangles) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[WorldEngine][GLB] Skipping unsupported non-triangle primitive %s (mode=%d).",
+            primitiveName.c_str(), static_cast<int>(primitive.type));
+        return true;
+    }
 
     const cgltf_accessor* positions = nullptr;
     const cgltf_accessor* normals = nullptr;
@@ -346,7 +351,12 @@ void readTextureUvTransform(
             colors = attribute.data;
     }
 
-    if (positions == nullptr || positions->count < 3) return true;
+    if (positions == nullptr || positions->count < 3) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[WorldEngine][GLB] Skipping primitive %s: missing/insufficient POSITION data.",
+            primitiveName.c_str());
+        return true;
+    }
     if (positions->count > std::numeric_limits<std::uint32_t>::max()) {
         error = "GLB primitive exceeds the supported vertex count.";
         return false;
@@ -519,7 +529,24 @@ void readTextureUvTransform(
         vertex.tangent[2] = orthogonal.z;
     }
 
-    if (!imported.mesh.isValid()) return true;
+    if (!imported.mesh.isValid()) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[WorldEngine][GLB] Skipping invalid triangle data in primitive %s.",
+            primitiveName.c_str());
+        return true;
+    }
+
+    SDL_Log("[WorldEngine][GLB] Primitive %s | vertices=%zu triangles=%zu"
+            " | UV0=%s UV1=%s NORMAL=%s TANGENT=%s COLOR0=%s | material=%s",
+        primitiveName.c_str(),
+        imported.mesh.vertices.size(),
+        imported.mesh.indices.size() / 3U,
+        texcoord0 != nullptr ? "yes" : "no",
+        texcoord1 != nullptr ? "yes" : "no",
+        normals != nullptr ? "yes" : "generated",
+        tangents != nullptr ? "yes" : "derived-in-shader",
+        colors != nullptr ? "yes" : "no",
+        imported.materialName.empty() ? "<unnamed>" : imported.materialName.c_str());
     output.push_back(std::move(imported));
     return true;
 }
