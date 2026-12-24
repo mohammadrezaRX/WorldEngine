@@ -608,7 +608,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
         std::cerr << "[Renderer3D] Material image decode failed: "
-                  << (source.path.empty() ? "<embedded image>" : source.path) << '\\n';
+                  << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
         return nullptr;
     }
 
