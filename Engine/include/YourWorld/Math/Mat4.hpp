@@ -78,6 +78,23 @@ struct Mat4 final {
         return result;
     }
 
+    [[nodiscard]] static Mat4 orthographic(
+        float left, float right, float bottom, float top,
+        float nearPlane, float farPlane) noexcept {
+        Mat4 result = identity();
+        if (std::abs(right - left) <= 1.0e-6f ||
+            std::abs(top - bottom) <= 1.0e-6f ||
+            std::abs(farPlane - nearPlane) <= 1.0e-6f) return result;
+        result.at(0, 0) = 2.0f / (right - left);
+        result.at(1, 1) = 2.0f / (top - bottom);
+        // Right-handed camera space (visible points have negative Z), depth 0..1.
+        result.at(2, 2) = 1.0f / (nearPlane - farPlane);
+        result.at(0, 3) = -(right + left) / (right - left);
+        result.at(1, 3) = -(top + bottom) / (top - bottom);
+        result.at(2, 3) = nearPlane / (nearPlane - farPlane);
+        return result;
+    }
+
     [[nodiscard]] static Mat4 lookAt(
         const Vec3& eye, const Vec3& target, const Vec3& worldUp) noexcept {
         const Vec3 forward = (target - eye).normalized();
