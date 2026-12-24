@@ -73,6 +73,45 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(SDL3)
 
+# SDL_ttf adds UTF-8 text rasterization for Canvas2D. HarfBuzz is enabled
+# for correct complex-script shaping, including Persian and Arabic.
+FetchContent_GetProperties(SDL3 SOURCE_DIR SDL3_SOURCE_DIR BINARY_DIR SDL3_BINARY_DIR)
+set(SDL3_DIR "${SDL3_BINARY_DIR}" CACHE PATH "SDL3 FetchContent package config" FORCE)
+if(TARGET SDL3_Headers AND NOT TARGET SDL3::Headers)
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+elseif(NOT TARGET SDL3::Headers)
+    add_library(SDL3_Headers INTERFACE)
+    target_include_directories(SDL3_Headers INTERFACE
+        "${SDL3_SOURCE_DIR}/include" "${SDL3_BINARY_DIR}/include-revision")
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+endif()
+if(NOT TARGET SDL3::SDL3)
+    if(TARGET SDL3-static)
+        add_library(SDL3::SDL3 ALIAS SDL3-static)
+    elseif(TARGET SDL3-shared)
+        add_library(SDL3::SDL3 ALIAS SDL3-shared)
+    endif()
+endif()
+if(TARGET SDL3-shared AND NOT TARGET SDL3::SDL3-shared)
+    add_library(SDL3::SDL3-shared ALIAS SDL3-shared)
+endif()
+
+set(BUILD_SHARED_LIBS OFF)
+set(SDLTTF_SAMPLES OFF CACHE BOOL "Do not build SDL_ttf samples" FORCE)
+set(SDLTTF_INSTALL OFF CACHE BOOL "Do not install SDL_ttf" FORCE)
+set(SDLTTF_VENDORED ON CACHE BOOL "Build pinned SDL_ttf dependencies" FORCE)
+set(SDLTTF_HARFBUZZ ON CACHE BOOL "Enable HarfBuzz text shaping" FORCE)
+set(SDLTTF_PLUTOSVG OFF CACHE BOOL "Disable optional SVG emoji backend" FORCE)
+FetchContent_Declare(
+    SDL3_ttf
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
+    GIT_TAG 878ed6c4d7fb3f39fa80ac2500505a526e5b835c
+    GIT_SHALLOW FALSE
+    GIT_SUBMODULES_RECURSE TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(SDL3_ttf)
+
 # Legacy 2D physics remains available for compatibility.
 set(BOX2D_SAMPLES OFF CACHE BOOL "Do not build Box2D samples" FORCE)
 set(BOX2D_BENCHMARKS OFF CACHE BOOL "Do not build Box2D benchmarks" FORCE)
@@ -245,7 +284,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/ThirdParty/cgltf"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt meshoptimizer webp)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt meshoptimizer webp)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
@@ -268,6 +307,8 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_texture.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
         COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/Font" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
         COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
         COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Models" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazModels" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-model-assets.cmake"
         DEPENDS WorldEngineShaders
@@ -304,6 +345,10 @@ if(WORLDENGINE_BUILD_TESTS)
     add_executable(WorldEngineMath3DTests Tests/Renderer/Math3DTests.cpp)
     target_link_libraries(WorldEngineMath3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
+
+    add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
+    target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)
 
     add_executable(WorldEnginePhysics3DTests Tests/Physics/Physics3DTests.cpp)
     target_link_libraries(WorldEnginePhysics3DTests PRIVATE WorldEngine::Engine)
@@ -532,7 +577,7 @@ endif()
 
 if(MSVC)
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
-                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests WorldEngineCanvas2DTests
                    WorldEnginePhysics3DTests WorldEngineVehiclePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSProbeSystemTests WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
@@ -562,7 +607,7 @@ if(MSVC)
     endforeach()
 else()
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
-                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests
+                   WorldEngineMaterialSimulationTests WorldEngineMath3DTests WorldEngineCanvas2DTests
                    WorldEnginePhysics3DTests WorldEngineVehiclePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSProbeSystemTests WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
