@@ -67,6 +67,9 @@ endif()
 # SDL_ttf provides UTF-8 text rasterization; HarfBuzz is enabled for proper
 # script shaping (including right-to-left scripts). Its pinned submodules keep
 # FreeType/HarfBuzz builds reproducible on Windows and Android.
+# Keep SDL_ttf static on Windows as well as Android so it links against
+# the SDL3 target selected above (SDL3::SDL3).
+set(BUILD_SHARED_LIBS OFF)
 set(SDLTTF_SAMPLES OFF CACHE BOOL "Do not build SDL_ttf samples" FORCE)
 set(SDLTTF_INSTALL OFF CACHE BOOL "Do not install SDL_ttf" FORCE)
 set(SDLTTF_VENDORED ON CACHE BOOL "Build pinned SDL_ttf dependencies" FORCE)
