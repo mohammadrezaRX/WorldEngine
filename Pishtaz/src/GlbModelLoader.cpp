@@ -132,7 +132,7 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     const cgltf_image* image = texture->image != nullptr ? texture->image :
         (texture->basisu_image != nullptr ? texture->basisu_image : texture->webp_image);
     if (image == nullptr || image < data.images ||
-        image >= data.images + data.images_count) return -1;
+        image >= data.images + data.images_count) return -2;
     return static_cast<std::int32_t>(image - data.images);
 }
 
@@ -144,7 +144,15 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     imported.normalImage = -1;
     imported.metallicRoughnessImage = -1;
     imported.occlusionImage = -1;
+    imported.emissiveImage = -1;
     if (source == nullptr) return material;
+
+    material.emissive = {
+        source->emissive_factor[0],
+        source->emissive_factor[1],
+        source->emissive_factor[2]
+    };
+    imported.emissiveImage = textureImageIndex(source->emissive_texture, data);
 
     if (source->has_pbr_metallic_roughness) {
         const auto& pbr = source->pbr_metallic_roughness;
