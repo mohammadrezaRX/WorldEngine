@@ -2,7 +2,7 @@ name: Your World Windows x64
 
 on:
   push:
-    branches: [main]
+    branches: [main, YourWorld]
     paths:
       - "CMakeLists.txt"
       - "CMakePresets.json"
@@ -14,7 +14,7 @@ on:
       - ".github/workflows/your-world-windows.yml"
       - ".github/workflows/your-world-android.yml"
   pull_request:
-    branches: [main]
+    branches: [main, YourWorld]
     paths:
       - "CMakeLists.txt"
       - "CMakePresets.json"
