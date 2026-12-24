@@ -190,9 +190,13 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
             default: break;
         }
     }
-    if (!positions || positions->count<3 ||
-        output.vertices.size()>std::numeric_limits<std::uint32_t>::max()-positions->count)
+    constexpr cgltf_size maxVertexIndex =
+        static_cast<cgltf_size>(std::numeric_limits<std::uint32_t>::max());
+    if (!positions || positions->count < 3 || positions->count > maxVertexIndex ||
+        output.vertices.size() > static_cast<std::size_t>(
+            maxVertexIndex - positions->count)) {
         return false;
+    }
 
     const std::uint32_t base=static_cast<std::uint32_t>(output.vertices.size());
     const std::size_t firstVertex=output.vertices.size();
@@ -216,7 +220,15 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
     }
 
     const cgltf_size count=primitive.indices?primitive.indices->count:positions->count;
-    if (count>std::numeric_limits<std::uint32_t>::max()) return false;
+    if (count > maxVertexIndex) return false;
+    const std::uint64_t maximumNewIndices =
+        primitive.type == cgltf_primitive_type_triangles
+            ? static_cast<std::uint64_t>(count)
+            : (count > 2 ? static_cast<std::uint64_t>(count - 2) * 3ULL : 0ULL);
+    if (maximumNewIndices >
+        std::numeric_limits<std::uint32_t>::max() - output.indices.size()) {
+        return false;
+    }
     std::vector<std::uint32_t> indices; indices.reserve(count);
     for (cgltf_size i=0;i<count;++i) {
         const cgltf_size index=primitive.indices?cgltf_accessor_read_index(primitive.indices,i):i;
