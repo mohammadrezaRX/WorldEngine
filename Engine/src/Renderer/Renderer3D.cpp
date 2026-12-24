@@ -5,6 +5,7 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
+#include <webp/decode.h>
 
 #include <algorithm>
 #include <array>
@@ -592,6 +593,7 @@ public:
     SDL_GPUGraphicsPipeline* skyPipeline = nullptr;
     SDL_GPUTexture* depthTexture = nullptr;
     SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
+    SDL_GPUTextureFormat depthFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
     SDL_GPURenderPass* renderPass = nullptr;
@@ -654,7 +656,48 @@ bool Renderer3D::create(void* nativeWindow) {
     if (impl_ == nullptr) impl_ = new Impl{};
 
     impl_->window = static_cast<SDL_Window*>(nativeWindow);
-    impl_->device = SDL_CreateGPUDevice(SDL_GPU_SHADERFORMAT_SPIRV, true, "vulkan");
+
+    // Keep Vulkan device requirements limited to features used by this renderer.
+    const SDL_PropertiesID deviceProperties = SDL_CreateProperties();
+    if (deviceProperties == 0) {
+        std::cerr << "[Renderer3D] Could not create Vulkan device properties: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+#if defined(__ANDROID__)
+    constexpr bool gpuDebugMode = false;
+#else
+    constexpr bool gpuDebugMode = true;
+#endif
+    bool propertiesReady =
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_DEBUGMODE_BOOLEAN, gpuDebugMode) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_VERBOSE_BOOLEAN, true) &&
+        SDL_SetStringProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_NAME_STRING, "vulkan");
+#if defined(__ANDROID__)
+    propertiesReady = propertiesReady &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_CLIP_DISTANCE_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_DEPTH_CLAMPING_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_INDIRECT_DRAW_FIRST_INSTANCE_BOOLEAN, false) &&
+        SDL_SetBooleanProperty(deviceProperties,
+            SDL_PROP_GPU_DEVICE_CREATE_FEATURE_ANISOTROPY_BOOLEAN, false);
+#endif
+    if (!propertiesReady) {
+        std::cerr << "[Renderer3D] Could not configure Vulkan device properties: "
+                  << SDL_GetError() << '\n';
+        SDL_DestroyProperties(deviceProperties);
+        destroy();
+        return false;
+    }
+
+    impl_->device = SDL_CreateGPUDeviceWithProperties(deviceProperties);
+    SDL_DestroyProperties(deviceProperties);
     if (impl_->device == nullptr) {
         std::cerr << "[Renderer3D] Vulkan GPU device creation failed: "
                   << SDL_GetError() << '\n';
@@ -679,6 +722,25 @@ bool Renderer3D::create(void* nativeWindow) {
         impl_->device, impl_->window);
     if (impl_->swapchainFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
         std::cerr << "[Renderer3D] Invalid Vulkan swapchain format.\n";
+        destroy();
+        return false;
+    }
+
+    constexpr std::array<SDL_GPUTextureFormat, 3> depthFormatCandidates{{
+        SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+        SDL_GPU_TEXTUREFORMAT_D24_UNORM,
+        SDL_GPU_TEXTUREFORMAT_D16_UNORM
+    }};
+    for (const SDL_GPUTextureFormat candidate : depthFormatCandidates) {
+        if (SDL_GPUTextureSupportsFormat(
+                impl_->device, candidate, SDL_GPU_TEXTURETYPE_2D,
+                SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+            impl_->depthFormat = candidate;
+            break;
+        }
+    }
+    if (impl_->depthFormat == SDL_GPU_TEXTUREFORMAT_INVALID) {
+        std::cerr << "[Renderer3D] No supported Vulkan depth texture format was found.\n";
         destroy();
         return false;
     }
@@ -759,7 +821,7 @@ bool Renderer3D::create(void* nativeWindow) {
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
     pipelineInfo.target_info.color_target_descriptions = &colorTarget;
     pipelineInfo.target_info.num_color_targets = 1;
-    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->pipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
 
@@ -1283,16 +1345,19 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
         impl_->worldSampler == nullptr) return 0;
 
     int width = 0, height = 0, channels = 0;
+    void (*freeDecoded)(void*) = stbi_image_free;
     unsigned char* decoded = stbi_load_from_memory(
         reinterpret_cast<const stbi_uc*>(encodedBytes), static_cast<int>(encodedSize),
         &width, &height, &channels, 4);
+    if (decoded == nullptr) {
+        decoded = WebPDecodeRGBA(encodedBytes, encodedSize, &width, &height);
+        if (decoded != nullptr) freeDecoded = WebPFree;
+    }
     if (decoded == nullptr || width <= 0 || height <= 0) {
-        const char* decodeReason = stbi_failure_reason();
-        if (decoded != nullptr) stbi_image_free(decoded);
+        if (decoded != nullptr) freeDecoded(decoded);
         std::cerr << "[Renderer3D][TEXTURE DECODE FAILED] embedded GLB image"
-                  << " | bytes=" << encodedSize
-                  << " | reason=" << (decodeReason != nullptr ? decodeReason : "unknown")
-                  << '\n';
+                  << " | formats=PNG/JPEG/WebP"
+                  << " | bytes=" << encodedSize << '\n';
         return 0;
     }
 
@@ -1308,7 +1373,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     const std::uint64_t byteCount64 =
         static_cast<std::uint64_t>(targetWidth) * targetHeight * 4ULL;
     if (byteCount64 > std::numeric_limits<Uint32>::max()) {
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     const Uint32 byteCount = static_cast<Uint32>(byteCount64);
@@ -1347,7 +1412,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(impl_->device, &textureInfo);
     if (texture == nullptr) {
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
 
@@ -1357,7 +1422,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl_->device, &transferInfo);
     if (transfer == nullptr) {
         SDL_ReleaseGPUTexture(impl_->device, texture);
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     auto* mapped = static_cast<std::uint8_t*>(
@@ -1365,12 +1430,12 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     if (mapped == nullptr) {
         SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
         SDL_ReleaseGPUTexture(impl_->device, texture);
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return 0;
     }
     std::memcpy(mapped, sourcePixels, byteCount);
     SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
-    stbi_image_free(decoded);
+    freeDecoded(decoded);
 
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(impl_->device);
     if (command == nullptr) {
@@ -1560,7 +1625,7 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     pipelineInfo.depth_stencil_state.enable_depth_write = true;
     pipelineInfo.target_info.color_target_descriptions = &colorTarget;
     pipelineInfo.target_info.num_color_targets = 1;
-    pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    pipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->sandPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
     SDL_ReleaseGPUShader(impl_->device, vertexShader);
@@ -1773,7 +1838,7 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     dustPipelineInfo.depth_stencil_state.enable_depth_write = false;
     dustPipelineInfo.target_info.color_target_descriptions = &dustColorTarget;
     dustPipelineInfo.target_info.num_color_targets = 1;
-    dustPipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    dustPipelineInfo.target_info.depth_stencil_format = impl_->depthFormat;
     dustPipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->dustPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &dustPipelineInfo);
     SDL_ReleaseGPUShader(impl_->device, dustVertexShader);
@@ -2162,7 +2227,7 @@ void Renderer3D::beginFrame(Color clearColor) noexcept {
 
         SDL_GPUTextureCreateInfo depthInfo{};
         depthInfo.type = SDL_GPU_TEXTURETYPE_2D;
-        depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        depthInfo.format = impl_->depthFormat;
         depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
         depthInfo.width = width;
         depthInfo.height = height;

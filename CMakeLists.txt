@@ -29,6 +29,26 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(meshoptimizer)
 
+# Decode embedded WebP images used by compact GLB assets.
+set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "Do not build WebP animation tools" FORCE)
+set(WEBP_BUILD_CWEBP OFF CACHE BOOL "Do not build cwebp" FORCE)
+set(WEBP_BUILD_DWEBP OFF CACHE BOOL "Do not build dwebp" FORCE)
+set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "Do not build gif2webp" FORCE)
+set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "Do not build img2webp" FORCE)
+set(WEBP_BUILD_VWEBP OFF CACHE BOOL "Do not build vwebp" FORCE)
+set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "Do not build webpmux" FORCE)
+set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "Do not build WebP extras" FORCE)
+set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "Do not build WebP mux library" FORCE)
+set(WEBP_BUILD_LIBWEBPDEMUX OFF CACHE BOOL "Do not build WebP demux library" FORCE)
+FetchContent_Declare(
+    libwebp
+    GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+    GIT_TAG v1.5.0
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(libwebp)
+
 # SDL3 owns the window/event layer and its GPU API uses the Vulkan backend.
 # Public engine interfaces do not expose SDL, Vulkan or Jolt types.
 if(ANDROID)
@@ -114,7 +134,7 @@ set(YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/world_texture.
 add_custom_command(
     OUTPUT "${YW_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
@@ -123,7 +143,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
@@ -132,7 +152,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SAND_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_SAND_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
@@ -141,7 +161,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SAND_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
@@ -150,7 +170,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SKY_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_SKY_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
@@ -159,7 +179,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SKY_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_SKY_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
@@ -168,7 +188,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_DUST_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_DUST_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
@@ -177,7 +197,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_DUST_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_DUST_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
@@ -186,7 +206,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
@@ -195,7 +215,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_WORLD_TEXTURE_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_texture.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_texture.frag"
@@ -225,7 +245,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/ThirdParty/cgltf"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt meshoptimizer)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt meshoptimizer webp)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
