@@ -180,6 +180,22 @@ TextureSource3D makeTextureSource(
     return result;
 }
 
+[[nodiscard]] TextureTransform3D readTextureTransform(
+    const cgltf_texture_view& view) noexcept {
+    TextureTransform3D result;
+    if (!view.has_transform) return result;
+    result.offset = {view.transform.offset[0], view.transform.offset[1]};
+    result.scale = {view.transform.scale[0], view.transform.scale[1]};
+    result.rotation = view.transform.rotation;
+    return result;
+}
+
+[[nodiscard]] bool supportsTextureView(const cgltf_texture_view& view) noexcept {
+    const cgltf_int texcoord = view.has_transform && view.transform.has_texcoord
+        ? view.transform.texcoord : view.texcoord;
+    return texcoord == 0;
+}
+
 std::uint32_t materialIndexFor(
     const cgltf_data* data, const cgltf_material* material) noexcept {
     // Slot zero is the glTF default material used by primitives without an
@@ -191,7 +207,7 @@ std::uint32_t materialIndexFor(
     return 0;
 }
 
-void appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
+bool appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
                      Mesh3D& mesh) {
     Material3D defaultMaterial;
     defaultMaterial.baseColor={1,1,1};
@@ -206,17 +222,27 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         dst.baseColor={1,1,1}; dst.roughness=1; dst.metallic=1;
         if (src.has_pbr_metallic_roughness) {
             const auto& p=src.pbr_metallic_roughness;
+            if (!supportsTextureView(p.base_color_texture) ||
+                !supportsTextureView(p.metallic_roughness_texture)) return false;
             dst.baseColor={p.base_color_factor[0],p.base_color_factor[1],p.base_color_factor[2]};
             dst.baseColorAlpha=p.base_color_factor[3];
             dst.roughness=p.roughness_factor; dst.metallic=p.metallic_factor;
             dst.baseColorTexture=makeTextureSource(p.base_color_texture,directory);
+            dst.baseColorTextureTransform=readTextureTransform(p.base_color_texture);
             dst.metallicRoughnessTexture=makeTextureSource(p.metallic_roughness_texture,directory);
+            dst.metallicRoughnessTextureTransform=readTextureTransform(p.metallic_roughness_texture);
         }
+        if (!supportsTextureView(src.normal_texture) ||
+            !supportsTextureView(src.occlusion_texture) ||
+            !supportsTextureView(src.emissive_texture)) return false;
         dst.normalTexture=makeTextureSource(src.normal_texture,directory);
+        dst.normalTextureTransform=readTextureTransform(src.normal_texture);
         if (!dst.normalTexture.empty()) dst.normalScale=src.normal_texture.scale;
         dst.occlusionTexture=makeTextureSource(src.occlusion_texture,directory);
+        dst.occlusionTextureTransform=readTextureTransform(src.occlusion_texture);
         if (!dst.occlusionTexture.empty()) dst.occlusionStrength=src.occlusion_texture.scale;
         dst.emissiveTexture=makeTextureSource(src.emissive_texture,directory);
+        dst.emissiveTextureTransform=readTextureTransform(src.emissive_texture);
         dst.emissiveFactor={src.emissive_factor[0],src.emissive_factor[1],src.emissive_factor[2]};
         if (src.has_emissive_strength) dst.emissiveStrength=src.emissive_strength.emissive_strength;
         dst.alphaCutoff=src.alpha_cutoff; dst.doubleSided=src.double_sided; dst.unlit=src.unlit;
@@ -231,6 +257,7 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         }
         mesh.materials.push_back(std::move(dst));
     }
+    return true;
 }
 
 bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
@@ -443,7 +470,9 @@ bool loadGLTF3D(const std::string& path,Mesh3D& output,std::string* errorMessage
             return fail("glTF validation failed.");
 
         Mesh3D loaded;
-        appendMaterials(data,std::filesystem::path(path).parent_path(),loaded);
+        if (!appendMaterials(data, std::filesystem::path(path).parent_path(), loaded)) {
+            return fail("glTF texture uses an unsupported texture-coordinate set; TEXCOORD_0 is required.");
+        }
         const cgltf_scene* scene=data->scene;
         if (!scene && data->scenes_count) scene=&data->scenes[0];
         bool ok=true;

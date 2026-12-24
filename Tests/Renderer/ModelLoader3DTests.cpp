@@ -73,7 +73,7 @@ int main() {
     const std::string json =
         std::string("{")
         + "\"asset\":{\"version\":\"2.0\"},"
-        + "\"extensionsUsed\":[\"KHR_materials_transmission\",\"KHR_materials_ior\"],"
+        + "\"extensionsUsed\":[\"KHR_materials_transmission\",\"KHR_materials_ior\",\"KHR_texture_transform\"],"
         + "\"buffers\":[{\"byteLength\":86,\"uri\":\"data:application/octet-stream;base64,"
         + base64Encode(binary) + "\"}],"
         + "\"bufferViews\":["
@@ -92,7 +92,11 @@ int main() {
         + "{\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\","
         + "\"sparse\":{\"count\":3,\"indices\":{\"bufferView\":4,\"componentType\":5121},"
         + "\"values\":{\"bufferView\":5}}}],"
+        + "\"images\":[{\"uri\":\"test-texture.png\"}],"
+        + "\"textures\":[{\"source\":0}],"
         + "\"materials\":[{\"name\":\"TestMaterial\",\"pbrMetallicRoughness\":{"
+        + "\"baseColorTexture\":{\"index\":0,\"extensions\":{\"KHR_texture_transform\":{"
+        + "\"offset\":[0.25,0.5],\"rotation\":1.57079632679,\"scale\":[2.0,3.0],\"texCoord\":0}}},"
         + "\"baseColorFactor\":[0.8,0.2,0.1,0.65],"
         + "\"metallicFactor\":0.25,\"roughnessFactor\":0.5},"
         + "\"emissiveFactor\":[0.1,0.2,0.3],\"alphaMode\":\"OPAQUE\","
@@ -143,7 +147,12 @@ int main() {
         !near(material.roughness, 0.5f) ||
         !near(material.emissiveFactor.z, 0.3f) ||
         !near(material.transmission, 0.8f) ||
-        !near(material.ior, 1.33f)) {
+        !near(material.ior, 1.33f) ||
+        !near(material.baseColorTextureTransform.offset.x, 0.25f) ||
+        !near(material.baseColorTextureTransform.offset.y, 0.5f) ||
+        !near(material.baseColorTextureTransform.scale.x, 2.0f) ||
+        !near(material.baseColorTextureTransform.scale.y, 3.0f) ||
+        !near(material.baseColorTextureTransform.rotation, 1.57079632679f)) {
         std::cerr << "glTF material properties were not imported correctly.\n";
         return 1;
     }
@@ -167,6 +176,6 @@ int main() {
         return 1;
     }
 
-    std::cout << "glTF 2.0 import, embedded buffer, node transform, submesh and material tests passed.\n";
+    std::cout << "glTF 2.0 import, KHR_texture_transform, embedded buffer, node transform, submesh and material tests passed.\n";
     return 0;
 }

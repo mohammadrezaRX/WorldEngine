@@ -63,6 +63,18 @@ struct alignas(16) FragmentUniforms final {
     float materialOptions[4]{};
     float opticalProperties[4]{}; // transmission, IOR
     float textureOptions[4]{}; // x: separate roughness texture active
+    float baseColorUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float baseColorUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float normalUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float normalUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float metallicRoughnessUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float metallicRoughnessUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float occlusionUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float occlusionUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float emissiveUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float emissiveUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float roughnessUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float roughnessUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
     float lightCounts[4]{};
     GpuLocalLight localLights[MaxLocalLights3D]{};
 };
@@ -2524,6 +2536,27 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.opticalProperties[0] = std::clamp(material.transmission, 0.0f, 1.0f);
     fragmentUniforms.opticalProperties[1] = std::clamp(material.ior, 1.0f, 3.0f);
     fragmentUniforms.textureOptions[0] = material.roughnessTexture.empty() ? 0.0f : 1.0f;
+    const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
+                                   const TextureTransform3D& transform) {
+        scaleOffset[0] = transform.scale.x;
+        scaleOffset[1] = transform.scale.y;
+        scaleOffset[2] = transform.offset.x;
+        scaleOffset[3] = transform.offset.y;
+        rotation[0] = std::sin(transform.rotation);
+        rotation[1] = std::cos(transform.rotation);
+    };
+    setUvTransform(fragmentUniforms.baseColorUvScaleOffset,
+        fragmentUniforms.baseColorUvRotation, material.baseColorTextureTransform);
+    setUvTransform(fragmentUniforms.normalUvScaleOffset,
+        fragmentUniforms.normalUvRotation, material.normalTextureTransform);
+    setUvTransform(fragmentUniforms.metallicRoughnessUvScaleOffset,
+        fragmentUniforms.metallicRoughnessUvRotation, material.metallicRoughnessTextureTransform);
+    setUvTransform(fragmentUniforms.occlusionUvScaleOffset,
+        fragmentUniforms.occlusionUvRotation, material.occlusionTextureTransform);
+    setUvTransform(fragmentUniforms.emissiveUvScaleOffset,
+        fragmentUniforms.emissiveUvRotation, material.emissiveTextureTransform);
+    setUvTransform(fragmentUniforms.roughnessUvScaleOffset,
+        fragmentUniforms.roughnessUvRotation, material.roughnessTextureTransform);
     fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLightCount);
     for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
         const LocalLight3D& light = impl_->localLights[i];

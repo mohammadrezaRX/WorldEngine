@@ -29,6 +29,18 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 materialOptions;     // unlit, normal scale, alpha mode, double-sided
     vec4 opticalProperties;  // transmission, IOR
     vec4 textureOptions;      // x: separate roughness texture active
+    vec4 baseColorUvScaleOffset;
+    vec4 baseColorUvRotation; // x: sin(rotation), y: cos(rotation)
+    vec4 normalUvScaleOffset;
+    vec4 normalUvRotation;
+    vec4 metallicRoughnessUvScaleOffset;
+    vec4 metallicRoughnessUvRotation;
+    vec4 occlusionUvScaleOffset;
+    vec4 occlusionUvRotation;
+    vec4 emissiveUvScaleOffset;
+    vec4 emissiveUvRotation;
+    vec4 roughnessUvScaleOffset;
+    vec4 roughnessUvRotation;
     vec4 lightCounts;         // x: active local light count
     LocalLight localLights[8];
 } material;
@@ -78,19 +90,41 @@ vec3 evaluateDirectLight(
     return (kD * albedo / PI + specular) * radiance * NdotL;
 }
 
+vec2 applyTextureTransform(vec2 sourceUv, vec4 scaleOffset, vec4 rotation) {
+    vec2 scaled = sourceUv * scaleOffset.xy;
+    float sine = rotation.x;
+    float cosine = rotation.y;
+    return vec2(
+        cosine * scaled.x - sine * scaled.y,
+        sine * scaled.x + cosine * scaled.y
+    ) + scaleOffset.zw;
+}
+
 void main() {
-    vec4 baseSample = texture(baseColorMap, uv) * material.baseColor;
+    vec2 baseColorUv = applyTextureTransform(
+        uv, material.baseColorUvScaleOffset, material.baseColorUvRotation);
+    vec2 normalUv = applyTextureTransform(
+        uv, material.normalUvScaleOffset, material.normalUvRotation);
+    vec2 metallicRoughnessUv = applyTextureTransform(
+        uv, material.metallicRoughnessUvScaleOffset, material.metallicRoughnessUvRotation);
+    vec2 occlusionUv = applyTextureTransform(
+        uv, material.occlusionUvScaleOffset, material.occlusionUvRotation);
+    vec2 emissiveUv = applyTextureTransform(
+        uv, material.emissiveUvScaleOffset, material.emissiveUvRotation);
+    vec2 roughnessUv = applyTextureTransform(
+        uv, material.roughnessUvScaleOffset, material.roughnessUvRotation);
+    vec4 baseSample = texture(baseColorMap, baseColorUv) * material.baseColor;
     if (material.materialOptions.z > 0.5 &&
         material.materialOptions.z < 1.5 &&
         baseSample.a < material.materialParameters.w) discard;
 
     vec3 albedo = max(baseSample.rgb, vec3(0.0));
-    vec4 mr = texture(metallicRoughnessMap, uv);
+    vec4 mr = texture(metallicRoughnessMap, metallicRoughnessUv);
     float roughnessSample = material.textureOptions.x > 0.5
-        ? texture(roughnessMap, uv).r : mr.g;
+        ? texture(roughnessMap, roughnessUv).r : mr.g;
     float roughness = clamp(material.materialParameters.x * roughnessSample, 0.045, 1.0);
     float metallic = clamp(material.materialParameters.y * mr.b, 0.0, 1.0);
-    float ao = mix(1.0, texture(occlusionMap, uv).r,
+    float ao = mix(1.0, texture(occlusionMap, occlusionUv).r,
                    clamp(material.materialParameters.z, 0.0, 1.0));
 
     vec3 N = normalize(worldNormal);
@@ -103,11 +137,11 @@ void main() {
     }
     T = normalize(T);
     vec3 B = normalize(cross(N, T)) * sign(tangentSign);
-    vec3 tangentNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
+    vec3 tangentNormal = texture(normalMap, normalUv).xyz * 2.0 - 1.0;
     tangentNormal.xy *= material.materialOptions.y;
     N = normalize(mat3(T, B, N) * tangentNormal);
 
-    vec3 emission = texture(emissiveMap, uv).rgb *
+    vec3 emission = texture(emissiveMap, emissiveUv).rgb *
                     material.emissive.rgb * material.emissive.a;
     vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
     vec3 color;

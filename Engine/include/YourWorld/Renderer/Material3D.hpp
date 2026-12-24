@@ -1,5 +1,6 @@
 #pragma once
 
+#include "YourWorld/Math/Vec2.hpp"
 #include "YourWorld/Math/Vec3.hpp"
 
 #include <cstdint>
@@ -18,6 +19,12 @@ struct TextureSource3D final {
     [[nodiscard]] bool empty() const noexcept {
         return path.empty() && (!encodedBytes || encodedBytes->empty());
     }
+};
+
+struct TextureTransform3D final {
+    Vec2 offset{};
+    Vec2 scale{1.0f, 1.0f};
+    float rotation = 0.0f;
 };
 
 struct Material3D final {
@@ -46,6 +53,14 @@ struct Material3D final {
     TextureSource3D emissiveTexture;
     // Optional scalar roughness map; overrides the G channel of metallicRoughnessTexture.
     TextureSource3D roughnessTexture;
+
+    // KHR_texture_transform values for each independent material texture slot.
+    TextureTransform3D baseColorTextureTransform{};
+    TextureTransform3D normalTextureTransform{};
+    TextureTransform3D metallicRoughnessTextureTransform{};
+    TextureTransform3D occlusionTextureTransform{};
+    TextureTransform3D emissiveTextureTransform{};
+    TextureTransform3D roughnessTextureTransform{};
 };
 
 } // namespace yw::renderer
