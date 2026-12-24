@@ -755,8 +755,17 @@ bool Renderer3D::create(void* nativeWindow) {
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->pipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
 
-    // HUD geometry (crosshair) must remain visible regardless of world depth.
+    // HUD geometry remains visible over the world and supports real alpha blending.
+    SDL_GPUColorTargetDescription overlayColorTarget = colorTarget;
+    overlayColorTarget.blend_state.enable_blend = true;
+    overlayColorTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+    overlayColorTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    overlayColorTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+    overlayColorTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+    overlayColorTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+    overlayColorTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
     SDL_GPUGraphicsPipelineCreateInfo overlayInfo = pipelineInfo;
+    overlayInfo.target_info.color_target_descriptions = &overlayColorTarget;
     overlayInfo.depth_stencil_state.enable_depth_test = false;
     overlayInfo.depth_stencil_state.enable_depth_write = false;
     impl_->overlayPipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &overlayInfo);
@@ -2193,7 +2202,7 @@ void Renderer3D::drawMesh(
     fragmentUniforms.baseColor[0] = material.baseColor.x;
     fragmentUniforms.baseColor[1] = material.baseColor.y;
     fragmentUniforms.baseColor[2] = material.baseColor.z;
-    fragmentUniforms.baseColor[3] = 1.0f;
+    fragmentUniforms.baseColor[3] = std::clamp(material.opacity, 0.0f, 1.0f);
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
