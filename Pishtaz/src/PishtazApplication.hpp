@@ -31,17 +31,9 @@ private:
         float y = 0.0f;
     };
 
-    struct RuntimeModelPart final {
-        yw::renderer::MeshHandle mesh = 0;
-        yw::renderer::Material3D material{};
-        yw::renderer::PbrTextureSet3D textures{};
-    };
-
     struct WorldModelInstance final {
-        yw::renderer::MeshHandle mesh = 0;
+        yw::renderer::ModelHandle model = 0;
         yw::Transform3D transform{};
-        yw::renderer::Material3D material{};
-        yw::renderer::PbrTextureSet3D textures{};
     };
 
     void updateTouchControls() noexcept;
@@ -73,15 +65,14 @@ private:
     yw::renderer::PbrTextureSet3D groundTextures_{};
     yw::renderer::PbrTextureSet3D sidewalkTextures_{};
 
-    std::vector<RuntimeModelPart> vehicleModelParts_;
-    std::vector<std::vector<RuntimeModelPart>> parkedVehicleModelParts_;
-    std::vector<RuntimeModelPart> treeModelParts_;
-    std::vector<RuntimeModelPart> lightPostModelParts_;
-    std::vector<RuntimeModelPart> billboardModelParts_;
-    std::vector<RuntimeModelPart> grandStandModelParts_;
-    std::vector<RuntimeModelPart> garageModelParts_;
+    yw::renderer::ModelHandle vehicleModel_ = 0;
+    std::vector<yw::renderer::ModelHandle> parkedVehicleModels_;
+    yw::renderer::ModelHandle treeModel_ = 0;
+    yw::renderer::ModelHandle lightPostModel_ = 0;
+    yw::renderer::ModelHandle billboardModel_ = 0;
+    yw::renderer::ModelHandle grandStandModel_ = 0;
+    yw::renderer::ModelHandle garageModel_ = 0;
     std::vector<WorldModelInstance> worldModelInstances_;
-    std::vector<yw::renderer::TextureHandle> importedTextures_;
 
     yw::World3D physicsWorld_{};
     yw::PhysicsWorld3D physics_{};

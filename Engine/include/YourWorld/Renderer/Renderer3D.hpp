@@ -1,11 +1,13 @@
 #pragma once
 
+#include "YourWorld/Assets/Model3D.hpp"
 #include "YourWorld/Renderer/Camera3D.hpp"
 #include "YourWorld/Renderer/Color.hpp"
 #include "YourWorld/Renderer/Material3D.hpp"
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -14,6 +16,7 @@ namespace yw::renderer {
 
 using MeshHandle = std::uint32_t;
 using TextureHandle = std::uint32_t;
+using ModelHandle = std::uint32_t;
 
 struct SandRenderInstance final {
     Vec3 position{};
@@ -41,6 +44,19 @@ struct PbrTextureSet3D final {
     TextureHandle emissive = 0;
 };
 
+struct ModelPartInfo3D final {
+    std::string name;
+    std::string materialName;
+    Material3D material{};
+};
+
+struct ModelLoadOptions3D final {
+    std::uint32_t maxTextureDimension = 1024;
+    bool fitToBounds = false;
+    Vec3 targetBounds{1.0f, 1.0f, 1.0f};
+    bool requireBaseColorTexture = false;
+};
+
 class Renderer3D final {
 public:
     Renderer3D() = default;
@@ -51,6 +67,19 @@ public:
 
     [[nodiscard]] bool create(void* nativeWindow);
     [[nodiscard]] MeshHandle createMesh(const Mesh3D& mesh);
+    [[nodiscard]] ModelHandle createModel(const assets::Model3D& model,
+        std::uint32_t maxTextureDimension = 1024, std::string* error = nullptr);
+    [[nodiscard]] ModelHandle loadModel(const std::string& path,
+        std::uint32_t maxTextureDimension = 1024, std::string* error = nullptr);
+    [[nodiscard]] ModelHandle loadModel(const std::string& path,
+        const ModelLoadOptions3D& options, std::string* error = nullptr);
+    void destroyModel(ModelHandle handle) noexcept;
+    void drawModel(ModelHandle handle, const Transform3D& transform) noexcept;
+    [[nodiscard]] std::size_t getModelPartCount(ModelHandle handle) const noexcept;
+    [[nodiscard]] bool getModelPartInfo(
+        ModelHandle handle, std::size_t partIndex, ModelPartInfo3D& output) const;
+    [[nodiscard]] bool setModelPartMaterial(
+        ModelHandle handle, std::size_t partIndex, const Material3D& material) noexcept;
     void destroyMesh(MeshHandle handle) noexcept;
     [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
     [[nodiscard]] TextureHandle createWorldTexture(const std::string& path,

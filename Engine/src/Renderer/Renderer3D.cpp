@@ -1,4 +1,5 @@
 #include "YourWorld/Renderer/Renderer3D.hpp"
+#include "YourWorld/Assets/Model3D.hpp"
 
 #include "Simulation/stb_image.h"
 
@@ -17,6 +18,7 @@
 #include <limits>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifndef YW_SHADER_DIR
@@ -29,6 +31,19 @@ namespace {
 struct GpuMesh final {
     SDL_GPUBuffer* vertexBuffer = nullptr;
     Uint32 vertexCount = 0;
+};
+
+struct GpuModelPart final {
+    MeshHandle mesh = 0;
+    std::string name;
+    std::string materialName;
+    Material3D material{};
+    PbrTextureSet3D textures{};
+};
+
+struct GpuModel final {
+    std::vector<GpuModelPart> parts;
+    std::vector<TextureHandle> textures;
 };
 
 struct alignas(16) VertexUniforms final {
@@ -583,6 +598,8 @@ public:
     Camera3D camera{};
     std::unordered_map<MeshHandle, GpuMesh> meshes;
     MeshHandle nextMeshHandle = 1;
+    std::unordered_map<ModelHandle, GpuModel> models;
+    ModelHandle nextModelHandle = 1;
     std::unordered_map<TextureHandle, SDL_GPUTexture*> uiTextures;
     TextureHandle nextUiTextureHandle = 1;
     SDL_GPUGraphicsPipeline* uiPipeline = nullptr;
@@ -667,7 +684,7 @@ bool Renderer3D::create(void* nativeWindow) {
     const char* executableBasePath = SDL_GetBasePath();
     if (executableBasePath == nullptr) {
         std::cerr << "[Renderer3D] Could not resolve executable directory for SPIR-V files: "
-                  << SDL_GetError() << '\\n';
+                  << SDL_GetError() << '\n';
         destroy();
         return false;
     }
@@ -898,6 +915,190 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     return handle;
 }
 
+
+ModelHandle Renderer3D::createModel(
+    const assets::Model3D& model, std::uint32_t maxTextureDimension,
+    std::string* error) {
+    if (error != nullptr) error->clear();
+    if (!isReady() || !model.isValid()) {
+        if (error != nullptr) *error = "Renderer is not ready or model has no triangle primitives.";
+        return 0;
+    }
+
+    GpuModel gpuModel;
+    std::vector<TextureHandle> imageHandles;
+    imageHandles.reserve(model.images.size());
+    gpuModel.textures.reserve(model.images.size());
+    gpuModel.parts.reserve(model.primitives.size());
+
+    const auto releasePartialModel = [&]() {
+        for (const GpuModelPart& part : gpuModel.parts)
+            if (part.mesh != 0) destroyMesh(part.mesh);
+        for (const TextureHandle texture : gpuModel.textures)
+            if (texture != 0) destroyUiTexture(texture);
+        gpuModel.parts.clear();
+        gpuModel.textures.clear();
+    };
+    const auto fail = [&](const std::string& message) -> ModelHandle {
+        if (error != nullptr) *error = message;
+        releasePartialModel();
+        std::cerr << "[Renderer3D][MODEL FAILED] " << message << '\n';
+        return 0;
+    };
+
+    for (std::size_t i = 0; i < model.images.size(); ++i) {
+        const assets::ModelImage3D& image = model.images[i];
+        if (image.encodedBytes.empty())
+            return fail("Model image " + std::to_string(i) + " is empty.");
+        const TextureHandle texture = createWorldTextureFromMemory(
+            image.encodedBytes.data(), image.encodedBytes.size(), maxTextureDimension);
+        if (texture == 0) {
+            return fail("Could not decode or upload model image " + std::to_string(i) +
+                " (mime=" + image.mimeType + ").");
+        }
+        imageHandles.push_back(texture);
+        gpuModel.textures.push_back(texture);
+    }
+
+    const auto resolveImage = [&](std::int32_t imageIndex, TextureHandle& texture) {
+        if (imageIndex == -1) return true;
+        if (imageIndex < 0 ||
+            static_cast<std::size_t>(imageIndex) >= imageHandles.size()) return false;
+        texture = imageHandles[static_cast<std::size_t>(imageIndex)];
+        return texture != 0;
+    };
+
+    for (const assets::ModelPrimitive3D& primitive : model.primitives) {
+        GpuModelPart part;
+        part.name = primitive.name;
+        part.materialName = primitive.materialName;
+        part.material = primitive.material;
+        if (!resolveImage(primitive.baseColorImage, part.textures.baseColor) ||
+            !resolveImage(primitive.normalImage, part.textures.normal) ||
+            !resolveImage(primitive.metallicRoughnessImage,
+                part.textures.metallicRoughness) ||
+            !resolveImage(primitive.occlusionImage, part.textures.ambientOcclusion) ||
+            !resolveImage(primitive.emissiveImage, part.textures.emissive)) {
+            return fail("A material in model references an invalid or unavailable image.");
+        }
+        part.mesh = createMesh(primitive.mesh);
+        if (part.mesh == 0)
+            return fail("Could not upload model mesh: " + primitive.name);
+        gpuModel.parts.push_back(std::move(part));
+    }
+
+    if (gpuModel.parts.empty()) return fail("Model did not produce any renderable primitives.");
+    const ModelHandle handle = impl_->nextModelHandle++;
+    impl_->models.emplace(handle, std::move(gpuModel));
+    std::cout << "[Renderer3D][MODEL OK] Loaded " << model.primitives.size()
+              << " primitives and " << model.images.size() << " images.\n";
+    return handle;
+}
+
+
+ModelHandle Renderer3D::loadModel(
+    const std::string& path, std::uint32_t maxTextureDimension, std::string* error) {
+    ModelLoadOptions3D options;
+    options.maxTextureDimension = maxTextureDimension;
+    return loadModel(path, options, error);
+}
+
+ModelHandle Renderer3D::loadModel(
+    const std::string& path, const ModelLoadOptions3D& options, std::string* error) {
+    assets::Model3D model;
+    std::string importError;
+    if (!assets::loadGLBModel(path, model, importError)) {
+        if (error != nullptr) *error = importError;
+        std::cerr << "[Renderer3D][MODEL IMPORT FAILED] " << path
+                  << ": " << importError << '\n';
+        return 0;
+    }
+
+    if (options.requireBaseColorTexture) {
+        const bool hasBaseColor = std::any_of(model.primitives.begin(),
+            model.primitives.end(), [](const assets::ModelPrimitive3D& part) {
+                return part.baseColorImage >= 0;
+            });
+        if (!hasBaseColor) {
+            if (error != nullptr) *error = "Model has no base-color texture.";
+            std::cerr << "[Renderer3D][MODEL VALIDATION FAILED] "
+                      << path << ": no base-color texture.\n";
+            return 0;
+        }
+    }
+
+    if (options.fitToBounds &&
+        !assets::fitModelToBounds(model, options.targetBounds)) {
+        if (error != nullptr) *error = "Model could not be fitted to the requested bounds.";
+        std::cerr << "[Renderer3D][MODEL VALIDATION FAILED] "
+                  << path << ": invalid fit bounds or empty geometry.\n";
+        return 0;
+    }
+
+    const ModelHandle handle = createModel(
+        model, options.maxTextureDimension, error);
+    if (handle == 0)
+        std::cerr << "[Renderer3D][MODEL UPLOAD FAILED] " << path << '\n';
+    return handle;
+}
+
+
+std::size_t Renderer3D::getModelPartCount(ModelHandle handle) const noexcept {
+    if (impl_ == nullptr || handle == 0) return 0;
+    const auto found = impl_->models.find(handle);
+    return found == impl_->models.end() ? 0 : found->second.parts.size();
+}
+
+bool Renderer3D::getModelPartInfo(
+    ModelHandle handle, std::size_t partIndex, ModelPartInfo3D& output) const {
+    if (impl_ == nullptr || handle == 0) return false;
+    const auto found = impl_->models.find(handle);
+    if (found == impl_->models.end() || partIndex >= found->second.parts.size())
+        return false;
+    const GpuModelPart& part = found->second.parts[partIndex];
+    output.name = part.name;
+    output.materialName = part.materialName;
+    output.material = part.material;
+    return true;
+}
+
+bool Renderer3D::setModelPartMaterial(
+    ModelHandle handle, std::size_t partIndex, const Material3D& material) noexcept {
+    if (impl_ == nullptr || handle == 0) return false;
+    const auto found = impl_->models.find(handle);
+    if (found == impl_->models.end() || partIndex >= found->second.parts.size())
+        return false;
+    found->second.parts[partIndex].material = material;
+    return true;
+}
+
+void Renderer3D::destroyModel(ModelHandle handle) noexcept {
+    if (impl_ == nullptr || impl_->device == nullptr || handle == 0) return;
+    const auto found = impl_->models.find(handle);
+    if (found == impl_->models.end()) return;
+    for (const GpuModelPart& part : found->second.parts)
+        if (part.mesh != 0) destroyMesh(part.mesh);
+    for (const TextureHandle texture : found->second.textures)
+        if (texture != 0) destroyUiTexture(texture);
+    impl_->models.erase(found);
+}
+
+void Renderer3D::drawModel(
+    ModelHandle handle, const Transform3D& transform) noexcept {
+    if (!isReady() || !impl_->frameActive || handle == 0) return;
+    const auto found = impl_->models.find(handle);
+    if (found == impl_->models.end()) return;
+    for (const GpuModelPart& part : found->second.parts) {
+        const bool hasTexture = part.textures.baseColor != 0 ||
+            part.textures.normal != 0 || part.textures.roughness != 0 ||
+            part.textures.ambientOcclusion != 0 ||
+            part.textures.metallicRoughness != 0 || part.textures.emissive != 0;
+        if (hasTexture) drawPbrTexturedMesh(
+            part.mesh, transform, part.material, part.textures);
+        else drawMesh(part.mesh, transform, part.material);
+    }
+}
+
 TextureHandle Renderer3D::createUiTexture(const std::string& path) {
     if (!isReady() || path.empty() || impl_->uiSampler == nullptr) return 0;
     std::size_t encodedSize = 0;
@@ -1011,7 +1212,7 @@ TextureHandle Renderer3D::createWorldTexture(
     if (encodedData == nullptr || encodedSize == 0) {
         if (encodedData != nullptr) SDL_free(encodedData);
         std::cerr << "[Renderer3D] Could not read world texture " << path
-                  << ": " << SDL_GetError() << '\\n';
+                  << ": " << SDL_GetError() << '\n';
         return 0;
     }
     const TextureHandle result = createWorldTextureFromMemory(
@@ -1580,7 +1781,7 @@ bool Renderer3D::updateDustInstances(const std::vector<DustRenderInstance>& inst
     }
     const Uint32 byteCount = static_cast<Uint32>(gpuInstances.size() * sizeof(DustGpuInstance));
     if (!uploadBuffer(impl_->device, impl_->dustInstanceBuffer, gpuInstances.data(), byteCount)) {
-        std::cerr << "[DustRenderer] Billboard instance upload failed: " << SDL_GetError() << '\\n';
+        std::cerr << "[DustRenderer] Billboard instance upload failed: " << SDL_GetError() << '\n';
         return false;
     }
     impl_->dustInstanceCount = static_cast<Uint32>(gpuInstances.size());
@@ -1597,7 +1798,7 @@ bool Renderer3D::updateSandSurface(const std::vector<MeshVertex3D>& vertices) {
     }
     const Uint32 byteCount = static_cast<Uint32>(vertices.size() * sizeof(MeshVertex3D));
     if (!uploadBuffer(impl_->device, impl_->sandSurfaceBuffer, vertices.data(), byteCount)) {
-        std::cerr << "[SandRenderer] Heightfield upload failed: " << SDL_GetError() << '\\n';
+        std::cerr << "[SandRenderer] Heightfield upload failed: " << SDL_GetError() << '\n';
         return false;
     }
     impl_->sandSurfaceVertexCount = static_cast<Uint32>(vertices.size());
@@ -2168,6 +2369,7 @@ void Renderer3D::destroy() noexcept {
                 SDL_ReleaseGPUBuffer(impl_->device, mesh.vertexBuffer);
             }
         }
+        impl_->models.clear();
         impl_->meshes.clear();
         for (auto& [handle, texture] : impl_->uiTextures) {
             (void)handle;

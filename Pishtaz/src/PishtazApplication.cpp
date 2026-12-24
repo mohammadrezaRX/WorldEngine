@@ -1,5 +1,4 @@
 #include "PishtazApplication.hpp"
-#include "GlbModelLoader.hpp"
 
 #include <SDL3/SDL.h>
 
@@ -304,150 +303,42 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return false;
     }
 
-    const auto normalizeVehicleGeometry = [](std::vector<ImportedGlbPrimitive>& primitives) {
-        yw::Vec3 minimum{1.0e9f, 1.0e9f, 1.0e9f};
-        yw::Vec3 maximum{-1.0e9f, -1.0e9f, -1.0e9f};
-        bool foundVertex = false;
-        for (const ImportedGlbPrimitive& primitive : primitives) {
-            for (const auto& vertex : primitive.mesh.vertices) {
-                minimum.x = std::min(minimum.x, vertex.position.x);
-                minimum.y = std::min(minimum.y, vertex.position.y);
-                minimum.z = std::min(minimum.z, vertex.position.z);
-                maximum.x = std::max(maximum.x, vertex.position.x);
-                maximum.y = std::max(maximum.y, vertex.position.y);
-                maximum.z = std::max(maximum.z, vertex.position.z);
-                foundVertex = true;
-            }
-        }
-        if (!foundVertex) return;
-        const yw::Vec3 extent = maximum - minimum;
-        const float fitScale = std::min({
-            1.82f / std::max(extent.x, 0.001f),
-            1.48f / std::max(extent.y, 0.001f),
-            4.30f / std::max(extent.z, 0.001f)
-        });
-        const yw::Vec3 center = (minimum + maximum) * 0.5f;
-        for (ImportedGlbPrimitive& primitive : primitives) {
-            for (auto& vertex : primitive.mesh.vertices)
-                vertex.position = (vertex.position - center) * fitScale;
-        }
-    };
+
 
     const auto importModel = [&](const std::string& relativePath,
-        std::vector<RuntimeModelPart>& destination, bool vehicleModel = false) {
-        std::vector<ImportedGlbPrimitive> imported;
-        std::vector<ImportedGlbImage> modelImages;
+        yw::renderer::ModelHandle& destination, bool vehicleModel = false) {
+        yw::renderer::ModelLoadOptions3D options;
+        options.maxTextureDimension = 1024;
+        if (vehicleModel) {
+            options.fitToBounds = true;
+            options.targetBounds = {1.82f, 1.48f, 4.30f};
+            options.requireBaseColorTexture = true;
+        }
+
         std::string error;
-        if (!loadGlbModel(modelAssetPath(relativePath), imported, modelImages, error)) {
+        const auto modelHandle = renderer.loadModel(
+            modelAssetPath(relativePath), options, &error);
+        if (modelHandle == 0) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz][GLB FAILED] %s | %s", relativePath.c_str(), error.c_str());
-            return false;
-        }
-        if (vehicleModel) normalizeVehicleGeometry(imported);
-
-        std::vector<yw::renderer::TextureHandle> imageHandles(modelImages.size(), 0);
-        std::vector<yw::renderer::TextureHandle> pendingTextures;
-        const auto releasePendingTextures = [&]() {
-            for (const auto texture : pendingTextures)
-                if (texture != 0) renderer.destroyUiTexture(texture);
-            pendingTextures.clear();
-        };
-
-        // Every image declared by the model must decode and reach the GPU.
-        // Never keep a partially textured model alive.
-        for (std::size_t i = 0; i < modelImages.size(); ++i) {
-            const ImportedGlbImage& image = modelImages[i];
-            if (image.encodedBytes.empty()) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB IMAGE FAILED] %s image %zu is empty.",
-                    relativePath.c_str(), i);
-                releasePendingTextures();
-                return false;
-            }
-            const auto texture = renderer.createWorldTextureFromMemory(
-                image.encodedBytes.data(), image.encodedBytes.size(), 1024);
-            if (texture == 0) {
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB IMAGE FAILED] %s image %zu failed GPU upload (mime=%s, bytes=%zu).",
-                    relativePath.c_str(), i, image.mimeType.c_str(), image.encodedBytes.size());
-                releasePendingTextures();
-                return false;
-            }
-            imageHandles[i] = texture;
-            pendingTextures.push_back(texture);
-        }
-
-        const auto resolveImage = [&](std::int32_t imageIndex,
-            yw::renderer::TextureHandle& handle) {
-            if (imageIndex == -1) return true;
-            if (imageIndex < 0 ||
-                static_cast<std::size_t>(imageIndex) >= imageHandles.size()) return false;
-            handle = imageHandles[static_cast<std::size_t>(imageIndex)];
-            return handle != 0;
-        };
-
-        std::vector<RuntimeModelPart> pendingParts;
-        pendingParts.reserve(imported.size());
-        bool vehicleHasBaseColorTexture = false;
-        for (const ImportedGlbPrimitive& primitive : imported) {
-            RuntimeModelPart part;
-            if (!resolveImage(primitive.baseColorImage, part.textures.baseColor) ||
-                !resolveImage(primitive.normalImage, part.textures.normal) ||
-                !resolveImage(primitive.metallicRoughnessImage,
-                    part.textures.metallicRoughness) ||
-                !resolveImage(primitive.occlusionImage,
-                    part.textures.ambientOcclusion) ||
-                !resolveImage(primitive.emissiveImage,
-                    part.textures.emissive)) {
-                for (const RuntimeModelPart& created : pendingParts)
-                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
-                releasePendingTextures();
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB MATERIAL FAILED] %s has an unresolved referenced texture.",
-                    relativePath.c_str());
-                return false;
-            }
-
-            // A vehicle must contain its own painted/base-color map, but
-            // textureless glass, chrome or trim primitives keep their authored
-            // glTF material factors instead of borrowing another texture.
-            vehicleHasBaseColorTexture = vehicleHasBaseColorTexture ||
-                part.textures.baseColor != 0;
-
-            part.mesh = renderer.createMesh(primitive.mesh);
-            if (part.mesh == 0) {
-                for (const RuntimeModelPart& created : pendingParts)
-                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
-                releasePendingTextures();
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB MESH FAILED] Could not upload mesh for %s.",
-                    relativePath.c_str());
-                return false;
-            }
-            part.material = primitive.material;
-            pendingParts.push_back(part);
-        }
-        if (vehicleModel && !vehicleHasBaseColorTexture) {
-            for (const RuntimeModelPart& created : pendingParts)
-                if (created.mesh != 0) renderer.destroyMesh(created.mesh);
-            releasePendingTextures();
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz][GLB MATERIAL FAILED] Vehicle %s has no base-color image.",
-                relativePath.c_str());
+                "[Pishtaz][MODEL LOAD FAILED] %s | %s",
+                relativePath.c_str(), error.c_str());
             return false;
         }
 
-        destination = std::move(pendingParts);
-        importedTextures_.insert(
-            importedTextures_.end(), pendingTextures.begin(), pendingTextures.end());
-        SDL_Log("[Pishtaz][GLB OK] %s | primitives=%zu | image-files=%zu | GPU-textures=%zu",
-            relativePath.c_str(), destination.size(), modelImages.size(), pendingTextures.size());
-        return !destination.empty();
+        destination = modelHandle;
+        SDL_Log("[Pishtaz][MODEL READY] %s | parts=%zu",
+            relativePath.c_str(), renderer.getModelPartCount(modelHandle));
+        return true;
     };
 
-    if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModelParts_, true)) {
+    std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
+              << ", ground=" << hasPbrTextureSet(groundTextures_)
+              << ", sidewalks=" << hasPbrTextureSet(sidewalkTextures_) << '\n';
+
+
+    if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModel_, true)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz] Selected player vehicle failed strict model/material loading.");
+            "[Pishtaz] The selected player vehicle could not be loaded by WorldEngine.");
         return false;
     }
 
@@ -458,83 +349,74 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         "Vehicles/GenericCC0/yellow-sedan.glb",
         "Vehicles/GenericCC0/orange-sedan.glb"
     }};
-    parkedVehicleModelParts_.resize(parkedVehiclePaths.size());
+    parkedVehicleModels_.assign(parkedVehiclePaths.size(), 0);
     for (std::size_t i = 0; i < parkedVehiclePaths.size(); ++i) {
-        if (!importModel(parkedVehiclePaths[i], parkedVehicleModelParts_[i], true)) {
-            // The failed car is omitted completely. Never replace it with a
-            // different model or a generated primitive.
+        if (!importModel(parkedVehiclePaths[i], parkedVehicleModels_[i], true)) {
             SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
                 "[Pishtaz][ASSET OMITTED] Parked vehicle removed: %s",
                 parkedVehiclePaths[i].c_str());
         }
     }
 
-    if (!importModel("Environment/tree-large.glb", treeModelParts_))
+    if (!importModel("Environment/tree-large.glb", treeModel_))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Tree model removed; its GLB or texture failed.");
-    if (!importModel("Environment/light-post-modern.glb", lightPostModelParts_))
+    if (!importModel("Environment/light-post-modern.glb", lightPostModel_))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Light-post model removed; its GLB or texture failed.");
-    if (!importModel("Environment/billboard-low.glb", billboardModelParts_))
+    if (!importModel("Environment/billboard-low.glb", billboardModel_))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Billboard model removed; its GLB or texture failed.");
-    if (!importModel("Environment/grand-stand.glb", grandStandModelParts_))
+    if (!importModel("Environment/grand-stand.glb", grandStandModel_))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Grandstand model removed; its GLB or texture failed.");
-    if (!importModel("Environment/pits-garage.glb", garageModelParts_))
+    if (!importModel("Environment/pits-garage.glb", garageModel_))
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Garage model removed; its GLB or texture failed.");
 
-    std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
-              << ", ground=" << hasPbrTextureSet(groundTextures_)
-              << ", sidewalks=" << hasPbrTextureSet(sidewalkTextures_) << '\n';
-
-    const auto addImportedInstances = [&](const std::vector<RuntimeModelPart>& parts,
+    const auto addImportedInstances = [&](yw::renderer::ModelHandle model,
         yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
-        for (const RuntimeModelPart& part : parts) {
-            WorldModelInstance instance;
-            instance.mesh = part.mesh;
-            instance.material = part.material;
-            instance.textures = part.textures;
-            instance.transform.position = position;
-            instance.transform.scale = scale;
-            instance.transform.rotation = rotation;
-            worldModelInstances_.push_back(instance);
-        }
+        if (model == 0) return;
+        WorldModelInstance instance;
+        instance.model = model;
+        instance.transform.position = position;
+        instance.transform.scale = scale;
+        instance.transform.rotation = rotation;
+        worldModelInstances_.push_back(instance);
     };
 
     // Populate the trackside with actual imported trees and lamp posts only.
     for (int i = 0; i < 15; ++i) {
         const float z = -10.0f + static_cast<float>(i) * 27.0f;
         for (const float side : {-1.0f, 1.0f}) {
-            if ((i % 2) == 0 && !treeModelParts_.empty()) {
-                addImportedInstances(treeModelParts_,
+            if ((i % 2) == 0 && treeModel_ != 0) {
+                addImportedInstances(treeModel_,
                     {side * 14.0f, 0.0f, z + 7.0f}, {4.5f, 4.5f, 4.5f});
             }
-            if ((i % 2) != 0 && !lightPostModelParts_.empty()) {
-                addImportedInstances(lightPostModelParts_,
+            if ((i % 2) != 0 && lightPostModel_ != 0) {
+                addImportedInstances(lightPostModel_,
                     {side * 8.6f, 0.0f, z + 7.0f}, {4.0f, 4.0f, 4.0f});
             }
         }
     }
 
-    if (!billboardModelParts_.empty()) {
+    if (billboardModel_ != 0) {
         for (int i = 0; i < 5; ++i) {
             const float z = 24.0f + static_cast<float>(i) * 70.0f;
             for (const float side : {-1.0f, 1.0f})
-                addImportedInstances(billboardModelParts_,
+                addImportedInstances(billboardModel_,
                     {side * 10.2f, 0.0f, z}, {3.0f, 3.0f, 3.0f},
                     {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
         }
     }
 
-    if (!grandStandModelParts_.empty())
-        addImportedInstances(grandStandModelParts_, {-19.0f, 0.0f, 145.0f},
+    if (grandStandModel_ != 0)
+        addImportedInstances(grandStandModel_, {-19.0f, 0.0f, 145.0f},
             {8.0f, 8.0f, 8.0f});
-    if (!garageModelParts_.empty()) {
-        addImportedInstances(garageModelParts_, {19.0f, 0.0f, 205.0f},
+    if (garageModel_ != 0) {
+        addImportedInstances(garageModel_, {19.0f, 0.0f, 205.0f},
             {8.0f, 8.0f, 8.0f});
-        addImportedInstances(garageModelParts_, {19.0f, 0.0f, 245.0f},
+        addImportedInstances(garageModel_, {19.0f, 0.0f, 245.0f},
             {8.0f, 8.0f, 8.0f});
     }
 
@@ -546,9 +428,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         {17.0f, 0.74f, 276.0f},
         {-17.0f, 0.74f, 346.0f}
     }};
-    for (std::size_t i = 0; i < parkedVehicleModelParts_.size(); ++i) {
-        if (parkedVehicleModelParts_[i].empty()) continue;
-        addImportedInstances(parkedVehicleModelParts_[i],
+    for (std::size_t i = 0; i < parkedVehicleModels_.size(); ++i) {
+        if (parkedVehicleModels_[i] == 0) continue;
+        addImportedInstances(parkedVehicleModels_[i],
             parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
     }
 
@@ -948,23 +830,6 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
 
-    const auto drawImportedMesh = [&](yw::renderer::MeshHandle mesh,
-        const yw::Transform3D& transform, const yw::renderer::Material3D& modelMaterial,
-        const yw::renderer::PbrTextureSet3D& modelTextures) {
-        const bool hasAnyTexture = modelTextures.baseColor != 0 ||
-            modelTextures.normal != 0 || modelTextures.roughness != 0 ||
-            modelTextures.ambientOcclusion != 0 ||
-            modelTextures.metallicRoughness != 0 ||
-            modelTextures.emissive != 0;
-        if (hasAnyTexture) {
-            renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial, modelTextures);
-        } else {
-            // An untextured GLB material is rendered only with its own glTF factors.
-            // No other model's texture pack or generated map is substituted.
-            renderer.drawMesh(mesh, transform, modelMaterial);
-        }
-    };
-
     // PBR road, grass and concrete surfaces replace flat world-color planes.
     // The 3D dressing and vehicles below are imported meshes, not box-built props.
     yw::Transform3D ground;
@@ -989,19 +854,14 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         }
     }
 
-    for (const WorldModelInstance& instance : worldModelInstances_) {
-        drawImportedMesh(instance.mesh, instance.transform, instance.material,
-            instance.textures);
-    }
+    for (const WorldModelInstance& instance : worldModelInstances_)
+        renderer.drawModel(instance.model, instance.transform);
 
     yw::Transform3D vehicleTransform;
     vehicleTransform.position = carPosition_;
     vehicleTransform.rotation = carRotation_;
     vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
-    for (const RuntimeModelPart& part : vehicleModelParts_) {
-        drawImportedMesh(part.mesh, vehicleTransform, part.material,
-            part.textures);
-    }
+    renderer.drawModel(vehicleModel_, vehicleTransform);
 
     // The selected GLB contains complete, integrated wheel geometry.
     // Do not draw a second set of procedural wheels/springs over those baked wheels.
@@ -1037,28 +897,24 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     for (const auto texture : worldTextures) {
         if (texture != 0) renderer.destroyUiTexture(texture);
     }
-    for (const auto texture : importedTextures_) {
-        if (texture != 0) renderer.destroyUiTexture(texture);
-    }
-    importedTextures_.clear();
     roadTextures_ = {};
     groundTextures_ = {};
     sidewalkTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
 
-    const auto destroyModelParts = [&](std::vector<RuntimeModelPart>& parts) {
-        for (const RuntimeModelPart& part : parts)
-            if (part.mesh != 0) renderer.destroyMesh(part.mesh);
-        parts.clear();
+
+    const auto destroyModel = [&](yw::renderer::ModelHandle& model) {
+        if (model != 0) renderer.destroyModel(model);
+        model = 0;
     };
-    destroyModelParts(vehicleModelParts_);
-    for (auto& parts : parkedVehicleModelParts_) destroyModelParts(parts);
-    parkedVehicleModelParts_.clear();
-    destroyModelParts(treeModelParts_);
-    destroyModelParts(lightPostModelParts_);
-    destroyModelParts(billboardModelParts_);
-    destroyModelParts(grandStandModelParts_);
-    destroyModelParts(garageModelParts_);
+    destroyModel(vehicleModel_);
+    for (auto& model : parkedVehicleModels_) destroyModel(model);
+    parkedVehicleModels_.clear();
+    destroyModel(treeModel_);
+    destroyModel(lightPostModel_);
+    destroyModel(billboardModel_);
+    destroyModel(grandStandModel_);
+    destroyModel(garageModel_);
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =

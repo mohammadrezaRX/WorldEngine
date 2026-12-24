@@ -19,7 +19,6 @@ add_subdirectory("${WORLDENGINE_ROOT}" "${CMAKE_CURRENT_BINARY_DIR}/WorldEngineB
 set(PISHTAZ_SOURCES
     src/main.cpp
     src/PishtazApplication.cpp
-    src/GlbModelLoader.cpp
 )
 
 if(ANDROID)
@@ -31,9 +30,7 @@ else()
     set(PISHTAZ_TARGET PishtazGame)
 endif()
 
-target_link_libraries(${PISHTAZ_TARGET} PRIVATE WorldEngine::Engine SDL3::SDL3 meshoptimizer)
-target_include_directories(${PISHTAZ_TARGET} PRIVATE
-    "${WORLDENGINE_ROOT}/Engine/ThirdParty/cgltf")
+target_link_libraries(${PISHTAZ_TARGET} PRIVATE WorldEngine::Engine SDL3::SDL3)
 target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
     PISHTAZ_UI_ASSET_DIR="Assets/Imported/UI/Kenney"
     PISHTAZ_TEXTURE_ASSET_DIR="Assets/Imported/Textures"

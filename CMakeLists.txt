@@ -223,8 +223,9 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/ThirdParty/cgltf"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt meshoptimizer)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.

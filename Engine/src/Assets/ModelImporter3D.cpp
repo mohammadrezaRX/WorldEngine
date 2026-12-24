@@ -1,6 +1,6 @@
 #define CGLTF_IMPLEMENTATION
 #include "cgltf.h"
-#include "GlbModelLoader.hpp"
+#include "YourWorld/Assets/Model3D.hpp"
 
 #include <meshoptimizer.h>
 #include <SDL3/SDL.h>
@@ -14,7 +14,7 @@
 #include <memory>
 #include <utility>
 
-namespace pishtaz {
+namespace yw::assets {
 namespace {
 
 struct CgltfDeleter final {
@@ -138,7 +138,7 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
 [[nodiscard]] yw::renderer::Material3D readMaterial(
     const cgltf_material* source, const cgltf_data& data,
-    ImportedGlbPrimitive& imported) {
+    ModelPrimitive3D& imported) {
     yw::renderer::Material3D material;
     imported.baseColorImage = -1;
     imported.normalImage = -1;
@@ -200,12 +200,12 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
 [[nodiscard]] bool copyEmbeddedImages(
     const cgltf_data& data, const std::string& modelPath,
-    std::vector<ImportedGlbImage>& output, std::string& error) {
+    std::vector<ModelImage3D>& output, std::string& error) {
     output.clear();
     output.resize(data.images_count);
     for (cgltf_size i = 0; i < data.images_count; ++i) {
         const cgltf_image& image = data.images[i];
-        ImportedGlbImage& imported = output[i];
+        ModelImage3D& imported = output[i];
         if (image.mime_type != nullptr) imported.mimeType = image.mime_type;
 
         if (image.buffer_view != nullptr) {
@@ -265,8 +265,9 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 [[nodiscard]] bool appendPrimitive(
     const cgltf_primitive& primitive,
     const cgltf_float world[16],
+    const std::string& primitiveName,
     const cgltf_data& data,
-    std::vector<ImportedGlbPrimitive>& output,
+    std::vector<ModelPrimitive3D>& output,
     std::string& error) {
     if (primitive.type != cgltf_primitive_type_triangles) return true;
 
@@ -298,7 +299,10 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         return false;
     }
 
-    ImportedGlbPrimitive imported;
+    ModelPrimitive3D imported;
+    imported.name = primitiveName;
+    if (primitive.material != nullptr && primitive.material->name != nullptr)
+        imported.materialName = primitive.material->name;
     imported.material = readMaterial(primitive.material, data, imported);
     imported.mesh.vertices.resize(positions->count);
 
@@ -390,13 +394,18 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 [[nodiscard]] bool appendNode(
     const cgltf_node* node,
     const cgltf_data& data,
-    std::vector<ImportedGlbPrimitive>& output,
+    std::vector<ModelPrimitive3D>& output,
     std::string& error) {
     cgltf_float world[16]{};
     cgltf_node_transform_world(node, world);
     if (node->mesh != nullptr) {
         for (cgltf_size i = 0; i < node->mesh->primitives_count; ++i) {
-            if (!appendPrimitive(node->mesh->primitives[i], world, data, output, error))
+            const char* nodeName = node->name != nullptr && node->name[0] != '\0'
+                ? node->name : node->mesh->name;
+            const std::string baseName = nodeName != nullptr ? nodeName : "Node";
+            const std::string primitiveName = baseName + "/Primitive_" + std::to_string(i);
+            if (!appendPrimitive(node->mesh->primitives[i], world, primitiveName,
+                    data, output, error))
                 return false;
         }
     }
@@ -408,10 +417,10 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
 } // namespace
 
-bool loadGlbModel(
+static bool loadGLBModelData(
     const std::string& path,
-    std::vector<ImportedGlbPrimitive>& output,
-    std::vector<ImportedGlbImage>& images,
+    std::vector<ModelPrimitive3D>& output,
+    std::vector<ModelImage3D>& images,
     std::string& error) {
     output.clear();
     images.clear();
@@ -471,7 +480,11 @@ bool loadGlbModel(
         };
         for (cgltf_size i = 0; i < data->meshes_count; ++i) {
             for (cgltf_size p = 0; p < data->meshes[i].primitives_count; ++p) {
-                if (!appendPrimitive(data->meshes[i].primitives[p], identity, *data, output, error)) {
+                const std::string meshName = data->meshes[i].name != nullptr
+                    ? data->meshes[i].name : "Mesh_" + std::to_string(i);
+                const std::string primitiveName = meshName + "/Primitive_" + std::to_string(p);
+                if (!appendPrimitive(data->meshes[i].primitives[p], identity,
+                        primitiveName, *data, output, error)) {
                     output.clear();
                     return false;
                 }
@@ -487,4 +500,47 @@ bool loadGlbModel(
     return true;
 }
 
-} // namespace pishtaz
+bool loadGLBModel(const std::string& path, Model3D& model, std::string& error) {
+    Model3D loaded;
+    if (!loadGLBModelData(path, loaded.primitives, loaded.images, error)) {
+        model = {};
+        return false;
+    }
+    model = std::move(loaded);
+    return true;
+}
+
+bool fitModelToBounds(Model3D& model, const Vec3& targetBounds) noexcept {
+    if (targetBounds.x <= 0.0f || targetBounds.y <= 0.0f ||
+        targetBounds.z <= 0.0f || model.primitives.empty()) return false;
+    Vec3 minimum{std::numeric_limits<float>::max(),
+        std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 maximum{std::numeric_limits<float>::lowest(),
+        std::numeric_limits<float>::lowest(), std::numeric_limits<float>::lowest()};
+    bool foundVertex = false;
+    for (const ModelPrimitive3D& primitive : model.primitives) {
+        for (const auto& vertex : primitive.mesh.vertices) {
+            minimum.x = std::min(minimum.x, vertex.position.x);
+            minimum.y = std::min(minimum.y, vertex.position.y);
+            minimum.z = std::min(minimum.z, vertex.position.z);
+            maximum.x = std::max(maximum.x, vertex.position.x);
+            maximum.y = std::max(maximum.y, vertex.position.y);
+            maximum.z = std::max(maximum.z, vertex.position.z);
+            foundVertex = true;
+        }
+    }
+    if (!foundVertex) return false;
+    const Vec3 extent = maximum - minimum;
+    if (extent.x <= 1.0e-6f || extent.y <= 1.0e-6f || extent.z <= 1.0e-6f)
+        return false;
+    const float scale = std::min({targetBounds.x / extent.x,
+        targetBounds.y / extent.y, targetBounds.z / extent.z});
+    const Vec3 center = (minimum + maximum) * 0.5f;
+    for (ModelPrimitive3D& primitive : model.primitives) {
+        for (auto& vertex : primitive.mesh.vertices)
+            vertex.position = (vertex.position - center) * scale;
+    }
+    return true;
+}
+
+} // namespace yw::assets
