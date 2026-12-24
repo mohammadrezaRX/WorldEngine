@@ -40,8 +40,29 @@ FetchContent_Declare(
 FetchContent_MakeAvailable(SDL3)
 # SDL_ttf's CMake package discovery requires SDL3Config.cmake even when SDL3
 # was added through FetchContent. Point it at SDL3's generated build-tree config.
-FetchContent_GetProperties(SDL3 BINARY_DIR SDL3_BINARY_DIR)
+FetchContent_GetProperties(SDL3 SOURCE_DIR SDL3_SOURCE_DIR BINARY_DIR SDL3_BINARY_DIR)
 set(SDL3_DIR "${SDL3_BINARY_DIR}" CACHE PATH "SDL3 FetchContent package config" FORCE)
+
+# SDL3 exposes these aliases in normal builds; keep them explicit for SDL_ttf's
+# package-detection guard when SDL3 is brought in through FetchContent.
+if(TARGET SDL3_Headers AND NOT TARGET SDL3::Headers)
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+elseif(NOT TARGET SDL3::Headers)
+    add_library(SDL3_Headers INTERFACE)
+    target_include_directories(SDL3_Headers INTERFACE
+        "${SDL3_SOURCE_DIR}/include" "${SDL3_BINARY_DIR}/include-revision")
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+endif()
+if(NOT TARGET SDL3::SDL3)
+    if(TARGET SDL3-static)
+        add_library(SDL3::SDL3 ALIAS SDL3-static)
+    elseif(TARGET SDL3-shared)
+        add_library(SDL3::SDL3 ALIAS SDL3-shared)
+    endif()
+endif()
+if(TARGET SDL3-shared AND NOT TARGET SDL3::SDL3-shared)
+    add_library(SDL3::SDL3-shared ALIAS SDL3-shared)
+endif()
 
 # SDL_ttf provides UTF-8 text rasterization; HarfBuzz is enabled for proper
 # script shaping (including right-to-left scripts). Its pinned submodules keep
