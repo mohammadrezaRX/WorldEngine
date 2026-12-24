@@ -329,11 +329,24 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* loadJpegTexture(
     SDL_GPUDevice* device, const std::string& path, Uint32 maxDimension) {
+    std::size_t encodedSize = 0;
+    void* encodedData = SDL_LoadFile(path.c_str(), &encodedSize);
+    if (encodedData == nullptr || encodedSize == 0 ||
+        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        if (encodedData != nullptr) SDL_free(encodedData);
+        std::cerr << "[Renderer3D] Could not read texture " << path
+                  << ": " << SDL_GetError() << '\\n';
+        return nullptr;
+    }
+
     int sourceWidth = 0;
     int sourceHeight = 0;
     int sourceChannels = 0;
-    unsigned char* decoded = stbi_load(
-        path.c_str(), &sourceWidth, &sourceHeight, &sourceChannels, 4);
+    unsigned char* decoded = stbi_load_from_memory(
+        static_cast<const unsigned char*>(encodedData),
+        static_cast<int>(encodedSize),
+        &sourceWidth, &sourceHeight, &sourceChannels, 4);
+    SDL_free(encodedData);
     if (decoded == nullptr || sourceWidth <= 0 || sourceHeight <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
         std::cerr << "[SandRenderer] Could not decode 8-bit image " << path << '\n';
