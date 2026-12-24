@@ -2071,6 +2071,10 @@ void Renderer3D::drawMeshOverlay(
     fragmentUniforms.materialParameters[1] = std::clamp(material.metallic, 0.0f, 1.0f);
     fragmentUniforms.materialParameters[2] = 0.12f;
     fragmentUniforms.materialParameters[3] = 0.0f;
+    fragmentUniforms.emissiveColor[0] = material.emissive.x;
+    fragmentUniforms.emissiveColor[1] = material.emissive.y;
+    fragmentUniforms.emissiveColor[2] = material.emissive.z;
+    fragmentUniforms.emissiveColor[3] = 1.0f;
 
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
