@@ -8,6 +8,7 @@ layout(set = 2, binding = 0) uniform sampler2D baseColorMap;
 layout(set = 2, binding = 1) uniform sampler2D normalMap;
 layout(set = 2, binding = 2) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 3) uniform sampler2D ambientOcclusionMap;
+layout(set = 2, binding = 4) uniform sampler2D metallicRoughnessMap;
 
 layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 baseColor;
@@ -26,7 +27,12 @@ mat3 cotangentFrame(vec3 N, vec3 P, vec2 texcoord) {
     vec3 T = dp1 * duv2.y - dp2 * duv1.y;
     vec3 B = -dp1 * duv2.x + dp2 * duv1.x;
     float invMax = inversesqrt(max(max(dot(T,T), dot(B,B)), 1.0e-8));
-    return mat3(T * invMax, B * invMax, N);
+    T = normalize(T * invMax);
+    B = normalize(B * invMax);
+    // Keep the frame right-handed so tangent-space normal maps use a
+    // consistent green-channel direction on both road and imported meshes.
+    if (dot(cross(T, B), N) < 0.0) B = -B;
+    return mat3(T, B, N);
 }
 
 float distributionGGX(vec3 N, vec3 H, float roughness) {
@@ -44,18 +50,39 @@ vec3 fresnelSchlick(float c, vec3 F0) {
 }
 
 void main() {
+    // Flags: base color=1, normal=2, roughness=4, AO=8, metallic-roughness=16.
+    int flags = int(material.materialParameters.w + 0.5);
+    bool hasBaseColor = (flags & 1) != 0;
+    bool hasNormal = (flags & 2) != 0;
+    bool hasRoughness = (flags & 4) != 0;
+    bool hasAmbientOcclusion = (flags & 8) != 0;
+    bool hasMetallicRoughness = (flags & 16) != 0;
+
     vec2 tiledUv = uv * max(material.textureScale.xy, vec2(0.001));
-    vec3 sampledColor = texture(baseColorMap,tiledUv).rgb;
-    vec3 albedo = material.baseColor.rgb * pow(max(sampledColor,vec3(0.001)),vec3(2.2));
-    float roughness = clamp(material.materialParameters.x *
-        texture(roughnessMap,tiledUv).r,0.045,1.0);
-    float metallic = clamp(material.materialParameters.y,0.0,1.0);
-    float ao = material.materialParameters.w > 0.5
-        ? clamp(texture(ambientOcclusionMap,tiledUv).r,0.0,1.0) : 1.0;
+    vec3 sampledColor = hasBaseColor ? texture(baseColorMap, tiledUv).rgb : vec3(1.0);
+    vec3 albedo = material.baseColor.rgb *
+        (hasBaseColor ? pow(max(sampledColor, vec3(0.001)), vec3(2.2)) : vec3(1.0));
+
+    float roughnessSample = 1.0;
+    float metallicSample = 1.0;
+    if (hasMetallicRoughness) {
+        vec4 metallicRoughness = texture(metallicRoughnessMap, tiledUv);
+        roughnessSample = metallicRoughness.g;
+        metallicSample = metallicRoughness.b;
+    } else if (hasRoughness) {
+        roughnessSample = texture(roughnessMap, tiledUv).r;
+    }
+    float roughness = clamp(material.materialParameters.x * roughnessSample, 0.045, 1.0);
+    float metallic = clamp(material.materialParameters.y * metallicSample, 0.0, 1.0);
+    float ao = hasAmbientOcclusion
+        ? clamp(texture(ambientOcclusionMap, tiledUv).r, 0.0, 1.0) : 1.0;
 
     vec3 geometricNormal = normalize(worldNormal);
-    vec3 tangentNormal = normalize(texture(normalMap,tiledUv).xyz * 2.0 - 1.0);
-    vec3 N = normalize(cotangentFrame(geometricNormal,worldPosition,tiledUv) * tangentNormal);
+    vec3 N = geometricNormal;
+    if (hasNormal) {
+        vec3 tangentNormal = normalize(texture(normalMap, tiledUv).xyz * 2.0 - 1.0);
+        N = normalize(cotangentFrame(geometricNormal, worldPosition, tiledUv) * tangentNormal);
+    }
     vec3 V = normalize(material.cameraPosition.xyz-worldPosition);
     vec3 L = normalize(-material.lightDirection.xyz);
     vec3 H = normalize(V+L);
