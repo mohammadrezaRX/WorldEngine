@@ -1278,11 +1278,17 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
         reinterpret_cast<const stbi_uc*>(encodedBytes), static_cast<int>(encodedSize),
         &width, &height, &channels, 4);
     if (decoded == nullptr || width <= 0 || height <= 0) {
+        const char* decodeReason = stbi_failure_reason();
         if (decoded != nullptr) stbi_image_free(decoded);
-        std::cerr << "[Renderer3D] Could not decode world texture " << "<embedded GLB>" << '\n';
+        std::cerr << "[Renderer3D][TEXTURE DECODE FAILED] embedded GLB image"
+                  << " | bytes=" << encodedSize
+                  << " | reason=" << (decodeReason != nullptr ? decodeReason : "unknown")
+                  << '\n';
         return 0;
     }
 
+    const int sourceWidth = width;
+    const int sourceHeight = height;
     maxDimension = std::max(maxDimension, 1U);
     const float scale = std::min(1.0f, static_cast<float>(maxDimension) /
         static_cast<float>(std::max(width, height)));
@@ -1407,8 +1413,12 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
 
     const TextureHandle handle = impl_->nextTextureHandle++;
     impl_->worldTextures.emplace(handle, texture);
-    std::cout << "[Renderer3D] Loaded world texture from memory ("
-              << targetWidth << "x" << targetHeight << ", mipmaps).\n";
+    std::cout << "[Renderer3D][TEXTURE UPLOAD] "
+              << sourceWidth << "x" << sourceHeight << " -> "
+              << targetWidth << "x" << targetHeight
+              << " | maxDimension=" << maxDimension
+              << " | encodedBytes=" << encodedSize
+              << " | mipmaps=generated\n";
     return handle;
 }
 
