@@ -1,6 +1,8 @@
 #include "PishtazApplication.hpp"
 #include "GlbModelLoader.hpp"
 
+#include <SDL3/SDL.h>
+
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
