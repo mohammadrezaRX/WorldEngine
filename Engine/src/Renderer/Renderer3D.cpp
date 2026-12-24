@@ -1813,20 +1813,34 @@ void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
     for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
         LocalLight3D light = lights[i];
         light.color = {
-            std::max(0.0f, light.color.x),
-            std::max(0.0f, light.color.y),
-            std::max(0.0f, light.color.z)
+            std::isfinite(light.color.x) ? std::max(0.0f, light.color.x) : 0.0f,
+            std::isfinite(light.color.y) ? std::max(0.0f, light.color.y) : 0.0f,
+            std::isfinite(light.color.z) ? std::max(0.0f, light.color.z) : 0.0f
         };
-        light.intensity = std::clamp(light.intensity, 0.0f, 100000.0f);
-        light.range = std::clamp(light.range, 0.01f, 100000.0f);
+        light.intensity = std::isfinite(light.intensity)
+            ? std::clamp(light.intensity, 0.0f, 100000.0f) : 0.0f;
+        light.range = std::isfinite(light.range)
+            ? std::clamp(light.range, 0.01f, 100000.0f) : 0.01f;
+        if (!std::isfinite(light.position.x) || !std::isfinite(light.position.y) ||
+            !std::isfinite(light.position.z)) {
+            light.position = {};
+        }
         light.direction = light.direction.normalized();
         if (light.direction.lengthSquared() < 1.0e-8f) {
             light.direction = {0.0f, -1.0f, 0.0f};
         }
-        light.innerConeCos = std::clamp(light.innerConeCos, -1.0f, 1.0f);
-        light.outerConeCos = std::clamp(light.outerConeCos, -1.0f, 1.0f);
+        light.innerConeCos = std::isfinite(light.innerConeCos)
+            ? std::clamp(light.innerConeCos, -1.0f, 1.0f) : 0.90f;
+        light.outerConeCos = std::isfinite(light.outerConeCos)
+            ? std::clamp(light.outerConeCos, -1.0f, 1.0f) : 0.80f;
         if (light.innerConeCos < light.outerConeCos) {
             std::swap(light.innerConeCos, light.outerConeCos);
+        }
+        // smoothstep requires the outer edge to be strictly below the inner edge.
+        if (light.innerConeCos <= light.outerConeCos) {
+            const float midpoint = 0.5f * (light.innerConeCos + light.outerConeCos);
+            light.innerConeCos = std::min(1.0f, midpoint + 0.0005f);
+            light.outerConeCos = std::max(-1.0f, midpoint - 0.0005f);
         }
         impl_->localLights[i] = light;
     }
