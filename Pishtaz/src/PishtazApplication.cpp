@@ -273,6 +273,12 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 #endif
     touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
     touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
+#endif
+
+#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
+    // Keep the focused GLB diagnostic lightweight, but do not disable real texture loading.
+    carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
+#else
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
@@ -855,14 +861,26 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
 #if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
     // Render ONLY geometry parsed from imported GLB files. No generated meshes,
     // ground planes, wheels, suspension, HUD overlays or primitive fallbacks.
-    for (const WorldModelInstance& instance : worldModelInstances_)
-        renderer.drawMesh(instance.mesh, instance.transform, instance.material);
+    for (const WorldModelInstance& instance : worldModelInstances_) {
+        if (instance.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
+            renderer.drawPbrTexturedMesh(instance.mesh, instance.transform,
+                instance.material, carPaintTextures_, 2.0f, 2.0f);
+        } else {
+            renderer.drawMesh(instance.mesh, instance.transform, instance.material);
+        }
+    }
 
     yw::Transform3D vehicleTransform;
     vehicleTransform.position = carPosition_;
     vehicleTransform.rotation = carRotation_;
-    for (const RuntimeModelPart& part : vehicleModelParts_)
-        renderer.drawMesh(part.mesh, vehicleTransform, part.material);
+    for (const RuntimeModelPart& part : vehicleModelParts_) {
+        if (part.paintedBody && hasPbrTextureSet(carPaintTextures_)) {
+            renderer.drawPbrTexturedMesh(part.mesh, vehicleTransform,
+                part.material, carPaintTextures_, 2.0f, 2.0f);
+        } else {
+            renderer.drawMesh(part.mesh, vehicleTransform, part.material);
+        }
+    }
     return;
 #else
     // PBR road, grass and concrete surfaces replace flat world-color planes.
