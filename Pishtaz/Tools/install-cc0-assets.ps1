@@ -52,71 +52,102 @@ Resolution: 1K JPG. The Android build packages the maps used by the runtime rend
 '@ | Set-Content -LiteralPath (Join-Path $root 'LICENSES.txt') -Encoding UTF8
 
 # Kenney's official UI Pack (CC0 1.0).
-# Resolve the current archive URL from the official asset page instead of relying
-# only on a time-sensitive media URL. Keep the previous URL as a fallback.
-$uiZip = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack.zip'
-$uiExpanded = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack'
-if (Test-Path $uiExpanded) { Remove-Item $uiExpanded -Recurse -Force }
-
-$uiUrls = [System.Collections.Generic.List[string]]::new()
-try {
-    $assetPage = Invoke-WebRequest -Uri 'https://kenney.nl/assets/ui-pack' -Headers @{
-        'User-Agent' = 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)'
-    } -MaximumRedirection 10
-    $archiveMatches = [regex]::Matches(
-        $assetPage.Content,
-        'https://kenney\.nl/media/pages/assets/ui-pack/[^"''\s<>]+/kenney_ui-pack\.zip'
-    )
-    foreach ($match in $archiveMatches) {
-        if (-not $uiUrls.Contains($match.Value)) { $uiUrls.Add($match.Value) }
-    }
-} catch {
-    Write-Warning "Could not resolve the current Kenney archive URL from its asset page: $($_.Exception.Message)"
-}
-$legacyUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
-if (-not $uiUrls.Contains($legacyUiUrl)) { $uiUrls.Add($legacyUiUrl) }
-
-$uiDownloaded = $false
-foreach ($uiUrl in $uiUrls) {
-    if (Test-Path $uiZip) { Remove-Item $uiZip -Force }
-    Write-Host "Trying Kenney UI Pack source: $uiUrl"
-    & curl.exe --location --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 2 --user-agent 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)' --output $uiZip $uiUrl
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uiZip)) {
-        Write-Warning "Download attempt failed for $uiUrl"
-        continue
-    }
-    $uiInfo = Get-Item -LiteralPath $uiZip
-    $signature = [System.IO.File]::ReadAllBytes($uiZip)
-    if ($uiInfo.Length -lt 50000 -or $signature.Length -lt 4 -or
-        [System.Text.Encoding]::ASCII.GetString($signature, 0, 2) -ne 'PK') {
-        Write-Warning "The response from $uiUrl was not a valid Kenney ZIP archive."
-        Remove-Item $uiZip -Force
-        continue
-    }
-    $uiDownloaded = $true
-    break
-}
-if (-not $uiDownloaded) {
-    throw 'Kenney UI Pack could not be downloaded as a valid ZIP from the official sources.'
-}
-
-Expand-Archive -LiteralPath $uiZip -DestinationPath $uiExpanded -Force
-$uiFiles = Get-ChildItem -LiteralPath $uiExpanded -Recurse -File |
-    Where-Object { $_.Extension.ToLowerInvariant() -in @('.png', '.svg', '.ttf', '.txt') }
-if (-not $uiFiles) { throw 'No PNG/SVG/font/license files were found in Kenney UI Pack.' }
+# Prefer the checked-in LFS assets so CI does not depend on a volatile download URL.
 $uiDestination = Join-Path $env:GITHUB_WORKSPACE 'Pishtaz/Assets/Imported/UI/Kenney'
-New-Item -ItemType Directory -Force -Path $uiDestination | Out-Null
-foreach ($file in $uiFiles) {
-    $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\\', '/')
-    $target = Join-Path $uiDestination $relative
-    $targetDirectory = Split-Path -Parent $target
-    New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
-    Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+$requiredUiFiles = @(
+    'PNG/Blue/Default/button_round_depth_flat.png',
+    'PNG/Blue/Default/button_round_depth_gloss.png',
+    'PNG/Blue/Default/button_rectangle_depth_flat.png',
+    'PNG/Blue/Default/button_rectangle_depth_gloss.png',
+    'PNG/Blue/Default/arrow_basic_w.png',
+    'PNG/Blue/Default/arrow_basic_e.png',
+    'PNG/Extra/Default/icon_arrow_down_light.png',
+    'PNG/Extra/Default/icon_arrow_up_light.png'
+)
+$uiAlreadyInstalled = Test-Path -LiteralPath (Join-Path $uiDestination 'LICENSES.txt')
+foreach ($relativePath in $requiredUiFiles) {
+    $requiredPath = Join-Path $uiDestination $relativePath
+    if (-not (Test-Path -LiteralPath $requiredPath) -or
+        (Get-Item -LiteralPath $requiredPath).Length -lt 100) {
+        $uiAlreadyInstalled = $false
+        break
+    }
 }
-@'
+
+if ($uiAlreadyInstalled) {
+    Write-Host 'Kenney UI Pack already present and validated after Git LFS checkout; download skipped.'
+} else {
+    $uiZip = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack.zip'
+    $uiExpanded = Join-Path $env:RUNNER_TEMP 'kenney_ui-pack'
+    if (Test-Path $uiExpanded) { Remove-Item $uiExpanded -Recurse -Force }
+
+    $uiUrls = [System.Collections.Generic.List[string]]::new()
+    try {
+        $assetPage = Invoke-WebRequest -Uri 'https://kenney.nl/assets/ui-pack' -Headers @{
+            'User-Agent' = 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)'
+        } -MaximumRedirection 10
+        $archiveMatches = [regex]::Matches(
+            $assetPage.Content,
+            'https://kenney\.nl/media/pages/assets/ui-pack/[^"''\s<>]+/kenney_ui-pack\.zip'
+        )
+        foreach ($match in $archiveMatches) {
+            if (-not $uiUrls.Contains($match.Value)) { $uiUrls.Add($match.Value) }
+        }
+    } catch {
+        Write-Warning "Could not resolve the current Kenney archive URL from its asset page: $($_.Exception.Message)"
+    }
+    $legacyUiUrl = 'https://kenney.nl/media/pages/assets/ui-pack/f651646eab-1718203990/kenney_ui-pack.zip'
+    if (-not $uiUrls.Contains($legacyUiUrl)) { $uiUrls.Add($legacyUiUrl) }
+
+    $uiDownloaded = $false
+    foreach ($uiUrl in $uiUrls) {
+        if (Test-Path $uiZip) { Remove-Item $uiZip -Force }
+        Write-Host "Trying Kenney UI Pack source: $uiUrl"
+        & curl.exe --location --fail --silent --show-error --retry 4 --retry-all-errors --retry-delay 2 --user-agent 'Mozilla/5.0 (compatible; PishtazAssetInstaller/1.0)' --output $uiZip $uiUrl
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $uiZip)) {
+            Write-Warning "Download attempt failed for $uiUrl"
+            continue
+        }
+        $uiInfo = Get-Item -LiteralPath $uiZip
+        $signature = [System.IO.File]::ReadAllBytes($uiZip)
+        if ($uiInfo.Length -lt 50000 -or $signature.Length -lt 4 -or
+            [System.Text.Encoding]::ASCII.GetString($signature, 0, 2) -ne 'PK') {
+            Write-Warning "The response from $uiUrl was not a valid Kenney ZIP archive."
+            Remove-Item $uiZip -Force
+            continue
+        }
+        $uiDownloaded = $true
+        break
+    }
+    if (-not $uiDownloaded) {
+        throw 'Kenney UI Pack is absent or invalid, and no valid official ZIP download was available.'
+    }
+
+    Expand-Archive -LiteralPath $uiZip -DestinationPath $uiExpanded -Force
+    $uiFiles = Get-ChildItem -LiteralPath $uiExpanded -Recurse -File |
+        Where-Object { $_.Extension.ToLowerInvariant() -in @('.png', '.svg', '.ttf', '.txt') }
+    if (-not $uiFiles) { throw 'No PNG/SVG/font/license files were found in Kenney UI Pack.' }
+    New-Item -ItemType Directory -Force -Path $uiDestination | Out-Null
+    foreach ($file in $uiFiles) {
+        $relative = $file.FullName.Substring($uiExpanded.Length).TrimStart('\\', '/')
+        $target = Join-Path $uiDestination $relative
+        $targetDirectory = Split-Path -Parent $target
+        New-Item -ItemType Directory -Force -Path $targetDirectory | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target -Force
+    }
+    @'
 Kenney UI Pack.
 Source: https://kenney.nl/assets/ui-pack
 Official download mirror: https://kenney-assets.itch.io/ui-pack
 License: CC0 1.0 Universal.
 '@ | Set-Content -LiteralPath (Join-Path $uiDestination 'LICENSES.txt') -Encoding UTF8
-Write-Host "Installed $($uiFiles.Count) Kenney UI files."
+
+    foreach ($relativePath in $requiredUiFiles) {
+        $requiredPath = Join-Path $uiDestination $relativePath
+        if (-not (Test-Path -LiteralPath $requiredPath) -or
+            (Get-Item -LiteralPath $requiredPath).Length -lt 100) {
+            throw "Required Kenney UI asset is missing or invalid after extraction: $relativePath"
+        }
+    }
+    Write-Host "Installed and validated $($uiFiles.Count) Kenney UI files."
+}
