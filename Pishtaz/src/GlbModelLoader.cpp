@@ -96,10 +96,30 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 }
 
 [[nodiscard]] yw::Vec3 transformNormal(const cgltf_float matrix[16], const yw::Vec3& n) {
+    // Normals use the inverse-transpose of the node's linear transform.
+    // Multiplying by the position matrix directly distorts lighting whenever
+    // a glTF node contains non-uniform scale.
+    const float a00 = matrix[0],  a01 = matrix[4],  a02 = matrix[8];
+    const float a10 = matrix[1],  a11 = matrix[5],  a12 = matrix[9];
+    const float a20 = matrix[2],  a21 = matrix[6],  a22 = matrix[10];
+
+    const float c00 = a11 * a22 - a12 * a21;
+    const float c01 = a12 * a20 - a10 * a22;
+    const float c02 = a10 * a21 - a11 * a20;
+    const float c10 = a02 * a21 - a01 * a22;
+    const float c11 = a00 * a22 - a02 * a20;
+    const float c12 = a01 * a20 - a00 * a21;
+    const float c20 = a01 * a12 - a02 * a11;
+    const float c21 = a02 * a10 - a00 * a12;
+    const float c22 = a00 * a11 - a01 * a10;
+    const float determinant = a00 * c00 + a01 * c01 + a02 * c02;
+    if (std::abs(determinant) < 1.0e-8f) return n.normalized();
+
+    const float inverseDeterminant = 1.0f / determinant;
     const yw::Vec3 transformed{
-        matrix[0] * n.x + matrix[4] * n.y + matrix[8] * n.z,
-        matrix[1] * n.x + matrix[5] * n.y + matrix[9] * n.z,
-        matrix[2] * n.x + matrix[6] * n.y + matrix[10] * n.z
+        (c00 * n.x + c01 * n.y + c02 * n.z) * inverseDeterminant,
+        (c10 * n.x + c11 * n.y + c12 * n.z) * inverseDeterminant,
+        (c20 * n.x + c21 * n.y + c22 * n.z) * inverseDeterminant
     };
     return transformed.normalized();
 }

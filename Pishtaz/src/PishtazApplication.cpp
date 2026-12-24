@@ -286,6 +286,22 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
 #endif
 
+    // GLB models commonly omit optional normal/roughness maps. Use neutral
+    // 1x1 PPM maps instead of borrowing the concrete sidewalk normal map.
+    // The neutral tangent normal (0.5, 0.5, 1.0) preserves the mesh normals.
+    constexpr char neutralNormalPpm[] = "P3\n1 1\n255\n128 128 255\n";
+    constexpr char neutralRoughnessPpm[] = "P3\n1 1\n255\n255 255 255\n";
+    neutralNormalTexture_ = renderer.createWorldTextureFromMemory(
+        reinterpret_cast<const std::uint8_t*>(neutralNormalPpm),
+        sizeof(neutralNormalPpm) - 1U, 1);
+    neutralRoughnessTexture_ = renderer.createWorldTextureFromMemory(
+        reinterpret_cast<const std::uint8_t*>(neutralRoughnessPpm),
+        sizeof(neutralRoughnessPpm) - 1U, 1);
+    if (neutralNormalTexture_ == 0 || neutralRoughnessTexture_ == 0) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][PBR] Could not create neutral fallback maps; GLB textures will use material colors.");
+    }
+
     const auto normalizeVehicleGeometry = [](std::vector<ImportedGlbPrimitive>& primitives) {
         yw::Vec3 minimum{1.0e9f, 1.0e9f, 1.0e9f};
         yw::Vec3 maximum{-1.0e9f, -1.0e9f, -1.0e9f};
@@ -890,17 +906,12 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     const auto drawImportedMesh = [&](yw::renderer::MeshHandle mesh,
         const yw::Transform3D& transform, const yw::renderer::Material3D& modelMaterial,
         yw::renderer::TextureHandle baseColorTexture, bool paintedBody) {
-        if (baseColorTexture != 0) {
-            const auto normalMap = sidewalkTextures_.normal != 0
-                ? sidewalkTextures_.normal : carPaintTextures_.normal;
-            const auto roughnessMap = sidewalkTextures_.roughness != 0
-                ? sidewalkTextures_.roughness : carPaintTextures_.roughness;
-            if (normalMap != 0 && roughnessMap != 0) {
-                const yw::renderer::PbrTextureSet3D modelTextures{
-                    baseColorTexture, normalMap, roughnessMap, 0};
-                renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial, modelTextures);
-                return;
-            }
+        if (baseColorTexture != 0 &&
+            neutralNormalTexture_ != 0 && neutralRoughnessTexture_ != 0) {
+            const yw::renderer::PbrTextureSet3D modelTextures{
+                baseColorTexture, neutralNormalTexture_, neutralRoughnessTexture_, 0};
+            renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial, modelTextures);
+            return;
         }
         if (paintedBody && hasPbrTextureSet(carPaintTextures_)) {
             renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial,
@@ -1028,7 +1039,8 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         sidewalkTextures_.baseColor, sidewalkTextures_.normal,
         sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion,
         carPaintTextures_.baseColor, carPaintTextures_.normal,
-        carPaintTextures_.roughness, carPaintTextures_.ambientOcclusion
+        carPaintTextures_.roughness, carPaintTextures_.ambientOcclusion,
+        neutralNormalTexture_, neutralRoughnessTexture_
     };
     for (const auto texture : worldTextures) {
         if (texture != 0) renderer.destroyUiTexture(texture);
@@ -1042,6 +1054,7 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     sidewalkTextures_ = {};
     carPaintTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
+    neutralNormalTexture_ = neutralRoughnessTexture_ = 0;
 
     const auto destroyModelParts = [&](std::vector<RuntimeModelPart>& parts) {
         for (const RuntimeModelPart& part : parts)

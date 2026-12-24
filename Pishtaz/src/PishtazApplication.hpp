@@ -72,6 +72,9 @@ private:
     yw::renderer::MeshHandle arrowMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
+    // Neutral maps are used when an imported GLB has no corresponding PBR map.
+    yw::renderer::TextureHandle neutralNormalTexture_ = 0;
+    yw::renderer::TextureHandle neutralRoughnessTexture_ = 0;
     yw::renderer::PbrTextureSet3D roadTextures_{};
     yw::renderer::PbrTextureSet3D groundTextures_{};
     yw::renderer::PbrTextureSet3D sidewalkTextures_{};
