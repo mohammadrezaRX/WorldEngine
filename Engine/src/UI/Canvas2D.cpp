@@ -486,7 +486,9 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
         }
         if (focused_ != 0 && (event.key == KeyCode::Space)) {
             const CanvasWidgetId target = focused_;
-            dispatch({CanvasEventType::KeyDown, target, 0, {}, 0, event.key});
+            if (dispatch({CanvasEventType::KeyDown, target, 0, {}, 0, event.key})) {
+                return true; // A handler can consume Space and suppress default activation.
+            }
             Widget* widget = findWidget(target);
             if (widget != nullptr && effectivelyEnabled(*widget) && widget->onClick) {
                 auto callback = widget->onClick;

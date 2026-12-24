@@ -273,6 +273,24 @@ int main() {
     if (!keyboardCanvas.handleEvent(event) || keyboardClicks != 1)
         return fail("Keyboard button activation failed.");
 
+    Canvas2D consumedKeyCanvas;
+    int consumedKeyClicks = 0;
+    const auto consumedKeyButton = consumedKeyCanvas.addButton(
+        {0, 0, 30, 20}, style, [&] { ++consumedKeyClicks; });
+    if (!consumedKeyCanvas.setEventHandler(consumedKeyButton,
+        [](const CanvasEvent& e) { return e.type == CanvasEventType::KeyDown; }))
+        return fail("Consumed-key handler setup failed.");
+    if (!consumedKeyCanvas.setFocusable(consumedKeyButton, true))
+        return fail("Consumed-key focus setup failed.");
+    event = {};
+    event.type = InputEventType::KeyDown;
+    event.key = KeyCode::Tab;
+    if (!consumedKeyCanvas.handleEvent(event))
+        return fail("Consumed-key focus traversal failed.");
+    event.key = KeyCode::Space;
+    if (!consumedKeyCanvas.handleEvent(event) || consumedKeyClicks != 0)
+        return fail("Consumed Space event still triggered default activation.");
+
     if (!canvas.remove(button) || canvas.remove(button) || canvas.size() != 0)
         return fail("Canvas widget removal/lifecycle test failed.");
 
