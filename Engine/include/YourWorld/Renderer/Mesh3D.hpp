@@ -13,7 +13,7 @@ struct MeshVertex3D final {
     Vec3 position{};
     Vec3 normal{0.0f, 1.0f, 0.0f};
     Vec2 uv{};
-    Vec3 tangent{1.0f, 0.0f, 0.0f};
+    Vec3 tangent{};
     float tangentSign = 1.0f;
 };
 
