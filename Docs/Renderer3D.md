@@ -76,6 +76,32 @@ their cutoff and write opaque depth. Alpha-blend materials use a blend pipeline,
 depth testing, disable depth writes and are sorted back-to-front by submesh object
 origin. Emissive values affect the surface's self-illumination.
 
+## Local point and spot lights
+
+The PBR path includes up to eight local point/spot lights in addition to the directional
+sun. Point lights illuminate nearby surfaces with range-based attenuation. Spot lights
+also use a direction and inner/outer cone cosines, which is suitable for headlamps,
+flashlights and focused fixtures.
+
+~~~cpp
+#include <vector>
+
+std::vector<yw::renderer::LocalLight3D> lights;
+yw::renderer::LocalLight3D headlamp;
+headlamp.position = vehicleHeadlampPosition;
+headlamp.direction = vehicleForward;
+headlamp.color = {0.82f, 0.90f, 1.0f};
+headlamp.intensity = 900.0f;
+headlamp.range = 65.0f;
+headlamp.innerConeCos = 0.94f;
+headlamp.outerConeCos = 0.78f;
+headlamp.type = yw::renderer::LocalLightType3D::Spot;
+lights.push_back(headlamp);
+
+// Update when vehicle/light transforms change.
+renderer.setLights(lights);
+~~~
+
 ## Current importer and renderer boundaries
 
 This is a core real-time material renderer, not a complete offline/AAA rendering stack.
@@ -86,8 +112,8 @@ exported without those features or converted before import.
 Transmission and IOR are preserved as material metadata; screen-space refraction and
 volumetric glass are not implemented. Emissive surfaces are self-lit, but do not yet
 produce bloom. Environment-map IBL, reflection probes, shadow maps and a multi-light
-point/spot-light system are also outside this implementation. The current lighting
-uses one directional sun and a hemispherical ambient approximation.
+point/spot-light system are also outside this implementation. The current lighting uses one directional sun, up to eight point/spot lights and a
+hemispherical ambient approximation. Local lights do not cast shadows yet.
 
 Transparent sorting is object-origin based. Intersecting or deeply layered transparent
 surfaces may require a more advanced order-independent transparency technique.
