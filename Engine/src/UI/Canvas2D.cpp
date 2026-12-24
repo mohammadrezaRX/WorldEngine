@@ -325,8 +325,9 @@ bool Canvas2D::setParent(CanvasWidgetId child, CanvasWidgetId parent) noexcept {
     if (childWidget == nullptr || parentWidget == nullptr ||
         parentWidget->type != CanvasWidgetType::Container || child == parent) return false;
     CanvasWidgetId ancestor = parent;
+    std::size_t hierarchyDepth = 0;
     while (ancestor != 0) {
-        if (ancestor == child) return false;
+        if (ancestor == child || ++hierarchyDepth > 64) return false;
         const Widget* item = findWidget(ancestor);
         if (item == nullptr) break;
         ancestor = item->parent;
