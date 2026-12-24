@@ -201,6 +201,31 @@ int main() {
     }
     std::filesystem::remove(path, removeError);
 
+    // Unsupported compressed geometry must fail before attempting to decode buffers.
+    const std::string dracoJson =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"extensionsUsed\":[\"KHR_draco_mesh_compression\"],"
+        "\"buffers\":[{\"byteLength\":1,\"uri\":\"data:application/octet-stream;base64,AA==\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":1}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},"
+        "\"extensions\":{\"KHR_draco_mesh_compression\":{\"bufferView\":0,"
+        "\"attributes\":{\"POSITION\":0}}}}]}]}";
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(dracoJson.data(),
+            static_cast<std::streamsize>(dracoJson.size()))) {
+            std::cerr << "Could not write Draco rejection fixture.\n";
+            return 1;
+        }
+    }
+    Mesh3D dracoMesh;
+    if (loadGLTF3D(path.string(), dracoMesh, &error) ||
+        error.find("KHR_draco_mesh_compression") == std::string::npos) {
+        std::cerr << "glTF importer did not report unsupported Draco compression.\n";
+        return 1;
+    }
+    std::filesystem::remove(path, removeError);
+
     std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\\n";
     return 0;
 }
