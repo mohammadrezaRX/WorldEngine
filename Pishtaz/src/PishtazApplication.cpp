@@ -380,7 +380,7 @@ void PishtazApplication::onEvent(
         handbrake_ = false;
         activeTouches_.clear();
         leftTouchPressed_ = rightTouchPressed_ = false;
-        gasTouchPressed_ = brakeTouchPressed_ = false;
+        gasTouchPressed_ = brakeTouchPressed_ = handbrakeTouchPressed_ = false;
         return;
     }
 
@@ -443,25 +443,29 @@ void PishtazApplication::updateTouchControls() noexcept {
     gasTouchPressed_ = false;
     brakeTouchPressed_ = false;
 
-    const auto inside = [](const TouchState& touch, float x, float y) {
-        return std::abs(touch.x - x) <= 0.095f &&
-            std::abs(touch.y - y) <= 0.16f;
+    const auto inside = [](const TouchState& touch, float x, float y,
+                           float halfWidth = 0.082f, float halfHeight = 0.135f) {
+        return std::abs(touch.x - x) <= halfWidth &&
+            std::abs(touch.y - y) <= halfHeight;
     };
 
     for (const auto& [fingerId, touch] : activeTouches_) {
         (void)fingerId;
-        leftTouchPressed_ = leftTouchPressed_ || inside(touch, 0.12f, 0.78f);
-        rightTouchPressed_ = rightTouchPressed_ || inside(touch, 0.32f, 0.78f);
-        brakeTouchPressed_ = brakeTouchPressed_ || inside(touch, 0.68f, 0.78f);
-        gasTouchPressed_ = gasTouchPressed_ || inside(touch, 0.88f, 0.78f);
+        leftTouchPressed_ = leftTouchPressed_ || inside(touch, 0.12f, 0.82f);
+        rightTouchPressed_ = rightTouchPressed_ || inside(touch, 0.31f, 0.82f);
+        handbrakeTouchPressed_ = handbrakeTouchPressed_ ||
+            inside(touch, 0.50f, 0.82f, 0.070f, 0.12f);
+        brakeTouchPressed_ = brakeTouchPressed_ || inside(touch, 0.69f, 0.82f);
+        gasTouchPressed_ = gasTouchPressed_ || inside(touch, 0.88f, 0.82f);
     }
 
-    // SDL finger coordinates are normalized, so the controls scale with every phone resolution.
+    // Touch coordinates and rendered controls use the same normalized layout.
     const int left = leftTouchPressed_ ? 1 : 0;
     const int right = rightTouchPressed_ ? 1 : 0;
     steering_ = static_cast<float>(right - left);
     throttle_ = gasTouchPressed_ ? 1.0f : 0.0f;
     brake_ = brakeTouchPressed_ ? 1.0f : 0.0f;
+    handbrake_ = handbrakeTouchPressed_;
 }
 
 void PishtazApplication::updateVehiclePhysics(float deltaTime) noexcept {
@@ -537,7 +541,7 @@ void PishtazApplication::updateCamera(
     const float aspect = (viewportWidth > 0 && viewportHeight > 0)
         ? static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)
         : (16.0f / 9.0f);
-    camera_.aspectRatio = std::clamp(aspect, 1.0f, 2.7f);
+    camera_.aspectRatio = std::clamp(aspect, 0.45f, 3.0f);
 
     // Keep the horizontal field of view consistent on narrow and ultrawide phones.
     const float baseVerticalFov = 1.02f;
@@ -574,8 +578,10 @@ void PishtazApplication::drawTouchButton(
     bool pressed) const noexcept {
     const yw::Vec3 forward = (camera_.target - camera_.position).normalized();
     const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
-    const yw::Vec3 right = yw::cross(worldUp, forward).normalized();
-    const yw::Vec3 up = yw::cross(forward, right).normalized();
+    // Camera-space right must point toward increasing screen X. The old
+    // worldUp x forward order mirrored the HUD horizontally on touch devices.
+    const yw::Vec3 right = yw::cross(forward, worldUp).normalized();
+    const yw::Vec3 up = yw::cross(right, forward).normalized();
 
     const float distance = 3.1f;
     const float halfHeight = std::tan(camera_.verticalFovRadians * 0.5f) * distance;
@@ -609,13 +615,15 @@ void PishtazApplication::drawTouchControls(
     yw::renderer::Renderer3D& renderer) const noexcept {
 #if defined(__ANDROID__)
     // All hit areas and visuals share normalized coordinates, independent of DPI/resolution.
-    drawTouchButton(renderer, 0.12f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.12f, 0.82f, 0.082f, 0.135f,
         kPi * 0.5f, {0.12f, 0.35f, 0.66f}, leftTouchPressed_);
-    drawTouchButton(renderer, 0.32f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.31f, 0.82f, 0.082f, 0.135f,
         -kPi * 0.5f, {0.12f, 0.35f, 0.66f}, rightTouchPressed_);
-    drawTouchButton(renderer, 0.68f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.50f, 0.82f, 0.070f, 0.12f,
+        0.0f, {0.62f, 0.43f, 0.12f}, handbrakeTouchPressed_);
+    drawTouchButton(renderer, 0.69f, 0.82f, 0.082f, 0.135f,
         kPi, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
-    drawTouchButton(renderer, 0.88f, 0.78f, 0.095f, 0.16f,
+    drawTouchButton(renderer, 0.88f, 0.82f, 0.082f, 0.135f,
         0.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
 #else
     (void)renderer;
