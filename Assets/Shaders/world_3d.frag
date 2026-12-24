@@ -12,13 +12,21 @@ layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap;
 layout(set = 2, binding = 3) uniform sampler2D occlusionMap;
 layout(set = 2, binding = 4) uniform sampler2D emissiveMap;
 
+struct LocalLight {
+    vec4 positionRange;
+    vec4 colorIntensity;
+    vec4 directionType; // xyz direction, w: 1 for spot, 0 for point
+};
+
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 baseColor;
     vec4 cameraPosition;
     vec4 lightDirection;
     vec4 materialParameters; // roughness, metallic, AO strength, alpha cutoff
     vec4 emissive;            // RGB factor, emissive strength
-    vec4 materialOptions;     // x: unlit, y: normal scale, z: alpha mode (0/1/2), w: double-sided
+    vec4 materialOptions;     // unlit, normal scale, alpha mode, double-sided
+    vec4 lightCounts;         // x: active local light count
+    LocalLight localLights[8];
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -47,6 +55,23 @@ float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness) {
 
 vec3 fresnelSchlick(float cosTheta, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
+}
+
+vec3 evaluateDirectLight(
+    vec3 N, vec3 V, vec3 albedo, float roughness, float metallic,
+    vec3 L, vec3 radiance) {
+    vec3 H = normalize(V + L);
+    float NdotL = max(dot(N, L), 0.0);
+    float NdotV = max(dot(N, V), 0.0);
+    if (NdotL <= 0.0 || NdotV <= 0.0) return vec3(0.0);
+
+    vec3 F0 = mix(vec3(0.04), albedo, metallic);
+    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+    float D = distributionGGX(N, H, roughness);
+    float G = geometrySmith(N, V, L, roughness);
+    vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+    return (kD * albedo / PI + specular) * radiance * NdotL;
 }
 
 void main() {
@@ -83,19 +108,47 @@ void main() {
         color = albedo + emission;
     } else {
         vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
-        vec3 L = normalize(-material.lightDirection.xyz);
-        vec3 H = normalize(V + L);
-        float NdotL = max(dot(N, L), 0.0);
-        float NdotV = max(dot(N, V), 0.0);
+        vec3 sunDirection = normalize(-material.lightDirection.xyz);
+        vec3 direct = evaluateDirectLight(
+            N, V, albedo, roughness, metallic, sunDirection,
+            vec3(3.2, 3.0, 2.75));
 
-        vec3 F0 = mix(vec3(0.04), albedo, metallic);
-        vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
-        float D = distributionGGX(N, H, roughness);
-        float G = geometrySmith(N, V, L, roughness);
-        vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
-        vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-        vec3 radiance = vec3(3.2, 3.0, 2.75);
-        vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
+        int localLightCount = clamp(int(material.lightCounts.x + 0.5), 0, 8);
+        for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex) {
+            LocalLight light = material.localLights[lightIndex];
+            vec3 toLight = light.positionRange.xyz - worldPosition;
+            float distanceSquared = max(dot(toLight, toLight), 1.0e-4);
+            float distanceToLight = sqrt(distanceSquared);
+            if (distanceToLight >= light.positionRange.w) continue;
+
+            vec3 L = toLight / distanceToLight;
+            float rangeFade = clamp(
+                1.0 - distanceToLight / max(light.positionRange.w, 1.0e-3),
+                0.0, 1.0);
+            float attenuation = rangeFade * rangeFade / max(distanceSquared, 0.01);
+
+            if (light.directionType.w > 0.5) {
+                vec3 lightToSurface = -L;
+                float coneCosine = dot(
+                    lightToSurface, normalize(light.directionType.xyz));
+                float cone = smoothstep(
+                    light.directionType.w < 1.5 ? 0.0 : -1.0,
+                    1.0, coneCosine);
+                // Cone limits are carried separately in the light's unused
+                // position/direction W channels.
+                float outerCosine = light.positionRange.w < 0.0
+                    ? -light.positionRange.w : 0.80;
+                float innerCosine = light.colorIntensity.w < 0.0
+                    ? -light.colorIntensity.w : 0.90;
+                cone = smoothstep(outerCosine, innerCosine, coneCosine);
+                attenuation *= cone;
+            }
+
+            vec3 localRadiance = max(light.colorIntensity.rgb, vec3(0.0)) *
+                                 max(light.colorIntensity.w, 0.0) * attenuation;
+            direct += evaluateDirectLight(
+                N, V, albedo, roughness, metallic, L, localRadiance);
+        }
 
         // A low-cost hemispherical ambient term keeps unlit-facing areas readable.
         float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
