@@ -9,6 +9,7 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 cameraPosition;
     vec4 lightDirection;
     vec4 materialParameters;
+    vec4 emissiveColor;
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -67,7 +68,7 @@ void main() {
     vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
     vec3 ambient = albedo * material.materialParameters.z;
 
-    vec3 color = ambient + direct;
+    vec3 color = ambient + direct + material.emissiveColor.rgb;
     color = color / (color + vec3(1.0));
     color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
     outColor = vec4(color, material.baseColor.a);
