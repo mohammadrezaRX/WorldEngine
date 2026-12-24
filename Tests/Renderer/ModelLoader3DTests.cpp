@@ -240,14 +240,13 @@ int main() {
         value.replace(position, from.size(), to);
         return true;
     };
-    if (!replaceOnce(webpJson, "KHR_texture_transform", "KHR_texture_transform") ||
-        !replaceOnce(webpJson, "\"test-texture.png\"", "\"test-texture.webp\"") ||
+    if (!replaceOnce(webpJson, "\"test-texture.png\"", "\"test-texture.webp\"") ||
         !replaceOnce(webpJson, "\"textures\":[{\"source\":0}]",
             "\"textures\":[{\"extensions\":{\"EXT_texture_webp\":{\"source\":0}}}]") ||
         !replaceOnce(webpJson, "\"KHR_texture_transform\"],",
             "\"KHR_texture_transform\",\"EXT_texture_webp\"],") ||
         !replaceOnce(webpJson, "\"extensionsUsed\":[",
-            "\"extensionsUsed\":[\"EXT_texture_webp\",") ) {
+            "\"extensionsRequired\":[\"EXT_texture_webp\"],\"extensionsUsed\":[") ) {
         std::cerr << "Could not create WebP texture fixture.\\n";
         return 1;
     }
