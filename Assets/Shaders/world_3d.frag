@@ -26,6 +26,7 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 materialParameters; // roughness, metallic, AO strength, alpha cutoff
     vec4 emissive;            // RGB factor, emissive strength
     vec4 materialOptions;     // unlit, normal scale, alpha mode, double-sided
+    vec4 opticalProperties;  // transmission, IOR
     vec4 lightCounts;         // x: active local light count
     LocalLight localLights[8];
 } material;
@@ -104,11 +105,11 @@ void main() {
 
     vec3 emission = texture(emissiveMap, uv).rgb *
                     material.emissive.rgb * material.emissive.a;
+    vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
     vec3 color;
     if (material.materialOptions.x > 0.5) {
         color = albedo + emission;
     } else {
-        vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
         vec3 sunDirection = normalize(-material.lightDirection.xyz);
         vec3 direct = evaluateDirectLight(
             N, V, albedo, roughness, metallic, sunDirection,
@@ -154,5 +155,15 @@ void main() {
     color = color / (color + vec3(1.0));
     color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
     float outputAlpha = material.materialOptions.z > 1.5 ? baseSample.a : 1.0;
+    float transmission = clamp(material.opticalProperties.x, 0.0, 1.0);
+    if (material.materialOptions.z > 1.5 && transmission > 0.0) {
+        float ior = clamp(material.opticalProperties.y, 1.0, 3.0);
+        float ratio = (ior - 1.0) / (ior + 1.0);
+        float f0 = ratio * ratio;
+        float viewCosine = max(dot(normalize(N), V), 0.0);
+        float fresnel = f0 + (1.0 - f0) * pow(1.0 - viewCosine, 5.0);
+        float transmittedAlpha = max(baseSample.a * (1.0 - transmission), fresnel);
+        outputAlpha = mix(baseSample.a, transmittedAlpha, transmission);
+    }
     outColor = vec4(color, outputAlpha);
 }
