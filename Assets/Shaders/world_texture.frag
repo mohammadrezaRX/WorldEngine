@@ -9,6 +9,7 @@ layout(set = 2, binding = 1) uniform sampler2D normalMap;
 layout(set = 2, binding = 2) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 3) uniform sampler2D ambientOcclusionMap;
 layout(set = 2, binding = 4) uniform sampler2D metallicRoughnessMap;
+layout(set = 2, binding = 5) uniform sampler2D emissiveMap;
 
 layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 baseColor;
@@ -16,6 +17,7 @@ layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 lightDirection;
     vec4 materialParameters;
     vec4 textureScale;
+    vec4 emissiveColor;
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -50,13 +52,14 @@ vec3 fresnelSchlick(float c, vec3 F0) {
 }
 
 void main() {
-    // Flags: base color=1, normal=2, roughness=4, AO=8, metallic-roughness=16.
+    // Flags: base color=1, normal=2, roughness=4, AO=8, metallic-roughness=16, emissive=32.
     int flags = int(material.materialParameters.w + 0.5);
     bool hasBaseColor = (flags & 1) != 0;
     bool hasNormal = (flags & 2) != 0;
     bool hasRoughness = (flags & 4) != 0;
     bool hasAmbientOcclusion = (flags & 8) != 0;
     bool hasMetallicRoughness = (flags & 16) != 0;
+    bool hasEmissive = (flags & 32) != 0;
 
     vec2 tiledUv = uv * max(material.textureScale.xy, vec2(0.001));
     vec3 sampledColor = hasBaseColor ? texture(baseColorMap, tiledUv).rgb : vec3(1.0);
@@ -97,7 +100,11 @@ void main() {
     vec3 radiance = vec3(3.2,3.0,2.75);
     vec3 direct = (kD*albedo/PI+specular)*radiance*NdotL;
     vec3 ambient = albedo*material.materialParameters.z*ao;
-    vec3 color = ambient+direct;
+    vec3 emissiveSample = hasEmissive
+        ? pow(max(texture(emissiveMap, tiledUv).rgb, vec3(0.0)), vec3(2.2))
+        : vec3(1.0);
+    vec3 emissive = material.emissiveColor.rgb * emissiveSample;
+    vec3 color = ambient + direct + emissive;
     color = color/(color+vec3(1.0));
     color = pow(max(color,vec3(0.0)),vec3(1.0/2.2));
     outColor = vec4(color,material.baseColor.a);
