@@ -312,7 +312,8 @@ if(ANDROID)
         set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/AndroidTemplate/app/src/main/assets")
     endif()
     set(WORLDENGINE_ANDROID_ASSET_COMMANDS)
-    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported")
+    if(CMAKE_SOURCE_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz" AND
+       EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported")
         list(APPEND WORLDENGINE_ANDROID_ASSET_COMMANDS
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
             COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
