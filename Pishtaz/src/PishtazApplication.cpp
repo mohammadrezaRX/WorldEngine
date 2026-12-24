@@ -793,16 +793,18 @@ void PishtazApplication::drawTouchButton(
         pedal.position = center - forward * 0.075f;
         pedal.rotation = {cameraPitch, cameraYaw, 0.0f};
         pedal.scale = {buttonWidth * 0.43f, buttonHeight * 0.68f, 0.035f};
-        renderer.drawMeshOverlay(
-            hudPanelMesh_, pedal, material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f));
+        auto pedalMaterial = material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f);
+        pedalMaterial.opacity = 0.78f;
+        renderer.drawMeshOverlay(hudPanelMesh_, pedal, pedalMaterial);
         for (int rib = 0; rib < 4; ++rib) {
             const float offset = (static_cast<float>(rib) - 1.5f) * buttonHeight * 0.105f;
             yw::Transform3D grip;
             grip.position = center - forward * 0.045f + up * offset;
             grip.rotation = {cameraPitch, cameraYaw, 0.0f};
             grip.scale = {buttonWidth * 0.29f, buttonHeight * 0.032f, 0.025f};
-            renderer.drawMeshOverlay(
-                cubeMesh_, grip, material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f));
+            auto gripMaterial = material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f);
+            gripMaterial.opacity = 0.88f;
+            renderer.drawMeshOverlay(cubeMesh_, grip, gripMaterial);
         }
     } else if (handbrakeControl) {
         // Simple vector lever and grip, clearly distinct from the pedal controls.
@@ -810,14 +812,16 @@ void PishtazApplication::drawTouchButton(
         lever.position = center - forward * 0.075f + up * (buttonHeight * 0.02f);
         lever.rotation = {cameraPitch, cameraYaw, -0.18f};
         lever.scale = {buttonWidth * 0.075f, buttonHeight * 0.48f, 0.035f};
-        renderer.drawMeshOverlay(
-            cubeMesh_, lever, material({0.76f, 0.79f, 0.82f}, 0.28f, 0.72f));
+        auto leverMaterial = material({0.76f, 0.79f, 0.82f}, 0.28f, 0.72f);
+        leverMaterial.opacity = 0.86f;
+        renderer.drawMeshOverlay(cubeMesh_, lever, leverMaterial);
         yw::Transform3D grip;
         grip.position = center - forward * 0.10f + up * (buttonHeight * 0.28f);
         grip.rotation = {cameraPitch, cameraYaw, -0.18f};
         grip.scale = {buttonWidth * 0.25f, buttonHeight * 0.12f, 0.06f};
-        renderer.drawMeshOverlay(
-            cubeMesh_, grip, material({0.16f, 0.18f, 0.21f}, 0.34f, 0.18f));
+        auto handbrakeGripMaterial = material({0.16f, 0.18f, 0.21f}, 0.34f, 0.18f);
+        handbrakeGripMaterial.opacity = 0.92f;
+        renderer.drawMeshOverlay(cubeMesh_, grip, handbrakeGripMaterial);
     }
     if (iconTexture != 0) {
         // Kenney directional glyphs sit above the pedal/lever geometry.
