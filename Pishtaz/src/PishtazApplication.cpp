@@ -278,11 +278,14 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     if (!hasPbrTextureSet(roadTextures_, true) ||
-        !hasPbrTextureSet(groundTextures_, true) ||
-        !hasPbrTextureSet(sidewalkTextures_)) {
+        !hasPbrTextureSet(groundTextures_, true)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Required road, ground, or sidewalk PBR texture is missing.");
+            "[Pishtaz][ASSET FAILED] Required road or ground PBR texture is missing.");
         return false;
+    }
+    if (!hasPbrTextureSet(sidewalkTextures_)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Sidewalk mesh will not be drawn because its own PBR texture failed to load.");
     }
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -447,22 +450,29 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     parkedVehicleModelParts_.resize(parkedVehiclePaths.size());
     for (std::size_t i = 0; i < parkedVehiclePaths.size(); ++i) {
         if (!importModel(parkedVehiclePaths[i], parkedVehicleModelParts_[i], true)) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz] Parked vehicle failed strict loading: %s",
+            // The failed car is omitted completely. Never replace it with a
+            // different model or a generated primitive.
+            SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+                "[Pishtaz][ASSET OMITTED] Parked vehicle removed: %s",
                 parkedVehiclePaths[i].c_str());
-            return false;
         }
     }
 
-    if (!importModel("Environment/tree-large.glb", treeModelParts_) ||
-        !importModel("Environment/light-post-modern.glb", lightPostModelParts_) ||
-        !importModel("Environment/billboard-low.glb", billboardModelParts_) ||
-        !importModel("Environment/grand-stand.glb", grandStandModelParts_) ||
-        !importModel("Environment/pits-garage.glb", garageModelParts_)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz] Required environment model or image failed strict loading.");
-        return false;
-    }
+    if (!importModel("Environment/tree-large.glb", treeModelParts_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Tree model removed; its GLB or texture failed.");
+    if (!importModel("Environment/light-post-modern.glb", lightPostModelParts_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Light-post model removed; its GLB or texture failed.");
+    if (!importModel("Environment/billboard-low.glb", billboardModelParts_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Billboard model removed; its GLB or texture failed.");
+    if (!importModel("Environment/grand-stand.glb", grandStandModelParts_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Grandstand model removed; its GLB or texture failed.");
+    if (!importModel("Environment/pits-garage.glb", garageModelParts_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Garage model removed; its GLB or texture failed.");
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
@@ -958,12 +968,14 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
         material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
-    for (const float side : {-1.0f, 1.0f}) {
-        yw::Transform3D sidewalk;
-        sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
-        sidewalk.scale = {1.75f, 0.035f, 390.0f};
-        renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
-            material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
+    if (hasPbrTextureSet(sidewalkTextures_)) {
+        for (const float side : {-1.0f, 1.0f}) {
+            yw::Transform3D sidewalk;
+            sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
+            sidewalk.scale = {1.75f, 0.035f, 390.0f};
+            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
+                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
+        }
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
