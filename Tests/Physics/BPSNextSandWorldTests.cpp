@@ -115,10 +115,14 @@ int main(){
   return fail("grain settles on the static floor and only dynamic state synchronizes to BPS");
 
  const float heightBeforeRemoval=settled->motion.position.y;
+ const bool wasSleepingBeforeRemoval=settled->isSleeping;
  if(!sandWorld.removeObstacle(bridge,arena.firstStaticBodyId)||
     bridge.findBody(arena.firstStaticBodyId)!=nullptr||
     bridge.staticBodyCount()!=4U)
   return fail("floor can be removed independently from surrounding walls");
+ const auto* wokenAfterRemoval=bridge.findBody(1U);
+ if(wokenAfterRemoval==nullptr||wokenAfterRemoval->isSleeping)
+  return fail("removing a support wakes a previously sleeping dynamic grain");
  for(int i=0;i<20;++i){
   const auto step=bridge.step(particles,1.0f/120.0f);
   if(!step.valid) return fail("grain continues stepping after floor removal");
@@ -157,7 +161,8 @@ int main(){
   return fail("bridge clear releases all static and dynamic geometry ownership");
 
  std::cout<<"SAND_WORLD arenaBodies=5 settlingY="<<heightBeforeRemoval
-  <<" staticRemaining="<<bridge.staticBodyCount()<<'\n';
+  <<" staticRemaining="<<bridge.staticBodyCount()
+  <<" wasSleepingBeforeFloorRemoval="<<wasSleepingBeforeRemoval<<'\n';
  std::cout<<"PASS: BPSNext sand-world environment integration tests.\n";
  return 0;
 }

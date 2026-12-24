@@ -23,7 +23,7 @@ slip response, differential and transmission.
 - Front/rear axle positions, track width, tire radius and width describe the
   wheel layout in chassis-local coordinates.
 - Suspension frequency, damping and travel define the spring response.
-- Longitudinal and lateral grip scales adjust Jolt's separate tire slip curves.
+- Global longitudinal and lateral grip scales adjust both axles; front/rear longitudinal and lateral scales multiply those global values independently.
 - Chassis friction is combined with tire friction and the contacted surface.
 - `enableSuspensionForcePoint=false` keeps forces at the real contact point,
   improving interaction with dynamic objects; enabling a fixed force point can
@@ -34,6 +34,4 @@ slip response, differential and transmission.
 
 These are reusable engine-level capabilities and therefore live on `main`.
 Vehicle models, handling presets, input mappings, HUD and scenery belong in the
-individual game branch. The current model renderer does not yet load arbitrary
-GLB/FBX materials; a game must provide procedural meshes or an importer before
-external vehicle and environment packs can be rendered.
+individual game branch. The shared Engine renderer imports GLB geometry and PBR materials, including per-map UV transforms. Vehicle-specific models, handling presets, input mappings, HUD and scenery remain owned by each game.
