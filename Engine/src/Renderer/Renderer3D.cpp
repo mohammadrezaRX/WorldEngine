@@ -2202,7 +2202,7 @@ void Renderer3D::drawMesh(
     fragmentUniforms.baseColor[0] = material.baseColor.x;
     fragmentUniforms.baseColor[1] = material.baseColor.y;
     fragmentUniforms.baseColor[2] = material.baseColor.z;
-    fragmentUniforms.baseColor[3] = std::clamp(material.opacity, 0.0f, 1.0f);
+    fragmentUniforms.baseColor[3] = 1.0f;
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
@@ -2376,7 +2376,7 @@ void Renderer3D::drawMeshOverlay(
     fragmentUniforms.baseColor[0] = material.baseColor.x;
     fragmentUniforms.baseColor[1] = material.baseColor.y;
     fragmentUniforms.baseColor[2] = material.baseColor.z;
-    fragmentUniforms.baseColor[3] = 1.0f;
+    fragmentUniforms.baseColor[3] = std::clamp(material.opacity, 0.0f, 1.0f);
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
