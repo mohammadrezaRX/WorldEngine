@@ -95,6 +95,7 @@ private:
     bool gasTouchPressed_ = false;
     bool brakeTouchPressed_ = false;
     bool handbrakeTouchPressed_ = false;
+    bool handbrakeKeyPressed_ = false;
     bool cameraInitialized_ = false;
     float skyTime_ = 0.0f;
     float titleAccumulator_ = 0.0f;
