@@ -22,8 +22,9 @@ void main() {
     mat3 normalMatrix = transpose(inverse(mat3(ubo.model)));
     worldPosition = world.xyz;
     worldNormal = normalize(normalMatrix * inNormal);
-    worldTangent = normalize(mat3(ubo.model) * inTangent);
-    tangentSign = inTangentSign;
+    mat3 linearModel = mat3(ubo.model);
+    worldTangent = normalize(linearModel * inTangent);
+    tangentSign = inTangentSign * (determinant(linearModel) < 0.0 ? -1.0 : 1.0);
     uv = inUv;
     gl_Position = ubo.viewProjection * world;
 }
