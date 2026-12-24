@@ -58,6 +58,7 @@ struct alignas(16) FragmentUniforms final {
     float materialParameters[4]{};
     float emissive[4]{};
     float materialOptions[4]{};
+    float opticalProperties[4]{}; // transmission, IOR
     float lightCounts[4]{};
     GpuLocalLight localLights[MaxLocalLights3D]{};
 };
@@ -2074,6 +2075,8 @@ void Renderer3D::drawMeshRange(
         material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f :
         (material.alphaMode == MaterialAlphaMode3D::Blend ? 2.0f : 0.0f);
     fragmentUniforms.materialOptions[3] = material.doubleSided ? 1.0f : 0.0f;
+    fragmentUniforms.opticalProperties[0] = std::clamp(material.transmission, 0.0f, 1.0f);
+    fragmentUniforms.opticalProperties[1] = std::clamp(material.ior, 1.0f, 3.0f);
     fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLightCount);
     for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
         const LocalLight3D& light = impl_->localLights[i];
