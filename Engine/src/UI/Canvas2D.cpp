@@ -210,6 +210,7 @@ CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     widget.text = text;
     widget.pointSize = pointSize;
     widget.color = {255, 255, 255, 255}; // Color is baked into the glyph surface.
+    widget.textColor = color;
     widgets_.push_back(std::move(widget));
     return id;
 }
@@ -224,7 +225,7 @@ bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
     int textureWidth = 0;
     int textureHeight = 0;
     const auto texture = makeTextTexture(renderer, widget->fontPath, text,
-        widget->pointSize, {255, 255, 255, 255}, widget->bounds.width,
+        widget->pointSize, widget->textColor, widget->bounds.width,
         textureWidth, textureHeight);
     if (texture == 0) return false;
     if (widget->ownsTexture && widget->texture != 0) renderer.destroyUiTexture(widget->texture);
@@ -237,8 +238,7 @@ bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
     return true;
 }
 bool Canvas2D::remove(CanvasWidgetId id) noexcept {
-    const Widget* removedRoot = findWidget(id);
-    if (removedRoot == nullptr) return false;
+    if (findWidget(id) == nullptr) return false;
     std::vector<CanvasWidgetId> removed{id};
     for (std::size_t cursor = 0; cursor < removed.size(); ++cursor) {
         for (const Widget& widget : widgets_) {
@@ -255,11 +255,6 @@ bool Canvas2D::remove(CanvasWidgetId id) noexcept {
         activeTouchId_ = 0;
     }
     if (std::find(removed.begin(), removed.end(), focused_) != removed.end()) focused_ = 0;
-    if (renderer_ != nullptr) {
-        for (const Widget& widget : widgets_) {
-            (void)widget;
-        }
-    }
     if (renderer_ != nullptr) {
         // Release owned text textures before their widget records are erased.
         for (const Widget& widget : widgets_) {
@@ -401,8 +396,8 @@ Vec2 Canvas2D::eventPosition(const InputEvent& event) const noexcept {
 }
 CanvasWidgetId Canvas2D::hitTest(Vec2 point) const noexcept {
     for (auto it = widgets_.rbegin(); it != widgets_.rend(); ++it) {
-        if (!effectivelyEnabled(*it) || !it->bounds.contains({0.0f, 0.0f}) &&
-            (it->bounds.width <= 0.0f || it->bounds.height <= 0.0f)) continue;
+        if (!effectivelyEnabled(*it) || it->bounds.width <= 0.0f ||
+            it->bounds.height <= 0.0f) continue;
         if ((it->type == CanvasWidgetType::Button || it->onEvent) &&
             resolvedBounds(*it).contains(point)) return it->id;
     }

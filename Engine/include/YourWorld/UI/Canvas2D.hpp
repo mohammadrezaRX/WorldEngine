@@ -117,6 +117,7 @@ private:
         CanvasWidgetType type = CanvasWidgetType::Panel;
         Rect2D bounds{};
         renderer::Color color{};
+        renderer::Color textColor{255, 255, 255, 255};
         renderer::Color border{};
         float borderWidth = 0.0f;
         CanvasButtonStyle buttonStyle{};
