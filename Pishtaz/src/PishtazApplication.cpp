@@ -824,7 +824,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
 
-    // PBR road, grass and concrete surfaces replace flat world-color planes.
+    // PBR road and grass surfaces use WorldEngine's shared material renderer.
     // The 3D dressing and vehicles below are imported meshes, not box-built props.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
