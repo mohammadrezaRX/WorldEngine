@@ -37,6 +37,7 @@ struct PbrTextureSet3D final {
     TextureHandle normal = 0;
     TextureHandle roughness = 0;
     TextureHandle ambientOcclusion = 0;
+    TextureHandle metallicRoughness = 0;
 };
 
 class Renderer3D final {
