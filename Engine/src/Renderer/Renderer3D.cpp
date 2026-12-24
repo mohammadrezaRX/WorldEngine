@@ -40,6 +40,8 @@ struct GpuSubmesh final {
 struct GpuMesh final {
     SDL_GPUBuffer* vertexBuffer = nullptr;
     Uint32 vertexCount = 0;
+    Vec3 localBoundsCenter{};
+    float localBoundsRadius = 0.0f;
     std::vector<GpuSubmesh> submeshes;
     std::vector<Material3D> materials;
 };
@@ -543,7 +545,9 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
                               : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    // SDL_GenerateMipmapsForGPUTexture requires both usage flags.
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
+                        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
     textureInfo.width = width;
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
@@ -900,6 +904,8 @@ public:
         samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
         samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
         samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+        samplerInfo.min_lod = 0.0f;
+        samplerInfo.max_lod = 1000.0f;
         samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
@@ -1269,6 +1275,27 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
                 dot(cross(normal, orthogonal), bitangent) < 0.0f ? -1.0f : 1.0f;
         }
     }
+
+    // Cache a conservative local-space bounding sphere for frustum culling.
+    // The center is the AABB midpoint; the radius encloses every expanded vertex.
+    Vec3 boundsMin = expanded.front().position;
+    Vec3 boundsMax = expanded.front().position;
+    for (const MeshVertex3D& vertex : expanded) {
+        boundsMin.x = std::min(boundsMin.x, vertex.position.x);
+        boundsMin.y = std::min(boundsMin.y, vertex.position.y);
+        boundsMin.z = std::min(boundsMin.z, vertex.position.z);
+        boundsMax.x = std::max(boundsMax.x, vertex.position.x);
+        boundsMax.y = std::max(boundsMax.y, vertex.position.y);
+        boundsMax.z = std::max(boundsMax.z, vertex.position.z);
+    }
+    gpu.localBoundsCenter = (boundsMin + boundsMax) * 0.5f;
+    float boundsRadiusSquared = 0.0f;
+    for (const MeshVertex3D& vertex : expanded) {
+        boundsRadiusSquared = std::max(
+            boundsRadiusSquared,
+            (vertex.position - gpu.localBoundsCenter).lengthSquared());
+    }
+    gpu.localBoundsRadius = std::sqrt(boundsRadiusSquared);
 
     // Upload model textures while the asset is created, not during the first
     // draw call. This keeps first-frame material binding from recording nested
@@ -1994,7 +2021,70 @@ void Renderer3D::destroyModel(ModelHandle handle) noexcept {
 void Renderer3D::drawModel(ModelHandle handle, const Transform3D& transform) noexcept {
     if (!isReady() || !impl_->frameActive || handle == 0) return;
     const auto found = impl_->models.find(handle);
-    if (found != impl_->models.end()) drawMesh(found->second, transform);
+    if (found == impl_->models.end()) return;
+
+    const auto meshFound = impl_->meshes.find(found->second);
+    if (meshFound == impl_->meshes.end()) return;
+    const GpuMesh& gpuMesh = meshFound->second;
+
+    // Cull imported model instances outside the active camera frustum before
+    // issuing per-submesh GPU draws. The local sphere remains conservative
+    // under rotation and non-uniform scale.
+    if (gpuMesh.localBoundsRadius > 0.0f) {
+        const Mat4 modelMatrix = transform.matrix();
+        const Vec3 localCenter = gpuMesh.localBoundsCenter;
+        const Vec3 worldCenter{
+            modelMatrix.at(0, 0) * localCenter.x +
+                modelMatrix.at(0, 1) * localCenter.y +
+                modelMatrix.at(0, 2) * localCenter.z + modelMatrix.at(0, 3),
+            modelMatrix.at(1, 0) * localCenter.x +
+                modelMatrix.at(1, 1) * localCenter.y +
+                modelMatrix.at(1, 2) * localCenter.z + modelMatrix.at(1, 3),
+            modelMatrix.at(2, 0) * localCenter.x +
+                modelMatrix.at(2, 1) * localCenter.y +
+                modelMatrix.at(2, 2) * localCenter.z + modelMatrix.at(2, 3)
+        };
+        const float maximumScale = std::max({
+            std::abs(transform.scale.x),
+            std::abs(transform.scale.y),
+            std::abs(transform.scale.z)
+        });
+        const float worldRadius = gpuMesh.localBoundsRadius * maximumScale;
+        const Vec3 toCenter = worldCenter - impl_->camera.position;
+        const Vec3 forward =
+            (impl_->camera.target - impl_->camera.position).normalized();
+        const Vec3 right = cross(forward, impl_->camera.up).normalized();
+        const Vec3 cameraUp = cross(right, forward).normalized();
+
+        if (forward.lengthSquared() > 1.0e-8f &&
+            right.lengthSquared() > 1.0e-8f &&
+            cameraUp.lengthSquared() > 1.0e-8f) {
+            const float depth = dot(toCenter, forward);
+            const float nearPlane = std::max(impl_->camera.nearPlane, 0.0f);
+            const float farPlane = std::max(impl_->camera.farPlane, nearPlane);
+            if (depth + worldRadius < nearPlane ||
+                depth - worldRadius > farPlane) return;
+
+            float halfHeight = 0.0f;
+            if (impl_->camera.orthographicProjection) {
+                halfHeight = std::max(
+                    impl_->camera.orthographicHeight, 0.001f) * 0.5f;
+            } else {
+                const float fov = std::clamp(
+                    impl_->camera.verticalFovRadians, 0.01f, 3.13f);
+                halfHeight = std::max(depth, 0.0f) * std::tan(fov * 0.5f);
+            }
+            const float halfWidth = halfHeight *
+                std::max(impl_->camera.aspectRatio, 0.001f);
+            const float edgePadding = worldRadius * 1.25f;
+            if (std::abs(dot(toCenter, right)) > halfWidth + edgePadding ||
+                std::abs(dot(toCenter, cameraUp)) > halfHeight + edgePadding) {
+                return;
+            }
+        }
+    }
+
+    drawMesh(found->second, transform);
 }
 
 std::size_t Renderer3D::getModelPartCount(ModelHandle handle) const noexcept {
