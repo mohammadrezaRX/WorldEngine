@@ -44,6 +44,12 @@ struct alignas(16) VertexUniforms final {
     float viewProjection[16]{};
 };
 
+struct alignas(16) GpuLocalLight final {
+    float positionRange[4]{};
+    float colorIntensity[4]{};
+    float directionType[4]{};
+};
+
 struct alignas(16) FragmentUniforms final {
     float baseColor[4]{};
     float cameraPosition[4]{};
@@ -51,6 +57,8 @@ struct alignas(16) FragmentUniforms final {
     float materialParameters[4]{};
     float emissive[4]{};
     float materialOptions[4]{};
+    float lightCounts[4]{};
+    GpuLocalLight localLights[MaxLocalLights3D]{};
 };
 
 struct PendingMaterialDraw final {
@@ -806,6 +814,8 @@ public:
     Camera3D camera{};
     std::unordered_map<MeshHandle, GpuMesh> meshes;
     MeshHandle nextMeshHandle = 1;
+    std::array<LocalLight3D, MaxLocalLights3D> localLights{};
+    Uint32 localLightCount = 0;
 
     SDL_GPUSampler* materialSampler = nullptr;
     SDL_GPUTexture* materialFallbackWhite = nullptr;
@@ -1795,6 +1805,32 @@ void Renderer3D::setCamera(const Camera3D& camera) noexcept {
     }
 }
 
+void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
+    if (impl_ == nullptr) return;
+    impl_->localLightCount = static_cast<Uint32>(
+        std::min(lights.size(), MaxLocalLights3D));
+    for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
+        LocalLight3D light = lights[i];
+        light.color = {
+            std::max(0.0f, light.color.x),
+            std::max(0.0f, light.color.y),
+            std::max(0.0f, light.color.z)
+        };
+        light.intensity = std::clamp(light.intensity, 0.0f, 100000.0f);
+        light.range = std::clamp(light.range, 0.01f, 100000.0f);
+        light.direction = light.direction.normalized();
+        if (light.direction.lengthSquared() < 1.0e-8f) {
+            light.direction = {0.0f, -1.0f, 0.0f};
+        }
+        light.innerConeCos = std::clamp(light.innerConeCos, -1.0f, 1.0f);
+        light.outerConeCos = std::clamp(light.outerConeCos, -1.0f, 1.0f);
+        if (light.innerConeCos < light.outerConeCos) {
+            std::swap(light.innerConeCos, light.outerConeCos);
+        }
+        impl_->localLights[i] = light;
+    }
+}
+
 void Renderer3D::drawSky(
     float elapsedSeconds, const Vec3& requestedSunDirection) noexcept {
     if (!isReady() || !impl_->frameActive || impl_->skyPipeline == nullptr) return;
@@ -2023,6 +2059,24 @@ void Renderer3D::drawMeshRange(
         material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f :
         (material.alphaMode == MaterialAlphaMode3D::Blend ? 2.0f : 0.0f);
     fragmentUniforms.materialOptions[3] = material.doubleSided ? 1.0f : 0.0f;
+    fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLightCount);
+    for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
+        const LocalLight3D& light = impl_->localLights[i];
+        GpuLocalLight& gpuLight = fragmentUniforms.localLights[i];
+        gpuLight.positionRange[0] = light.position.x;
+        gpuLight.positionRange[1] = light.position.y;
+        gpuLight.positionRange[2] = light.position.z;
+        gpuLight.positionRange[3] = light.range;
+        gpuLight.colorIntensity[0] = light.color.x;
+        gpuLight.colorIntensity[1] = light.color.y;
+        gpuLight.colorIntensity[2] = light.color.z;
+        gpuLight.colorIntensity[3] = light.intensity;
+        gpuLight.directionType[0] = light.direction.x;
+        gpuLight.directionType[1] = light.direction.y;
+        gpuLight.directionType[2] = light.direction.z;
+        gpuLight.directionType[3] =
+            light.type == LocalLightType3D::Spot ? 1.0f : 0.0f;
+    }
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
