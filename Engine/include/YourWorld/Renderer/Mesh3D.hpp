@@ -36,13 +36,19 @@ struct Mesh3D final {
         for (const std::uint32_t index : indices) {
             if (index >= vertices.size()) return false;
         }
+        std::uint64_t expectedFirstIndex = 0;
         for (const MeshSubmesh3D& submesh : submeshes) {
             const std::uint64_t end =
                 static_cast<std::uint64_t>(submesh.firstIndex) + submesh.indexCount;
-            if (submesh.indexCount < 3 || submesh.indexCount % 3 != 0 ||
-                end > indices.size()) return false;
+            if (submesh.firstIndex != expectedFirstIndex ||
+                submesh.indexCount < 3 || submesh.indexCount % 3 != 0 ||
+                end > indices.size() ||
+                (!materials.empty() && submesh.materialIndex >= materials.size())) {
+                return false;
+            }
+            expectedFirstIndex = end;
         }
-        return true;
+        return submeshes.empty() || expectedFirstIndex == indices.size();
     }
 
     [[nodiscard]] static Mesh3D makeCube();
