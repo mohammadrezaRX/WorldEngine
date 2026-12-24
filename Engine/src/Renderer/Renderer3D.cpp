@@ -1953,7 +1953,8 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.materialOptions[0] = material.unlit ? 1.0f : 0.0f;
     fragmentUniforms.materialOptions[1] = std::clamp(material.normalScale, 0.0f, 4.0f);
     fragmentUniforms.materialOptions[2] =
-        material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f : 0.0f;
+        material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f :
+        (material.alphaMode == MaterialAlphaMode3D::Blend ? 2.0f : 0.0f);
     fragmentUniforms.materialOptions[3] = material.doubleSided ? 1.0f : 0.0f;
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
