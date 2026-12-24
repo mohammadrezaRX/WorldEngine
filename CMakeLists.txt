@@ -38,6 +38,10 @@ FetchContent_Declare(
     GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(SDL3)
+# SDL_ttf's CMake package discovery requires SDL3Config.cmake even when SDL3
+# was added through FetchContent. Point it at SDL3's generated build-tree config.
+FetchContent_GetProperties(SDL3 BINARY_DIR SDL3_BINARY_DIR)
+set(SDL3_DIR "${SDL3_BINARY_DIR}" CACHE PATH "SDL3 FetchContent package config" FORCE)
 
 # SDL_ttf provides UTF-8 text rasterization; HarfBuzz is enabled for proper
 # script shaping (including right-to-left scripts). Its pinned submodules keep
