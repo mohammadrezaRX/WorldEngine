@@ -109,7 +109,8 @@ public:
     void destroyPbrTextureSet(PbrTextureSet3D& textures) noexcept;
     void destroyUiTexture(TextureHandle handle) noexcept;
     void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
-        TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f}) noexcept;
+        TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f},
+        float opacity = 1.0f) noexcept;
 
     [[nodiscard]] bool createSandResources(const std::string& textureDirectory);
     [[nodiscard]] bool updateSandInstances(const std::vector<SandRenderInstance>& instances);

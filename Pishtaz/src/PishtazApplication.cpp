@@ -206,31 +206,6 @@ yw::renderer::Mesh3D makeHudPanelMesh() {
     return mesh;
 }
 
-yw::renderer::Mesh3D makeArrowMesh() {
-    using yw::renderer::Mesh3D;
-    using yw::renderer::MeshVertex3D;
-    Mesh3D mesh;
-    const std::array<yw::Vec3, 7> points{{
-        {0.0f, 0.50f, 0.0f},
-        {-0.42f, 0.12f, 0.0f},
-        {-0.20f, 0.12f, 0.0f},
-        {-0.20f, -0.48f, 0.0f},
-        {0.20f, -0.48f, 0.0f},
-        {0.20f, 0.12f, 0.0f},
-        {0.42f, 0.12f, 0.0f}
-    }};
-    for (const yw::Vec3& point : points) {
-        mesh.vertices.push_back({point, {0.0f, 0.0f, -1.0f}, {point.x + 0.5f, point.y + 0.5f}});
-    }
-    mesh.indices = {
-        0, 1, 2,
-        0, 2, 5,
-        0, 5, 6,
-        2, 3, 4,
-        2, 4, 5
-    };
-    return mesh;
-}
 } // namespace
 
 PishtazApplication::~PishtazApplication() = default;
@@ -245,18 +220,29 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
-    arrowMesh_ = renderer.createMesh(makeArrowMesh());
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) return false;
+        wheelMesh_ == 0 || suspensionSpringMesh_ == 0) return false;
 
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
 #else
     const std::string uiRoot = desktopAssetRoot(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
 #endif
-    touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
-    touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
+    // Kenney UI Pack (CC0): rounded plates plus directional icon sprites.
+    touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_round_depth_flat.png");
+    touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_round_depth_gloss.png");
+    touchPedalNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
+    touchPedalPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
+#if defined(__ANDROID__)
+    const std::string uiExtraRoot = "PishtazUI/PNG/Extra/Default/";
+#else
+    const std::string uiExtraRoot = desktopAssetRoot(PISHTAZ_UI_ASSET_DIR) + "/PNG/Extra/Default/";
+#endif
+    touchSteerLeftTexture_ = renderer.createUiTexture(uiRoot + "arrow_basic_w.png");
+    touchSteerRightTexture_ = renderer.createUiTexture(uiRoot + "arrow_basic_e.png");
+    touchBrakeTexture_ = renderer.createUiTexture(uiExtraRoot + "icon_arrow_down_light.png");
+    touchGasTexture_ = renderer.createUiTexture(uiExtraRoot + "icon_arrow_up_light.png");
 
     const auto pbrTexturePaths = [](const std::string& pack) {
         const std::string prefix = pack + "_1K-JPG_";
@@ -282,7 +268,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         renderer.destroyPbrTextureSet(roadTextures_);
         return false;
     }
-    if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
+    if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0 ||
+        touchPedalNormalTexture_ == 0 || touchPedalPressedTexture_ == 0 ||
+        touchSteerLeftTexture_ == 0 || touchSteerRightTexture_ == 0 ||
+        touchBrakeTexture_ == 0 || touchGasTexture_ == 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET FAILED] Required touch-control UI texture is missing.");
         return false;
@@ -505,6 +494,8 @@ void PishtazApplication::resetCar() noexcept {
     brake_ = 0.0f;
     physicsAccumulator_ = 0.0f;
     handbrake_ = false;
+    handbrakeKeyPressed_ = false;
+    handbrakeTouchPressed_ = false;
 
     if (carBodyId_ != 0 && physics_.isInitialized()) {
         (void)physics_.setPositionAndRotation(carBodyId_, carPosition_, {}, true);
@@ -527,9 +518,10 @@ void PishtazApplication::onEvent(
         brake_ = 0.0f;
         steering_ = 0.0f;
         handbrake_ = false;
+        handbrakeKeyPressed_ = false;
         activeTouches_.clear();
         leftTouchPressed_ = rightTouchPressed_ = false;
-        gasTouchPressed_ = brakeTouchPressed_ = false;
+        gasTouchPressed_ = brakeTouchPressed_ = handbrakeTouchPressed_ = false;
         return;
     }
 
@@ -576,7 +568,8 @@ void PishtazApplication::onEvent(
         steering_ = pressed ? 1.0f : (steering_ > 0.0f ? 0.0f : steering_);
         break;
     case yw::KeyCode::Space:
-        handbrake_ = pressed;
+        handbrakeKeyPressed_ = pressed;
+        handbrake_ = handbrakeKeyPressed_ || handbrakeTouchPressed_;
         break;
     case yw::KeyCode::R:
         if (pressed && !event.repeat) resetCar();
@@ -591,6 +584,7 @@ void PishtazApplication::updateTouchControls() noexcept {
     rightTouchPressed_ = false;
     gasTouchPressed_ = false;
     brakeTouchPressed_ = false;
+    handbrakeTouchPressed_ = false;
 
     const auto inside = [](const TouchState& touch, float x, float y,
         float halfWidth, float halfHeight) {
@@ -598,27 +592,28 @@ void PishtazApplication::updateTouchControls() noexcept {
             std::abs(touch.y - y) <= halfHeight;
     };
 
-    // Two compact steering paddles on the left; brake and accelerator pedals
-    // are separated on the right. Hit regions are deliberately larger than
-    // the visible plates for comfortable touch operation.
+    // Five fixed touch zones: steering pair, handbrake, brake and accelerator.
+    // The hit regions are slightly larger than their visible buttons.
     for (const auto& [fingerId, touch] : activeTouches_) {
         (void)fingerId;
         leftTouchPressed_ = leftTouchPressed_ ||
-            inside(touch, 0.095f, 0.84f, 0.055f, 0.13f);
+            inside(touch, 0.11f, 0.84f, 0.065f, 0.13f);
         rightTouchPressed_ = rightTouchPressed_ ||
-            inside(touch, 0.235f, 0.84f, 0.055f, 0.13f);
+            inside(touch, 0.29f, 0.84f, 0.065f, 0.13f);
+        handbrakeTouchPressed_ = handbrakeTouchPressed_ ||
+            inside(touch, 0.50f, 0.84f, 0.060f, 0.12f);
         brakeTouchPressed_ = brakeTouchPressed_ ||
-            inside(touch, 0.765f, 0.84f, 0.055f, 0.13f);
+            inside(touch, 0.71f, 0.84f, 0.065f, 0.13f);
         gasTouchPressed_ = gasTouchPressed_ ||
-            inside(touch, 0.905f, 0.84f, 0.055f, 0.13f);
+            inside(touch, 0.89f, 0.84f, 0.065f, 0.13f);
     }
 
-    // SDL finger coordinates are normalized, so the controls scale with every phone resolution.
     const int left = leftTouchPressed_ ? 1 : 0;
     const int right = rightTouchPressed_ ? 1 : 0;
     steering_ = static_cast<float>(right - left);
     throttle_ = gasTouchPressed_ ? 1.0f : 0.0f;
     brake_ = brakeTouchPressed_ ? 1.0f : 0.0f;
+    handbrake_ = handbrakeKeyPressed_ || handbrakeTouchPressed_;
 }
 
 void PishtazApplication::updateVehiclePhysics(float deltaTime) noexcept {
@@ -718,7 +713,7 @@ void PishtazApplication::updateCamera(
     const float aspect = (viewportWidth > 0 && viewportHeight > 0)
         ? static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)
         : (16.0f / 9.0f);
-    camera_.aspectRatio = std::clamp(aspect, 1.0f, 2.7f);
+    camera_.aspectRatio = std::clamp(aspect, 0.45f, 3.0f);
 
     // Keep the horizontal field of view consistent on narrow and ultrawide phones.
     const float baseVerticalFov = 0.94f + speedBlend * 0.13f;
@@ -738,73 +733,103 @@ void PishtazApplication::drawTouchButton(
     yw::renderer::Renderer3D& renderer,
     float centerX, float centerY,
     float radiusX, float radiusY,
-    float arrowRotation,
-    bool pressed) const noexcept {
+    yw::renderer::TextureHandle iconTexture,
+    bool pedalControl, bool handbrakeControl, bool pressed) const noexcept {
     const yw::Vec3 forward = (camera_.target - camera_.position).normalized();
     const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
-    const yw::Vec3 right = yw::cross(worldUp, forward).normalized();
-    const yw::Vec3 up = yw::cross(forward, right).normalized();
+    const yw::Vec3 right = yw::cross(forward, worldUp).normalized();
+    const yw::Vec3 up = yw::cross(right, forward).normalized();
 
     const float distance = 3.1f;
     const float halfHeight = std::tan(camera_.verticalFovRadians * 0.5f) * distance;
     const float halfWidth = halfHeight * camera_.aspectRatio;
     const float ndcX = centerX * 2.0f - 1.0f;
     const float ndcY = 1.0f - centerY * 2.0f;
+    const float visualRadiusY = pedalControl
+        ? radiusY
+        : std::clamp(radiusX * camera_.aspectRatio, 0.028f, 0.075f);
     const float buttonWidth = halfWidth * radiusX * 4.0f;
-    const float buttonHeight = halfHeight * radiusY * 4.0f;
+    const float buttonHeight = halfHeight * visualRadiusY * 4.0f;
     const float cameraYaw = std::atan2(forward.x, forward.z);
     const float cameraPitch = -std::asin(std::clamp(forward.y, -1.0f, 1.0f));
     const yw::Vec3 center = camera_.position + forward * distance +
         right * (ndcX * halfWidth) + up * (ndcY * halfHeight);
 
+    // Every plate and icon is aligned to the same camera plane and center.
+    // Kenney's rounded button sprite replaces the old square procedural panel.
     yw::Transform3D button;
     button.position = center;
     button.rotation = {cameraPitch, cameraYaw, 0.0f};
     button.scale = {buttonWidth, buttonHeight, 0.12f};
-    const auto sprite = pressed ? touchButtonPressedTexture_ : touchButtonNormalTexture_;
-    renderer.drawTexturedMeshOverlay(hudPanelMesh_, button, sprite,
-        pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.86f, 0.91f, 1.0f});
+    const auto background = pedalControl
+        ? (pressed ? touchPedalPressedTexture_ : touchPedalNormalTexture_)
+        : (pressed ? touchButtonPressedTexture_ : touchButtonNormalTexture_);
+    renderer.drawTexturedMeshOverlay(
+        hudPanelMesh_, button, background,
+        pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.88f, 0.93f, 1.0f},
+        pressed ? 0.84f : 0.58f);
 
-    if (arrowRotation > 10.0f) {
-        // Accelerator/brake controls use a metal pedal face with anti-slip ribs,
-        // rather than a decorative arrow placed on top of a generic round button.
+    if (pedalControl) {
+        // Original vector-style pedal: angled metal plate with anti-slip ribs.
         yw::Transform3D pedal;
         pedal.position = center - forward * 0.075f;
         pedal.rotation = {cameraPitch, cameraYaw, 0.0f};
-        pedal.scale = {buttonWidth * 0.43f, buttonHeight * 0.70f, 0.035f};
-        renderer.drawMeshOverlay(
-            hudPanelMesh_, pedal, material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f));
+        pedal.scale = {buttonWidth * 0.43f, buttonHeight * 0.68f, 0.035f};
+        auto pedalMaterial = material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f);
+        pedalMaterial.opacity = 0.78f;
+        renderer.drawMeshOverlay(hudPanelMesh_, pedal, pedalMaterial);
         for (int rib = 0; rib < 4; ++rib) {
-            const float offset = (static_cast<float>(rib) - 1.5f) * buttonHeight * 0.115f;
+            const float offset = (static_cast<float>(rib) - 1.5f) * buttonHeight * 0.105f;
             yw::Transform3D grip;
             grip.position = center - forward * 0.045f + up * offset;
             grip.rotation = {cameraPitch, cameraYaw, 0.0f};
-            grip.scale = {buttonWidth * 0.29f, buttonHeight * 0.035f, 0.025f};
-            renderer.drawMeshOverlay(
-                cubeMesh_, grip, material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f));
+            grip.scale = {buttonWidth * 0.29f, buttonHeight * 0.032f, 0.025f};
+            auto gripMaterial = material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f);
+            gripMaterial.opacity = 0.88f;
+            renderer.drawMeshOverlay(cubeMesh_, grip, gripMaterial);
         }
-    } else {
-        yw::Transform3D arrow;
-        arrow.position = center - forward * 0.075f;
-        arrow.rotation = {cameraPitch, cameraYaw, arrowRotation};
-        arrow.scale = {buttonWidth * 0.48f, buttonHeight * 0.56f, 0.035f};
-        renderer.drawMeshOverlay(
-            arrowMesh_, arrow, material({0.94f, 0.96f, 1.0f}, 0.48f, 0.0f));
+    } else if (handbrakeControl) {
+        // Simple vector lever and grip, clearly distinct from the pedal controls.
+        yw::Transform3D lever;
+        lever.position = center - forward * 0.075f + up * (buttonHeight * 0.02f);
+        lever.rotation = {cameraPitch, cameraYaw, -0.18f};
+        lever.scale = {buttonWidth * 0.075f, buttonHeight * 0.48f, 0.035f};
+        auto leverMaterial = material({0.76f, 0.79f, 0.82f}, 0.28f, 0.72f);
+        leverMaterial.opacity = 0.86f;
+        renderer.drawMeshOverlay(cubeMesh_, lever, leverMaterial);
+        yw::Transform3D grip;
+        grip.position = center - forward * 0.10f + up * (buttonHeight * 0.28f);
+        grip.rotation = {cameraPitch, cameraYaw, -0.18f};
+        grip.scale = {buttonWidth * 0.25f, buttonHeight * 0.12f, 0.06f};
+        auto handbrakeGripMaterial = material({0.16f, 0.18f, 0.21f}, 0.34f, 0.18f);
+        handbrakeGripMaterial.opacity = 0.92f;
+        renderer.drawMeshOverlay(cubeMesh_, grip, handbrakeGripMaterial);
+    }
+    if (iconTexture != 0) {
+        // Kenney directional glyphs sit above the pedal/lever geometry.
+        yw::Transform3D icon;
+        icon.position = center - forward * 0.12f;
+        icon.rotation = {cameraPitch, cameraYaw, 0.0f};
+        icon.scale = {buttonWidth * 0.48f, buttonHeight * 0.48f, 0.025f};
+        renderer.drawTexturedMeshOverlay(
+            hudPanelMesh_, icon, iconTexture, {0.96f, 0.98f, 1.0f}, 0.98f);
     }
 }
 
 void PishtazApplication::drawTouchControls(
     yw::renderer::Renderer3D& renderer) const noexcept {
 #if defined(__ANDROID__)
-    // All hit areas and visuals share normalized coordinates, independent of DPI/resolution.
-    drawTouchButton(renderer, 0.095f, 0.84f, 0.030f, 0.082f,
-        kPi * 0.5f, leftTouchPressed_);
-    drawTouchButton(renderer, 0.235f, 0.84f, 0.030f, 0.082f,
-        -kPi * 0.5f, rightTouchPressed_);
-    drawTouchButton(renderer, 0.765f, 0.84f, 0.030f, 0.082f,
-        99.0f, brakeTouchPressed_);
-    drawTouchButton(renderer, 0.905f, 0.84f, 0.030f, 0.082f,
-        99.0f, gasTouchPressed_);
+    // Normalized screen positions are shared with updateTouchControls().
+    drawTouchButton(renderer, 0.11f, 0.84f, 0.065f, 0.092f,
+        touchSteerLeftTexture_, false, false, leftTouchPressed_);
+    drawTouchButton(renderer, 0.29f, 0.84f, 0.065f, 0.092f,
+        touchSteerRightTexture_, false, false, rightTouchPressed_);
+    drawTouchButton(renderer, 0.50f, 0.84f, 0.055f, 0.086f,
+        0, false, true, handbrakeTouchPressed_);
+    drawTouchButton(renderer, 0.71f, 0.84f, 0.065f, 0.092f,
+        touchBrakeTexture_, true, false, brakeTouchPressed_);
+    drawTouchButton(renderer, 0.89f, 0.84f, 0.065f, 0.092f,
+        touchGasTexture_, true, false, gasTouchPressed_);
 #else
     (void)renderer;
 #endif
@@ -856,12 +881,20 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
-    if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
+    if (touchPedalNormalTexture_ != 0) renderer.destroyUiTexture(touchPedalNormalTexture_);
+    if (touchPedalPressedTexture_ != 0) renderer.destroyUiTexture(touchPedalPressedTexture_);
+    if (touchSteerLeftTexture_ != 0) renderer.destroyUiTexture(touchSteerLeftTexture_);
+    if (touchSteerRightTexture_ != 0) renderer.destroyUiTexture(touchSteerRightTexture_);
+    if (touchBrakeTexture_ != 0) renderer.destroyUiTexture(touchBrakeTexture_);
+    if (touchGasTexture_ != 0) renderer.destroyUiTexture(touchGasTexture_);
     renderer.destroyPbrTextureSet(roadTextures_);
     renderer.destroyPbrTextureSet(groundTextures_);
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
+    touchPedalNormalTexture_ = touchPedalPressedTexture_ = 0;
+    touchSteerLeftTexture_ = touchSteerRightTexture_ = 0;
+    touchBrakeTexture_ = touchGasTexture_ = 0;
 
 
     const auto destroyModel = [&](yw::renderer::ModelHandle& model) {
@@ -879,7 +912,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
-        arrowMesh_ = 0;
     carBodyId_ = 0;
 }
 
