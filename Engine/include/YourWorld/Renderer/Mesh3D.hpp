@@ -2,6 +2,7 @@
 
 #include "YourWorld/Math/Vec2.hpp"
 #include "YourWorld/Math/Vec3.hpp"
+#include "YourWorld/Renderer/Material3D.hpp"
 
 #include <cstdint>
 #include <vector>
@@ -12,14 +13,36 @@ struct MeshVertex3D final {
     Vec3 position{};
     Vec3 normal{0.0f, 1.0f, 0.0f};
     Vec2 uv{};
+    Vec3 tangent{1.0f, 0.0f, 0.0f};
+    float tangentSign = 1.0f;
+};
+
+struct MeshSubmesh3D final {
+    std::uint32_t firstIndex = 0;
+    std::uint32_t indexCount = 0;
+    std::uint32_t materialIndex = 0;
 };
 
 struct Mesh3D final {
     std::vector<MeshVertex3D> vertices;
     std::vector<std::uint32_t> indices;
+    std::vector<Material3D> materials;
+    std::vector<MeshSubmesh3D> submeshes;
 
     [[nodiscard]] bool isValid() const noexcept {
-        return vertices.size() >= 3 && indices.size() >= 3 && indices.size() % 3 == 0;
+        if (vertices.size() < 3 || indices.size() < 3 || indices.size() % 3 != 0) {
+            return false;
+        }
+        for (const std::uint32_t index : indices) {
+            if (index >= vertices.size()) return false;
+        }
+        for (const MeshSubmesh3D& submesh : submeshes) {
+            const std::uint64_t end =
+                static_cast<std::uint64_t>(submesh.firstIndex) + submesh.indexCount;
+            if (submesh.indexCount < 3 || submesh.indexCount % 3 != 0 ||
+                end > indices.size()) return false;
+        }
+        return true;
     }
 
     [[nodiscard]] static Mesh3D makeCube();
