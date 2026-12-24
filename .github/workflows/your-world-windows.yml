@@ -1,0 +1,129 @@
+name: Your World Windows x64
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "Engine/**"
+      - "Game/**"
+      - "Assets/**"
+      - "External/**"
+      - ".gitmodules"
+      - ".github/workflows/your-world-windows.yml"
+      - ".github/workflows/your-world-android.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "Engine/**"
+      - "Game/**"
+      - "Assets/**"
+      - "External/**"
+      - ".gitmodules"
+      - ".github/workflows/your-world-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source and LFS assets
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          lfs: true
+
+      - name: Initialize Jolt Physics
+        shell: pwsh
+        run: git submodule update --init --depth=1 External/JoltPhysics
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk --version=1.4.363 --yes --no-progress
+          $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Vulkan SDK installation was not found.' }
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure Release build
+        run: cmake --preset windows-ci
+
+      - name: Build Your World
+        run: cmake --build --preset windows-ci --target YourWorldGame --parallel 2
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $source = Join-Path $PWD 'build/ci/bin/Release'
+          $package = Join-Path $PWD 'dist/YourWorld-Windows-x64'
+          if (-not (Test-Path (Join-Path $source 'YourWorldGame.exe'))) {
+            throw "YourWorldGame.exe was not produced at $source"
+          }
+          foreach ($requiredSource in @('Assets', 'Shaders')) {
+            if (-not (Test-Path (Join-Path $source $requiredSource))) {
+              throw "Build output is missing required runtime folder: $requiredSource"
+            }
+          }
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item (Join-Path $source 'YourWorldGame.exe') $package
+          Copy-Item (Join-Path $source 'Assets') $package -Recurse
+          Copy-Item (Join-Path $source 'Shaders') $package -Recurse
+
+          # Include the app-local Microsoft C/C++ runtime.
+          $redistRoot = $env:VCToolsRedistDir
+          if (-not $redistRoot -or -not (Test-Path $redistRoot)) {
+            throw 'VCToolsRedistDir is unavailable; cannot package the VC runtime.'
+          }
+          $crt = Get-ChildItem $redistRoot -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.FullName -like '*\x64\Microsoft.VC143.CRT' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $crt) { throw "x64 Microsoft.VC143.CRT was not found under $redistRoot" }
+          $crtDlls = Get-ChildItem $crt.FullName -File -Filter '*.dll'
+          if (-not $crtDlls) { throw "No VC runtime DLLs found in $($crt.FullName)" }
+          foreach ($dll in $crtDlls) {
+            Copy-Item $dll.FullName $package -Force
+          }
+
+          foreach ($required in @('YourWorldGame.exe', 'Assets', 'Shaders', 'vcruntime140.dll', 'msvcp140.dll')) {
+            if (-not (Test-Path (Join-Path $package $required))) {
+              throw "Portable package is missing required component: $required"
+            }
+          }
+
+          @'
+          @echo off
+          cd /d "%~dp0"
+          start "" "YourWorldGame.exe"
+          '@ | Set-Content (Join-Path $package 'Run-Your-World.bat') -Encoding ASCII
+
+          @'
+          Your World - Windows x64
+          ========================
+          Run: Run-Your-World.bat
+
+          The package includes game assets, compiled shaders, and the Microsoft VC++ runtime.
+          Requires a Vulkan-capable GPU and a current graphics driver.
+          Keep all files and folders together.
+          '@ | Set-Content (Join-Path $package 'README.txt') -Encoding UTF8
+
+      - name: Upload Windows x64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: your-world-windows-x64
+          path: dist/YourWorld-Windows-x64/
+          if-no-files-found: error
+          retention-days: 14
