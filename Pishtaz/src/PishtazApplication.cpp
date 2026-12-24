@@ -86,31 +86,6 @@ std::string modelAssetPath(const std::string& relativePath) {
 #endif
 }
 
-yw::renderer::PbrTextureSet3D loadPbrTextureSet(
-    yw::renderer::Renderer3D& renderer, const std::string& pack,
-    std::uint32_t maxDimension, bool hasAmbientOcclusionMap) {
-    const std::string prefix = pack + "_1K-JPG_";
-    yw::renderer::PbrTextureSet3D result;
-    result.baseColor = renderer.createWorldTexture(
-        textureAssetPath(pack, prefix + "Color.jpg"), maxDimension);
-    result.normal = renderer.createWorldTexture(
-        textureAssetPath(pack, prefix + "NormalGL.jpg"), maxDimension);
-    result.roughness = renderer.createWorldTexture(
-        textureAssetPath(pack, prefix + "Roughness.jpg"), maxDimension);
-    if (hasAmbientOcclusionMap) {
-        result.ambientOcclusion = renderer.createWorldTexture(
-            textureAssetPath(pack, prefix + "AmbientOcclusion.jpg"), maxDimension);
-    }
-    return result;
-}
-
-bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures,
-    bool requireAmbientOcclusion = false) noexcept {
-    return textures.baseColor != 0 && textures.normal != 0 &&
-        textures.roughness != 0 &&
-        (!requireAmbientOcclusion || textures.ambientOcclusion != 0);
-}
-
 yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
     using yw::renderer::Mesh3D;
     using yw::renderer::MeshVertex3D;
@@ -283,12 +258,28 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
     touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
 
-    roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
-    groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
-    if (!hasPbrTextureSet(roadTextures_, true) ||
-        !hasPbrTextureSet(groundTextures_, true)) {
+    const auto pbrTexturePaths = [](const std::string& pack) {
+        const std::string prefix = pack + "_1K-JPG_";
+        yw::renderer::PbrTextureSetPaths3D paths;
+        paths.baseColor = textureAssetPath(pack, prefix + "Color.jpg");
+        paths.normal = textureAssetPath(pack, prefix + "NormalGL.jpg");
+        paths.roughness = textureAssetPath(pack, prefix + "Roughness.jpg");
+        paths.ambientOcclusion = textureAssetPath(pack, prefix + "AmbientOcclusion.jpg");
+        return paths;
+    };
+    std::string roadTextureError;
+    std::string groundTextureError;
+    if (!renderer.loadPbrTextureSet(
+            pbrTexturePaths("Asphalt033"), roadTextures_, 1024, &roadTextureError)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Required road or ground PBR texture is missing.");
+            "[Pishtaz][ASSET FAILED] Asphalt033: %s", roadTextureError.c_str());
+        return false;
+    }
+    if (!renderer.loadPbrTextureSet(
+            pbrTexturePaths("Grass001"), groundTextures_, 512, &groundTextureError)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET FAILED] Grass001: %s", groundTextureError.c_str());
+        renderer.destroyPbrTextureSet(roadTextures_);
         return false;
     }
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
@@ -325,9 +316,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return true;
     };
 
-    std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
-              << ", ground=" << hasPbrTextureSet(groundTextures_)
-              << '\n';
+    std::cout << "[Pishtaz] WorldEngine PBR materials ready: Asphalt033 road, "
+              << "Grass001 ground.\n";
 
 
     if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModel_, true)) {
@@ -869,17 +859,8 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
-    const yw::renderer::TextureHandle worldTextures[] = {
-        roadTextures_.baseColor, roadTextures_.normal,
-        roadTextures_.roughness, roadTextures_.ambientOcclusion,
-        groundTextures_.baseColor, groundTextures_.normal,
-        groundTextures_.roughness, groundTextures_.ambientOcclusion,
-    };
-    for (const auto texture : worldTextures) {
-        if (texture != 0) renderer.destroyUiTexture(texture);
-    }
-    roadTextures_ = {};
-    groundTextures_ = {};
+    renderer.destroyPbrTextureSet(roadTextures_);
+    renderer.destroyPbrTextureSet(groundTextures_);
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
 
 

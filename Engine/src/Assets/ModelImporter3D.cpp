@@ -145,8 +145,13 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     imported.metallicRoughnessImage = -1;
     imported.occlusionImage = -1;
     imported.emissiveImage = -1;
+    imported.clearcoatImage = -1;
+    imported.clearcoatRoughnessImage = -1;
+    imported.clearcoatNormalImage = -1;
     if (source == nullptr) return material;
 
+    material.normalScale = std::clamp(source->normal_texture.scale, 0.0f, 2.0f);
+    material.occlusionStrength = std::clamp(source->occlusion_texture.scale, 0.0f, 1.0f);
     material.emissive = {
         source->emissive_factor[0],
         source->emissive_factor[1],
@@ -169,6 +174,18 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     }
     imported.normalImage = textureImageIndex(source->normal_texture, data);
     imported.occlusionImage = textureImageIndex(source->occlusion_texture, data);
+    if (source->has_clearcoat) {
+        material.clearcoat = std::clamp(source->clearcoat.clearcoat_factor, 0.0f, 1.0f);
+        material.clearcoatRoughness = std::clamp(
+            source->clearcoat.clearcoat_roughness_factor, 0.04f, 1.0f);
+        material.clearcoatNormalScale = std::clamp(
+            source->clearcoat.clearcoat_normal_texture.scale, 0.0f, 2.0f);
+        imported.clearcoatImage = textureImageIndex(source->clearcoat.clearcoat_texture, data);
+        imported.clearcoatRoughnessImage = textureImageIndex(
+            source->clearcoat.clearcoat_roughness_texture, data);
+        imported.clearcoatNormalImage = textureImageIndex(
+            source->clearcoat.clearcoat_normal_texture, data);
+    }
     return material;
 }
 

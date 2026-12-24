@@ -66,6 +66,7 @@ struct alignas(16) PbrTextureFragmentUniforms final {
     float materialParameters[4]{};
     float textureScale[4]{};
     float emissiveColor[4]{};
+    float clearcoatParameters[4]{};
 };
 
 struct alignas(16) SandGpuInstance final {
@@ -601,7 +602,8 @@ public:
     std::unordered_map<ModelHandle, GpuModel> models;
     ModelHandle nextModelHandle = 1;
     std::unordered_map<TextureHandle, SDL_GPUTexture*> uiTextures;
-    TextureHandle nextUiTextureHandle = 1;
+    std::unordered_map<TextureHandle, SDL_GPUTexture*> worldTextures;
+    TextureHandle nextTextureHandle = 1;
     SDL_GPUGraphicsPipeline* uiPipeline = nullptr;
     SDL_GPUSampler* uiSampler = nullptr;
     SDL_GPUGraphicsPipeline* worldTexturePipeline = nullptr;
@@ -764,7 +766,7 @@ bool Renderer3D::create(void* nativeWindow) {
         shaderRoot + "/world_texture.frag.spv");
     SDL_GPUShader* worldTextureFragmentShader = createSandShader(
         impl_->device, worldTextureFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
-        6, "PBR world texture fragment");
+        9, "PBR world texture fragment");
     if (worldTextureFragmentShader != nullptr) {
         SDL_GPUGraphicsPipelineCreateInfo worldTextureInfo = pipelineInfo;
         worldTextureInfo.vertex_shader = vertexShader;
@@ -935,7 +937,7 @@ ModelHandle Renderer3D::createModel(
         for (const GpuModelPart& part : gpuModel.parts)
             if (part.mesh != 0) destroyMesh(part.mesh);
         for (const TextureHandle texture : gpuModel.textures)
-            if (texture != 0) destroyUiTexture(texture);
+            if (texture != 0) destroyWorldTexture(texture);
         gpuModel.parts.clear();
         gpuModel.textures.clear();
     };
@@ -978,12 +980,22 @@ ModelHandle Renderer3D::createModel(
             !resolveImage(primitive.metallicRoughnessImage,
                 part.textures.metallicRoughness) ||
             !resolveImage(primitive.occlusionImage, part.textures.ambientOcclusion) ||
-            !resolveImage(primitive.emissiveImage, part.textures.emissive)) {
+            !resolveImage(primitive.emissiveImage, part.textures.emissive) ||
+            !resolveImage(primitive.clearcoatImage, part.textures.clearcoat) ||
+            !resolveImage(primitive.clearcoatRoughnessImage, part.textures.clearcoatRoughness) ||
+            !resolveImage(primitive.clearcoatNormalImage, part.textures.clearcoatNormal)) {
             return fail("A material in model references an invalid or unavailable image.");
         }
         part.mesh = createMesh(primitive.mesh);
         if (part.mesh == 0)
             return fail("Could not upload model mesh: " + primitive.name);
+        std::cout << "[Renderer3D][MATERIAL] " << part.name
+                  << " | " << (part.materialName.empty() ? "<unnamed>" : part.materialName)
+                  << " | roughness=" << part.material.roughness
+                  << " metallic=" << part.material.metallic
+                  << " clearcoat=" << part.material.clearcoat
+                  << " clearcoatRoughness=" << part.material.clearcoatRoughness
+                  << '\n';
         gpuModel.parts.push_back(std::move(part));
     }
 
@@ -1079,7 +1091,7 @@ void Renderer3D::destroyModel(ModelHandle handle) noexcept {
     for (const GpuModelPart& part : found->second.parts)
         if (part.mesh != 0) destroyMesh(part.mesh);
     for (const TextureHandle texture : found->second.textures)
-        if (texture != 0) destroyUiTexture(texture);
+        if (texture != 0) destroyWorldTexture(texture);
     impl_->models.erase(found);
 }
 
@@ -1092,7 +1104,9 @@ void Renderer3D::drawModel(
         const bool hasTexture = part.textures.baseColor != 0 ||
             part.textures.normal != 0 || part.textures.roughness != 0 ||
             part.textures.ambientOcclusion != 0 ||
-            part.textures.metallicRoughness != 0 || part.textures.emissive != 0;
+            part.textures.metallicRoughness != 0 || part.textures.emissive != 0 ||
+            part.textures.clearcoat != 0 || part.textures.clearcoatRoughness != 0 ||
+            part.textures.clearcoatNormal != 0;
         if (hasTexture) drawPbrTexturedMesh(
             part.mesh, transform, part.material, part.textures);
         else drawMesh(part.mesh, transform, part.material);
@@ -1195,7 +1209,7 @@ TextureHandle Renderer3D::createUiTexture(const std::string& path) {
         SDL_ReleaseGPUTexture(impl_->device, texture);
         return 0;
     }
-    const TextureHandle handle = impl_->nextUiTextureHandle++;
+    const TextureHandle handle = impl_->nextTextureHandle++;
     impl_->uiTextures.emplace(handle, texture);
     std::cout << "[Renderer3D] Loaded UI sprite " << path << " ("
               << width << "x" << height << ").\n";
@@ -1218,6 +1232,7 @@ TextureHandle Renderer3D::createWorldTexture(
     const TextureHandle result = createWorldTextureFromMemory(
         static_cast<const std::uint8_t*>(encodedData), encodedSize, maxDimension);
     SDL_free(encodedData);
+    if (result != 0) std::cout << "[Renderer3D] Loaded world texture file " << path << ".\n";
     return result;
 }
 
@@ -1360,11 +1375,71 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
         }
     }
 
-    const TextureHandle handle = impl_->nextUiTextureHandle++;
-    impl_->uiTextures.emplace(handle, texture);
-    std::cout << "[Renderer3D] Loaded PBR map " << "<embedded GLB>" << " ("
+    const TextureHandle handle = impl_->nextTextureHandle++;
+    impl_->worldTextures.emplace(handle, texture);
+    std::cout << "[Renderer3D] Loaded world texture from memory ("
               << targetWidth << "x" << targetHeight << ", mipmaps).\n";
     return handle;
+}
+
+void Renderer3D::destroyWorldTexture(TextureHandle handle) noexcept {
+    if (impl_ == nullptr || impl_->device == nullptr || handle == 0) return;
+    const auto it = impl_->worldTextures.find(handle);
+    if (it == impl_->worldTextures.end()) return;
+    if (it->second != nullptr) SDL_ReleaseGPUTexture(impl_->device, it->second);
+    impl_->worldTextures.erase(it);
+}
+
+bool Renderer3D::loadPbrTextureSet(const PbrTextureSetPaths3D& paths,
+    PbrTextureSet3D& output, std::uint32_t maxTextureDimension, std::string* error) {
+    if (error != nullptr) error->clear();
+    destroyPbrTextureSet(output);
+    const auto loadRequired = [&](const std::string& path, TextureHandle& destination,
+        const char* label) {
+        if (path.empty()) {
+            if (error != nullptr) *error = std::string("Required PBR map path is empty: ") + label;
+            return false;
+        }
+        destination = createWorldTexture(path, maxTextureDimension);
+        if (destination == 0) {
+            if (error != nullptr) *error = std::string("Could not load required PBR map (") + label + "): " + path;
+            return false;
+        }
+        return true;
+    };
+    const auto loadOptional = [&](const std::string& path, TextureHandle& destination,
+        const char* label) {
+        if (path.empty()) return;
+        destination = createWorldTexture(path, maxTextureDimension);
+        if (destination == 0)
+            std::cerr << "[Renderer3D][PBR WARNING] Optional map unavailable (" << label << "): " << path << '\n';
+    };
+    if (!loadRequired(paths.baseColor, output.baseColor, "base color") ||
+        !loadRequired(paths.normal, output.normal, "normal") ||
+        !loadRequired(paths.roughness, output.roughness, "roughness")) {
+        destroyPbrTextureSet(output);
+        return false;
+    }
+    loadOptional(paths.ambientOcclusion, output.ambientOcclusion, "ambient occlusion");
+    loadOptional(paths.metallicRoughness, output.metallicRoughness, "metallic-roughness");
+    loadOptional(paths.emissive, output.emissive, "emissive");
+    loadOptional(paths.clearcoat, output.clearcoat, "clearcoat");
+    loadOptional(paths.clearcoatRoughness, output.clearcoatRoughness, "clearcoat roughness");
+    loadOptional(paths.clearcoatNormal, output.clearcoatNormal, "clearcoat normal");
+    return true;
+}
+
+void Renderer3D::destroyPbrTextureSet(PbrTextureSet3D& textures) noexcept {
+    const TextureHandle handles[] = {textures.baseColor, textures.normal, textures.roughness,
+        textures.ambientOcclusion, textures.metallicRoughness, textures.emissive,
+        textures.clearcoat, textures.clearcoatRoughness, textures.clearcoatNormal};
+    for (std::size_t i = 0; i < 9; ++i) {
+        if (handles[i] == 0) continue;
+        bool duplicate = false;
+        for (std::size_t j = 0; j < i; ++j) duplicate = duplicate || handles[j] == handles[i];
+        if (!duplicate) destroyWorldTexture(handles[i]);
+    }
+    textures = {};
 }
 
 void Renderer3D::destroyUiTexture(TextureHandle handle) noexcept {
@@ -2135,6 +2210,9 @@ void Renderer3D::drawMesh(
     fragmentUniforms.emissiveColor[1] = material.emissive.y;
     fragmentUniforms.emissiveColor[2] = material.emissive.z;
     fragmentUniforms.emissiveColor[3] = 1.0f;
+    fragmentUniforms.clearcoatParameters[0] = std::clamp(material.clearcoat, 0.0f, 1.0f);
+    fragmentUniforms.clearcoatParameters[1] = std::clamp(material.clearcoatRoughness, 0.04f, 1.0f);
+    fragmentUniforms.clearcoatParameters[2] = std::clamp(material.clearcoatNormalScale, 0.0f, 2.0f);
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
@@ -2160,8 +2238,8 @@ void Renderer3D::drawPbrTexturedMesh(
 
     const auto resolveTexture = [&](TextureHandle handle) -> SDL_GPUTexture* {
         if (handle == 0) return nullptr;
-        const auto found = impl_->uiTextures.find(handle);
-        return found == impl_->uiTextures.end() ? nullptr : found->second;
+        const auto found = impl_->worldTextures.find(handle);
+        return found == impl_->worldTextures.end() ? nullptr : found->second;
     };
     SDL_GPUTexture* baseColor = resolveTexture(textures.baseColor);
     SDL_GPUTexture* normal = resolveTexture(textures.normal);
@@ -2169,20 +2247,28 @@ void Renderer3D::drawPbrTexturedMesh(
     SDL_GPUTexture* ao = resolveTexture(textures.ambientOcclusion);
     SDL_GPUTexture* metallicRoughness = resolveTexture(textures.metallicRoughness);
     SDL_GPUTexture* emissive = resolveTexture(textures.emissive);
+    SDL_GPUTexture* clearcoat = resolveTexture(textures.clearcoat);
+    SDL_GPUTexture* clearcoatRoughness = resolveTexture(textures.clearcoatRoughness);
+    SDL_GPUTexture* clearcoatNormal = resolveTexture(textures.clearcoatNormal);
 
     if ((textures.baseColor != 0 && baseColor == nullptr) ||
         (textures.normal != 0 && normal == nullptr) ||
         (textures.roughness != 0 && roughness == nullptr) ||
         (textures.ambientOcclusion != 0 && ao == nullptr) ||
         (textures.metallicRoughness != 0 && metallicRoughness == nullptr) ||
-        (textures.emissive != 0 && emissive == nullptr)) return;
+        (textures.emissive != 0 && emissive == nullptr) ||
+        (textures.clearcoat != 0 && clearcoat == nullptr) ||
+        (textures.clearcoatRoughness != 0 && clearcoatRoughness == nullptr) ||
+        (textures.clearcoatNormal != 0 && clearcoatNormal == nullptr)) return;
 
     // The descriptor layout is fixed. Missing optional glTF maps are disabled
     // by flags in the shader; the already-loaded material texture only fills
     // the unused descriptor slot and is never sampled for that map.
     SDL_GPUTexture* descriptorTexture = baseColor != nullptr ? baseColor :
         (normal != nullptr ? normal : (roughness != nullptr ? roughness :
-        (ao != nullptr ? ao : (metallicRoughness != nullptr ? metallicRoughness : emissive))));
+        (ao != nullptr ? ao : (metallicRoughness != nullptr ? metallicRoughness :
+        (emissive != nullptr ? emissive : (clearcoat != nullptr ? clearcoat :
+        (clearcoatRoughness != nullptr ? clearcoatRoughness : clearcoatNormal)))))));
     if (descriptorTexture == nullptr) return;
 
     int textureFlags = 0;
@@ -2192,6 +2278,9 @@ void Renderer3D::drawPbrTexturedMesh(
     if (ao != nullptr) textureFlags |= 8;
     if (metallicRoughness != nullptr) textureFlags |= 16;
     if (emissive != nullptr) textureFlags |= 32;
+    if (clearcoat != nullptr) textureFlags |= 64;
+    if (clearcoatRoughness != nullptr) textureFlags |= 128;
+    if (clearcoatNormal != nullptr) textureFlags |= 256;
 
     SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->worldTexturePipeline);
     const Mat4 model = transform.matrix();
@@ -2221,6 +2310,8 @@ void Renderer3D::drawPbrTexturedMesh(
     fragmentUniforms.materialParameters[3] = static_cast<float>(textureFlags);
     fragmentUniforms.textureScale[0] = std::max(tilingU, 0.001f);
     fragmentUniforms.textureScale[1] = std::max(tilingV, 0.001f);
+    fragmentUniforms.textureScale[2] = std::clamp(material.normalScale, 0.0f, 2.0f);
+    fragmentUniforms.textureScale[3] = std::clamp(material.occlusionStrength, 0.0f, 1.0f);
     fragmentUniforms.emissiveColor[0] = material.emissive.x;
     fragmentUniforms.emissiveColor[1] = material.emissive.y;
     fragmentUniforms.emissiveColor[2] = material.emissive.z;
@@ -2238,17 +2329,19 @@ void Renderer3D::drawPbrTexturedMesh(
     vertexBinding.offset = 0;
     SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &vertexBinding, 1);
 
-    SDL_GPUTextureSamplerBinding textureBindings[6]{};
+    SDL_GPUTextureSamplerBinding textureBindings[9]{};
     textureBindings[0].texture = baseColor != nullptr ? baseColor : descriptorTexture;
     textureBindings[1].texture = normal != nullptr ? normal : descriptorTexture;
     textureBindings[2].texture = roughness != nullptr ? roughness : descriptorTexture;
     textureBindings[3].texture = ao != nullptr ? ao : descriptorTexture;
-    textureBindings[4].texture =
-        metallicRoughness != nullptr ? metallicRoughness : descriptorTexture;
+    textureBindings[4].texture = metallicRoughness != nullptr ? metallicRoughness : descriptorTexture;
     textureBindings[5].texture = emissive != nullptr ? emissive : descriptorTexture;
+    textureBindings[6].texture = clearcoat != nullptr ? clearcoat : descriptorTexture;
+    textureBindings[7].texture = clearcoatRoughness != nullptr ? clearcoatRoughness : descriptorTexture;
+    textureBindings[8].texture = clearcoatNormal != nullptr ? clearcoatNormal : descriptorTexture;
     for (SDL_GPUTextureSamplerBinding& binding : textureBindings)
         binding.sampler = impl_->worldSampler;
-    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 6);
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 9);
     SDL_DrawGPUPrimitives(impl_->renderPass, meshIt->second.vertexCount, 1, 0, 0);
 }
 
@@ -2376,6 +2469,11 @@ void Renderer3D::destroy() noexcept {
             if (texture != nullptr) SDL_ReleaseGPUTexture(impl_->device, texture);
         }
         impl_->uiTextures.clear();
+        for (auto& [handle, texture] : impl_->worldTextures) {
+            (void)handle;
+            if (texture != nullptr) SDL_ReleaseGPUTexture(impl_->device, texture);
+        }
+        impl_->worldTextures.clear();
         if (impl_->uiSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->uiSampler);
             impl_->uiSampler = nullptr;

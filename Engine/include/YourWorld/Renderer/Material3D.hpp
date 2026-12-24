@@ -9,6 +9,11 @@ struct Material3D final {
     float roughness = 0.72f;
     float metallic = 0.0f;
     Vec3 emissive{0.0f, 0.0f, 0.0f};
+    float normalScale = 1.0f;
+    float occlusionStrength = 1.0f;
+    float clearcoat = 0.0f;
+    float clearcoatRoughness = 0.10f;
+    float clearcoatNormalScale = 1.0f;
 };
 
 } // namespace yw::renderer

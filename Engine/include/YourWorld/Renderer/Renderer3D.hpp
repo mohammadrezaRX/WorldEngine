@@ -35,6 +35,18 @@ struct DustRenderInstance final {
     float textureFrame = 0.0f;
 };
 
+struct PbrTextureSetPaths3D final {
+    std::string baseColor;
+    std::string normal;
+    std::string roughness;
+    std::string ambientOcclusion;
+    std::string metallicRoughness;
+    std::string emissive;
+    std::string clearcoat;
+    std::string clearcoatRoughness;
+    std::string clearcoatNormal;
+};
+
 struct PbrTextureSet3D final {
     TextureHandle baseColor = 0;
     TextureHandle normal = 0;
@@ -42,6 +54,9 @@ struct PbrTextureSet3D final {
     TextureHandle ambientOcclusion = 0;
     TextureHandle metallicRoughness = 0;
     TextureHandle emissive = 0;
+    TextureHandle clearcoat = 0;
+    TextureHandle clearcoatRoughness = 0;
+    TextureHandle clearcoatNormal = 0;
 };
 
 struct ModelPartInfo3D final {
@@ -87,6 +102,11 @@ public:
     [[nodiscard]] TextureHandle createWorldTextureFromMemory(
         const std::uint8_t* encodedBytes, std::size_t encodedSize,
         std::uint32_t maxDimension = 1024);
+    [[nodiscard]] bool loadPbrTextureSet(const PbrTextureSetPaths3D& paths,
+        PbrTextureSet3D& output, std::uint32_t maxTextureDimension = 1024,
+        std::string* error = nullptr);
+    void destroyWorldTexture(TextureHandle handle) noexcept;
+    void destroyPbrTextureSet(PbrTextureSet3D& textures) noexcept;
     void destroyUiTexture(TextureHandle handle) noexcept;
     void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f}) noexcept;

@@ -19,6 +19,9 @@ struct ModelPrimitive3D final {
     std::int32_t metallicRoughnessImage = -1;
     std::int32_t occlusionImage = -1;
     std::int32_t emissiveImage = -1;
+    std::int32_t clearcoatImage = -1;
+    std::int32_t clearcoatRoughnessImage = -1;
+    std::int32_t clearcoatNormalImage = -1;
 };
 
 struct ModelImage3D final {
