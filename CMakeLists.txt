@@ -317,6 +317,15 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineBPSClumpQuickTest PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineBPSClumpQuick COMMAND WorldEngineBPSClumpQuickTest)
 
+    add_executable(WorldEngineBPSProbeSystemTests
+        Tests/Physics/BPSProbeSystemTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSProbeSystemTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSProbeSystem
+        COMMAND WorldEngineBPSProbeSystemTests
+    )
+
     add_executable(WorldEngineBPSNextMassPropertiesTests
         Tests/Physics/BPSNextMassPropertiesTests.cpp
     )
@@ -521,7 +530,7 @@ if(MSVC)
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
                    WorldEnginePhysics3DTests WorldEngineBPSTests
-                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSProbeSystemTests WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests
                    WorldEngineBPSNextBroadPhaseTests
@@ -551,7 +560,7 @@ else()
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
                    WorldEnginePhysics3DTests WorldEngineBPSTests
-                   WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
+                   WorldEngineBPSClumpQuickTest WorldEngineBPSProbeSystemTests WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests
                    WorldEngineBPSNextBroadPhaseTests
