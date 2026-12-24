@@ -48,6 +48,32 @@ int main() {
     if (!canvas.handleEvent(event) || clicks != 2)
         return fail("Matching touch pointer did not activate the button.");
 
+    // Independent fingers can press and release different widgets simultaneously.
+    Canvas2D multiTouchCanvas;
+    multiTouchCanvas.setViewport(100.0f, 100.0f);
+    int leftClicks = 0;
+    int rightClicks = 0;
+    const auto leftTouchButton = multiTouchCanvas.addButton(
+        {0, 0, 20, 20}, style, [&] { ++leftClicks; });
+    const auto rightTouchButton = multiTouchCanvas.addButton(
+        {30, 0, 20, 20}, style, [&] { ++rightClicks; });
+    event = {};
+    event.type = InputEventType::TouchDown;
+    event.touchId = 101;
+    event.touchX = 0.1f;
+    event.touchY = 0.1f;
+    if (!multiTouchCanvas.handleEvent(event)) return fail("First concurrent touch was not captured.");
+    event.touchId = 202;
+    event.touchX = 0.4f;
+    if (!multiTouchCanvas.handleEvent(event)) return fail("Second concurrent touch was not captured.");
+    event.type = InputEventType::TouchUp;
+    event.touchId = 101;
+    if (!multiTouchCanvas.handleEvent(event) || leftClicks != 1 || rightClicks != 0)
+        return fail("First concurrent touch released the wrong widget.");
+    event.touchId = 202;
+    if (!multiTouchCanvas.handleEvent(event) || rightClicks != 1)
+        return fail("Second concurrent touch did not release its own widget.");
+
     event = {};
     event.type = InputEventType::MouseButtonDown;
     event.leftMouseButton = true;

@@ -146,18 +146,23 @@ private:
     [[nodiscard]] Widget* findWidget(CanvasWidgetId id) noexcept;
     [[nodiscard]] Rect2D resolvedBounds(const Widget& widget) const noexcept;
     [[nodiscard]] bool effectivelyEnabled(const Widget& widget) const noexcept;
+    [[nodiscard]] bool isPressed(CanvasWidgetId id) const noexcept;
     [[nodiscard]] bool dispatch(CanvasEvent event);
     void drawRect(renderer::Renderer3D& renderer, Rect2D rect,
         renderer::Color color) const noexcept;
 
+    enum class PointerKind : std::uint8_t { Mouse, Touch };
+    struct PointerCapture final {
+        PointerKind kind = PointerKind::Mouse;
+        std::int64_t id = 0;
+        CanvasWidgetId widget = 0;
+    };
+
     std::vector<Widget> widgets_;
+    std::vector<PointerCapture> pointerCaptures_;
     CanvasWidgetId nextId_ = 1;
     CanvasWidgetId hovered_ = 0;
-    CanvasWidgetId pressed_ = 0;
     CanvasWidgetId focused_ = 0;
-    enum class PointerKind : std::uint8_t { None, Mouse, Touch };
-    PointerKind activePointer_ = PointerKind::None;
-    std::int64_t activeTouchId_ = 0;
     renderer::MeshHandle quadMesh_ = 0;
     renderer::Renderer3D* renderer_ = nullptr;
     bool ttfInitialized_ = false;
