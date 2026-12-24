@@ -26,11 +26,20 @@ namespace {
 [[nodiscard]] renderer::TextureHandle makeTextTexture(
     renderer::Renderer3D& renderer, const std::string& fontPath,
     const std::string& text, float pointSize, renderer::Color color,
-    float wrapWidth, int& outputWidth, int& outputHeight) {
+    CanvasTextDirection direction, float wrapWidth,
+    int& outputWidth, int& outputHeight) {
     outputWidth = outputHeight = 0;
     if (fontPath.empty() || pointSize <= 0.0f || text.empty()) return 0;
     TTF_Font* font = TTF_OpenFont(fontPath.c_str(), pointSize);
     if (font == nullptr) return 0;
+    if (direction != CanvasTextDirection::Auto) {
+        const TTF_Direction ttfDirection = direction == CanvasTextDirection::RightToLeft
+            ? TTF_DIRECTION_RTL : TTF_DIRECTION_LTR;
+        if (!TTF_SetFontDirection(font, ttfDirection)) {
+            TTF_CloseFont(font);
+            return 0;
+        }
+    }
     const SDL_Color foreground{color.r, color.g, color.b, color.a};
     SDL_Surface* rendered = wrapWidth > 0.0f
         ? TTF_RenderText_Blended_Wrapped(font, text.c_str(), 0, foreground,
@@ -183,7 +192,7 @@ CanvasWidgetId Canvas2D::addImage(Rect2D bounds, renderer::TextureHandle texture
 }
 CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     const std::string& fontPath, const std::string& text, float pointSize,
-    renderer::Color color) {
+    renderer::Color color, CanvasTextDirection direction) {
     if (renderer_ != nullptr && renderer_ != &renderer) return 0;
     if (!ttfInitialized_) {
         if (!TTF_Init()) return 0;
@@ -192,7 +201,7 @@ CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     int textureWidth = 0;
     int textureHeight = 0;
     const auto texture = makeTextTexture(renderer, fontPath, text, pointSize,
-        color, bounds.width, textureWidth, textureHeight);
+        color, direction, bounds.width, textureWidth, textureHeight);
     if (texture == 0) return 0;
     const auto id = allocateId();
     if (id == 0) {
@@ -211,6 +220,7 @@ CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     widget.fontPath = fontPath;
     widget.text = text;
     widget.pointSize = pointSize;
+    widget.textDirection = direction;
     widget.color = {255, 255, 255, 255}; // Color is baked into the glyph surface.
     widget.textColor = color;
     widgets_.push_back(std::move(widget));
@@ -228,7 +238,7 @@ bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
     int textureWidth = 0;
     int textureHeight = 0;
     const auto texture = makeTextTexture(renderer, widget->fontPath, text,
-        widget->pointSize, widget->textColor, widget->bounds.width,
+        widget->pointSize, widget->textColor, widget->textDirection, widget->bounds.width,
         textureWidth, textureHeight);
     if (texture == 0) return false;
     if (widget->ownsTexture && widget->texture != 0) renderer.destroyUiTexture(widget->texture);

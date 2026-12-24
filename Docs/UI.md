@@ -22,7 +22,7 @@ if (!canvas.create(renderer)) {
 canvas.destroy(renderer);
 ~~~
 
-Text uses SDL_ttf with HarfBuzz shaping. Supply a font file from the consuming game;
+Text uses SDL_ttf with HarfBuzz shaping, including right-to-left script layout. Supply a font file from the consuming game;
 WorldEngine does not impose a particular font or bundle a game-specific typeface.
 The font file must be included in the game's runtime assets and readable through SDL I/O.
 
@@ -31,7 +31,7 @@ The font file must be included in the game's runtime assets and readable through
 - addPanel: non-interactive visual panel.
 - addButton: interactive button with normal, hover and pressed styles.
 - addImage: displays a caller-owned UI TextureHandle.
-- addText: rasterizes UTF-8 text into a Canvas-owned GPU texture.
+- addText: rasterizes shaped UTF-8 text into a Canvas-owned GPU texture.
 - addContainer: creates a parent for child widgets.
 
 Container children are positioned relative to their parent. Absolute layout uses each
@@ -53,6 +53,11 @@ canvas.setParent(start, panel);
 const CanvasWidgetId title = canvas.addText(
     renderer, {0, 0, 300, 32}, "Assets/Fonts/Interface.ttf",
     "WorldEngine", 24.0f, {245, 248, 255, 255});
+
+// Explicit right-to-left direction for Persian/Arabic labels:
+const CanvasWidgetId persianTitle = canvas.addText(
+    renderer, {0, 40, 300, 32}, "Assets/Fonts/Persian.ttf",
+    "سلام", 24.0f, {245, 248, 255, 255}, CanvasTextDirection::RightToLeft);
 canvas.setParent(title, panel);
 ~~~
 

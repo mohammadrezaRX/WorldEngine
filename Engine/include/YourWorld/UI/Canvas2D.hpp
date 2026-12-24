@@ -29,6 +29,7 @@ struct Rect2D final {
 
 enum class CanvasWidgetType : std::uint8_t { Panel, Button, Image, Container, Text };
 enum class CanvasLayoutDirection : std::uint8_t { Absolute, Horizontal, Vertical };
+enum class CanvasTextDirection : std::uint8_t { Auto, LeftToRight, RightToLeft };
 
 struct CanvasLayout final {
     CanvasLayoutDirection direction = CanvasLayoutDirection::Absolute;
@@ -87,7 +88,8 @@ public:
     // Font files are supplied by the game/app; UTF-8 shaping is provided by HarfBuzz.
     [[nodiscard]] CanvasWidgetId addText(renderer::Renderer3D& renderer,
         Rect2D bounds, const std::string& fontPath, const std::string& text,
-        float pointSize, renderer::Color color = {255, 255, 255, 255});
+        float pointSize, renderer::Color color = {255, 255, 255, 255},
+        CanvasTextDirection direction = CanvasTextDirection::Auto);
     [[nodiscard]] bool setText(renderer::Renderer3D& renderer,
         CanvasWidgetId id, const std::string& text);
 
@@ -127,6 +129,7 @@ private:
         std::string fontPath;
         std::string text;
         float pointSize = 16.0f;
+        CanvasTextDirection textDirection = CanvasTextDirection::Auto;
         bool enabled = true;
         bool focusable = false;
         std::function<void()> onClick;
