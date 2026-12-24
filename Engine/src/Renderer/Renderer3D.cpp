@@ -2362,7 +2362,14 @@ void Renderer3D::drawPbrTexturedMesh(
         rotationSet[0] = cosine;
         rotationSet[1] = sine;
         rotationSet[2] = uvTransform.texCoord == 1U ? 1.0f : 0.0f;
-        rotationSet[3] = 0.0f;
+        const bool tangentUvCompatible =
+            uvTransform.texCoord == 0U &&
+            std::abs(uvTransform.offset.x) < 1.0e-6f &&
+            std::abs(uvTransform.offset.y) < 1.0e-6f &&
+            std::abs(uvTransform.scale.x - 1.0f) < 1.0e-6f &&
+            std::abs(uvTransform.scale.y - 1.0f) < 1.0e-6f &&
+            std::abs(uvTransform.rotation) < 1.0e-6f;
+        rotationSet[3] = tangentUvCompatible ? 1.0f : 0.0f;
     }
 
     SDL_PushGPUVertexUniformData(
