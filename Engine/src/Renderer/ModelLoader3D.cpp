@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace yw::renderer {
@@ -92,23 +93,56 @@ TextureSource3D makeTextureSource(
             begin,begin+image.buffer_view->size);
     } else if (image.uri) {
         const std::string uri(image.uri);
-        if (uri.rfind("data:",0)==0) result.encodedBytes=decodeDataUri(uri);
-        else result.path=(directory/std::filesystem::path(uri)).lexically_normal().string();
+        if (uri.rfind("data:",0)==0) {
+            result.encodedBytes=decodeDataUri(uri);
+        } else {
+            // glTF stores URI-escaped paths; decode percent escapes before
+            // resolving the path against the model's directory.
+            std::string decoded;
+            decoded.reserve(uri.size());
+            const auto hex=[](char ch) noexcept -> int {
+                if (ch>='0' && ch<='9') return ch-'0';
+                if (ch>='a' && ch<='f') return ch-'a'+10;
+                if (ch>='A' && ch<='F') return ch-'A'+10;
+                return -1;
+            };
+            for (std::size_t i=0;i<uri.size();++i) {
+                if (uri[i]=='%' && i+2<uri.size()) {
+                    const int high=hex(uri[i+1]), low=hex(uri[i+2]);
+                    if (high>=0 && low>=0) {
+                        decoded.push_back(static_cast<char>((high<<4)|low));
+                        i+=2;
+                        continue;
+                    }
+                }
+                decoded.push_back(uri[i]);
+            }
+            result.path=(directory/std::filesystem::path(decoded)).lexically_normal().string();
+        }
     }
     return result;
 }
 
 std::uint32_t materialIndexFor(
     const cgltf_data* data, const cgltf_material* material) noexcept {
+    // Slot zero is the glTF default material used by primitives without an
+    // explicit material reference. Authored glTF materials are offset by one.
     if (!material) return 0;
     for (cgltf_size i=0;i<data->materials_count;++i)
-        if (&data->materials[i]==material) return static_cast<std::uint32_t>(i);
+        if (&data->materials[i]==material)
+            return static_cast<std::uint32_t>(i + 1);
     return 0;
 }
 
 void appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
                      Mesh3D& mesh) {
-    mesh.materials.reserve(std::max<cgltf_size>(1,data->materials_count));
+    Material3D defaultMaterial;
+    defaultMaterial.baseColor={1,1,1};
+    defaultMaterial.baseColorAlpha=1.0f;
+    defaultMaterial.roughness=1.0f;
+    defaultMaterial.metallic=1.0f;
+    mesh.materials.push_back(std::move(defaultMaterial));
+    mesh.materials.reserve(data->materials_count + 1);
     for (cgltf_size i=0;i<data->materials_count;++i) {
         const cgltf_material& src=data->materials[i];
         Material3D dst;
@@ -134,11 +168,6 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         if (src.alpha_mode==cgltf_alpha_mode_mask) dst.alphaMode=MaterialAlphaMode3D::Mask;
         else if (src.alpha_mode==cgltf_alpha_mode_blend) dst.alphaMode=MaterialAlphaMode3D::Blend;
         mesh.materials.push_back(std::move(dst));
-    }
-    if (mesh.materials.empty()) {
-        Material3D fallback; fallback.baseColor={1,1,1};
-        fallback.roughness=1; fallback.metallic=1;
-        mesh.materials.push_back(std::move(fallback));
     }
 }
 
