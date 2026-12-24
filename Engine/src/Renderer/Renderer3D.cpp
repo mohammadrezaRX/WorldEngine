@@ -2210,9 +2210,6 @@ void Renderer3D::drawMesh(
     fragmentUniforms.emissiveColor[1] = material.emissive.y;
     fragmentUniforms.emissiveColor[2] = material.emissive.z;
     fragmentUniforms.emissiveColor[3] = 1.0f;
-    fragmentUniforms.clearcoatParameters[0] = std::clamp(material.clearcoat, 0.0f, 1.0f);
-    fragmentUniforms.clearcoatParameters[1] = std::clamp(material.clearcoatRoughness, 0.04f, 1.0f);
-    fragmentUniforms.clearcoatParameters[2] = std::clamp(material.clearcoatNormalScale, 0.0f, 2.0f);
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
@@ -2316,6 +2313,12 @@ void Renderer3D::drawPbrTexturedMesh(
     fragmentUniforms.emissiveColor[1] = material.emissive.y;
     fragmentUniforms.emissiveColor[2] = material.emissive.z;
     fragmentUniforms.emissiveColor[3] = 1.0f;
+    fragmentUniforms.clearcoatParameters[0] =
+        std::clamp(material.clearcoat, 0.0f, 1.0f);
+    fragmentUniforms.clearcoatParameters[1] =
+        std::clamp(material.clearcoatRoughness, 0.04f, 1.0f);
+    fragmentUniforms.clearcoatParameters[2] =
+        std::clamp(material.clearcoatNormalScale, 0.0f, 2.0f);
 
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms,
