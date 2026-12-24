@@ -995,19 +995,29 @@ TextureHandle Renderer3D::createWorldTexture(
 
     std::size_t encodedSize = 0;
     void* encodedData = SDL_LoadFile(path.c_str(), &encodedSize);
-    if (encodedData == nullptr || encodedSize == 0 ||
-        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    if (encodedData == nullptr || encodedSize == 0) {
         if (encodedData != nullptr) SDL_free(encodedData);
         std::cerr << "[Renderer3D] Could not read world texture " << path
-                  << ": " << SDL_GetError() << '\n';
+                  << ": " << SDL_GetError() << '\\n';
         return 0;
     }
+    const TextureHandle result = createWorldTextureFromMemory(
+        static_cast<const std::uint8_t*>(encodedData), encodedSize, maxDimension);
+    SDL_free(encodedData);
+    return result;
+}
+
+TextureHandle Renderer3D::createWorldTextureFromMemory(
+    const std::uint8_t* encodedBytes, std::size_t encodedSize,
+    std::uint32_t maxDimension) {
+    if (!isReady() || encodedBytes == nullptr || encodedSize == 0 ||
+        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max()) ||
+        impl_->worldSampler == nullptr) return 0;
 
     int width = 0, height = 0, channels = 0;
     unsigned char* decoded = stbi_load_from_memory(
-        static_cast<const stbi_uc*>(encodedData), static_cast<int>(encodedSize),
+        reinterpret_cast<const stbi_uc*>(encodedBytes), static_cast<int>(encodedSize),
         &width, &height, &channels, 4);
-    SDL_free(encodedData);
     if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
         std::cerr << "[Renderer3D] Could not decode world texture " << path << '\n';
