@@ -91,6 +91,8 @@ bool Canvas2D::create(renderer::Renderer3D& renderer) {
     const auto quad = makeCanvasQuad();
     quadMesh_ = renderer.createMesh(quad);
     if (quadMesh_ == 0) {
+        // addText may have been used before create(); release those textures too.
+        clear();
         TTF_Quit();
         ttfInitialized_ = false;
         renderer_ = nullptr;
@@ -99,6 +101,7 @@ bool Canvas2D::create(renderer::Renderer3D& renderer) {
     return true;
 }
 void Canvas2D::destroy(renderer::Renderer3D& renderer) noexcept {
+    if (renderer_ != nullptr && renderer_ != &renderer) return;
     clear();
     if (quadMesh_ != 0) renderer.destroyMesh(quadMesh_);
     quadMesh_ = 0;
