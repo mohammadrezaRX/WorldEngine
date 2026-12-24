@@ -72,17 +72,43 @@ Vec3 transformNormal(const float* m, const Vec3& n) noexcept {
                 c20*n.x+c21*n.y+c22*n.z}.operator*(inv).normalized();
 }
 
-Vec3 readVec3(const cgltf_accessor* accessor, cgltf_size index, Vec3 fallback={}) noexcept {
-    if (!accessor) return fallback;
-    float value[3]{};
-    return cgltf_accessor_read_float(accessor,index,value,3)
-        ? Vec3{value[0],value[1],value[2]} : fallback;
+bool unpackAccessor(
+    const cgltf_accessor* accessor,
+    cgltf_size requiredComponents,
+    std::vector<float>& values) {
+    values.clear();
+    if (accessor == nullptr) return true;
+    if (cgltf_num_components(accessor->type) != requiredComponents ||
+        accessor->count > std::numeric_limits<cgltf_size>::max() / requiredComponents) {
+        return false;
+    }
+    const cgltf_size floatCount = accessor->count * requiredComponents;
+    if (floatCount > std::numeric_limits<std::size_t>::max() / sizeof(float)) return false;
+    values.resize(static_cast<std::size_t>(floatCount));
+    return cgltf_accessor_unpack_floats(
+        accessor, values.data(), floatCount) == floatCount;
 }
 
-Vec2 readVec2(const cgltf_accessor* accessor, cgltf_size index) noexcept {
-    float value[2]{};
-    if (!accessor || !cgltf_accessor_read_float(accessor,index,value,2)) return {};
-    return {value[0],value[1]};
+[[nodiscard]] Vec3 readVec3(
+    const std::vector<float>& values, std::size_t index, Vec3 fallback = {}) noexcept {
+    const std::size_t offset = index * 3U;
+    if (offset + 2U >= values.size()) return fallback;
+    return {values[offset], values[offset + 1U], values[offset + 2U]};
+}
+
+[[nodiscard]] Vec2 readVec2(
+    const std::vector<float>& values, std::size_t index) noexcept {
+    const std::size_t offset = index * 2U;
+    if (offset + 1U >= values.size()) return {};
+    return {values[offset], values[offset + 1U]};
+}
+
+[[nodiscard]] bool readVec4(
+    const std::vector<float>& values, std::size_t index, float output[4]) noexcept {
+    const std::size_t offset = index * 4U;
+    if (offset + 3U >= values.size()) return false;
+    for (std::size_t i = 0; i < 4U; ++i) output[i] = values[offset + i];
+    return true;
 }
 
 std::shared_ptr<const std::vector<std::uint8_t>> decodeDataUri(const std::string& uri) {
@@ -228,19 +254,34 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
             maxVertexIndex - positions->count)) {
         return false;
     }
+    if ((normals && normals->count != positions->count) ||
+        (uvs && uvs->count != positions->count) ||
+        (tangents && tangents->count != positions->count)) {
+        return false;
+    }
+
+    // cgltf_accessor_read_float does not expand sparse accessors. Unpack each
+    // attribute once so sparse, interleaved and normalized accessors all work.
+    std::vector<float> positionValues, normalValues, uvValues, tangentValues;
+    if (!unpackAccessor(positions, 3, positionValues) ||
+        !unpackAccessor(normals, 3, normalValues) ||
+        !unpackAccessor(uvs, 2, uvValues) ||
+        !unpackAccessor(tangents, 4, tangentValues)) {
+        return false;
+    }
 
     const std::uint32_t base=static_cast<std::uint32_t>(output.vertices.size());
     const std::size_t firstVertex=output.vertices.size();
     output.vertices.reserve(firstVertex+positions->count);
     for (cgltf_size i=0;i<positions->count;++i) {
         MeshVertex3D v;
-        v.position=transformPoint(world,readVec3(positions,i));
-        v.normal=normals?transformNormal(world,readVec3(normals,i)):Vec3{};
-        v.uv=readVec2(uvs,i);
+        v.position=transformPoint(world,readVec3(positionValues,i));
+        v.normal=normals?transformNormal(world,readVec3(normalValues,i)):Vec3{};
+        v.uv=readVec2(uvValues,i);
         v.tangent={};
         if (tangents) {
             float t[4]{1,0,0,1};
-            if (cgltf_accessor_read_float(tangents,i,t,4)) {
+            if (readVec4(tangentValues, i, t)) {
                 v.tangent=Vec3{world[0]*t[0]+world[4]*t[1]+world[8]*t[2],
                                world[1]*t[0]+world[5]*t[1]+world[9]*t[2],
                                world[2]*t[0]+world[6]*t[1]+world[10]*t[2]}.normalized();
@@ -263,8 +304,27 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
         return false;
     }
     std::vector<std::uint32_t> indices; indices.reserve(count);
+    std::vector<float> sparseIndexValues;
+    if (primitive.indices != nullptr && primitive.indices->is_sparse) {
+        // Sparse index accessors are uncommon but valid in glTF. cgltf's float
+        // unpacker expands sparse values; reject values outside exact float
+        // integer precision rather than silently corrupting a large index.
+        if (!unpackAccessor(primitive.indices, 1, sparseIndexValues)) return false;
+    }
     for (cgltf_size i=0;i<count;++i) {
-        const cgltf_size index=primitive.indices?cgltf_accessor_read_index(primitive.indices,i):i;
+        cgltf_size index = i;
+        if (primitive.indices != nullptr) {
+            if (primitive.indices->is_sparse) {
+                const float value = sparseIndexValues[static_cast<std::size_t>(i)];
+                if (!std::isfinite(value) || value < 0.0f ||
+                    value > 16777216.0f || std::floor(value) != value) {
+                    return false;
+                }
+                index = static_cast<cgltf_size>(value);
+            } else {
+                index = cgltf_accessor_read_index(primitive.indices, i);
+            }
+        }
         if (index>=positions->count) return false;
         indices.push_back(static_cast<std::uint32_t>(index));
     }
