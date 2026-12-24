@@ -1,9 +1,9 @@
 name: WorldEngine CI
 on:
   push:
-    branches: [main, integration/engine-assets-renderer-canvas-20261224]
+    branches: [main, Pishtaz, YourWorld]
   pull_request:
-    branches: [main]
+    branches: [main, Pishtaz, YourWorld]
   workflow_dispatch:
 permissions:
   contents: read
