@@ -1,0 +1,87 @@
+name: Your World Android APK
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Android/**"
+      - "Game/**"
+      - "AndroidTemplate/**"
+      - "Engine/**"
+      - "Assets/**"
+      - "External/**"
+      - "CMakeLists.txt"
+      - ".gitmodules"
+      - ".github/workflows/your-world-android.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Android/**"
+      - "Game/**"
+      - "AndroidTemplate/**"
+      - "Engine/**"
+      - "Assets/**"
+      - "External/**"
+      - "CMakeLists.txt"
+      - ".gitmodules"
+  pull_request:
+    branches: [main]
+    paths:
+      - "Android/**"
+      - "Game/**"
+      - "AndroidTemplate/**"
+      - "Engine/**"
+      - "Assets/**"
+      - "External/**"
+      - "CMakeLists.txt"
+      - ".gitmodules"
+      - ".github/workflows/your-world-android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  assemble-debug-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source and LFS assets
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          lfs: true
+
+      - name: Initialize active Jolt Physics submodule
+        run: git submodule update --init --depth=1 External/JoltPhysics
+
+      - name: Install Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android platform, NDK, CMake and Vulkan shader compiler
+        shell: bash
+        run: |
+          sdkmanager --licenses < <(yes)
+          sdkmanager --install "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358" "cmake;3.31.6"
+          sudo apt-get update
+          sudo apt-get install -y glslc
+
+      - name: Build debug APK
+        working-directory: Android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: your-world-arm64-debug-apk
+          path: Android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
