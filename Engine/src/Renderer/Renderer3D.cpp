@@ -988,7 +988,7 @@ bool Renderer3D::create(void* nativeWindow) {
     }
     if (!impl_->createMaterialResources()) {
         std::cerr << "[Renderer3D] Could not initialize material texture resources: "
-                  << SDL_GetError() << '\\n';
+                  << SDL_GetError() << '\n';
         destroy();
         return false;
     }
@@ -1035,7 +1035,7 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     } else {
         for (const MeshSubmesh3D& submesh : mesh.submeshes) {
             if (!appendSubmesh(submesh.firstIndex, submesh.indexCount, submesh.materialIndex)) {
-                std::cerr << "[Renderer3D] Invalid submesh range or material index.\\n";
+                std::cerr << "[Renderer3D] Invalid submesh range or material index.\n";
                 return 0;
             }
         }
@@ -1050,13 +1050,13 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     gpu.vertexBuffer = SDL_CreateGPUBuffer(impl_->device, &bufferInfo);
     if (gpu.vertexBuffer == nullptr) {
         std::cerr << "[Renderer3D] Vulkan vertex buffer creation failed: "
-                  << SDL_GetError() << '\\n';
+                  << SDL_GetError() << '\n';
         return 0;
     }
     if (!uploadBuffer(impl_->device, gpu.vertexBuffer, expanded.data(),
                       static_cast<Uint32>(byteSize))) {
         SDL_ReleaseGPUBuffer(impl_->device, gpu.vertexBuffer);
-        std::cerr << "[Renderer3D] Vulkan mesh upload failed: " << SDL_GetError() << '\\n';
+        std::cerr << "[Renderer3D] Vulkan mesh upload failed: " << SDL_GetError() << '\n';
         return 0;
     }
 
@@ -1473,7 +1473,7 @@ bool Renderer3D::updateDustInstances(const std::vector<DustRenderInstance>& inst
     }
     const Uint32 byteCount = static_cast<Uint32>(gpuInstances.size() * sizeof(DustGpuInstance));
     if (!uploadBuffer(impl_->device, impl_->dustInstanceBuffer, gpuInstances.data(), byteCount)) {
-        std::cerr << "[DustRenderer] Billboard instance upload failed: " << SDL_GetError() << '\\n';
+        std::cerr << "[DustRenderer] Billboard instance upload failed: " << SDL_GetError() << '\n';
         return false;
     }
     impl_->dustInstanceCount = static_cast<Uint32>(gpuInstances.size());
@@ -1490,7 +1490,7 @@ bool Renderer3D::updateSandSurface(const std::vector<MeshVertex3D>& vertices) {
     }
     const Uint32 byteCount = static_cast<Uint32>(vertices.size() * sizeof(MeshVertex3D));
     if (!uploadBuffer(impl_->device, impl_->sandSurfaceBuffer, vertices.data(), byteCount)) {
-        std::cerr << "[SandRenderer] Heightfield upload failed: " << SDL_GetError() << '\\n';
+        std::cerr << "[SandRenderer] Heightfield upload failed: " << SDL_GetError() << '\n';
         return false;
     }
     impl_->sandSurfaceVertexCount = static_cast<Uint32>(vertices.size());
