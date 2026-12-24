@@ -105,6 +105,18 @@ int main() {
         firstBounds.height != 30.0f || secondBounds.x != 38.0f)
         return fail("Horizontal layout produced incorrect child bounds.");
 
+    // Cross-axis fill can provide a dimension omitted from the child's local size.
+    Canvas2D fillCanvas;
+    const auto fillColumn = fillCanvas.addContainer(
+        {10, 10, 80, 60}, {0, 0, 0, 0},
+        {CanvasLayoutDirection::Vertical, 5, 2, true});
+    const auto fillChild = fillCanvas.addButton({0, 0, 0, 12}, style, [] {});
+    if (!fillCanvas.setParent(fillChild, fillColumn))
+        return fail("Cross-axis fill parent setup failed.");
+    const Rect2D fillBounds = fillCanvas.getBounds(fillChild);
+    if (fillBounds.width != 70.0f || fillBounds.height != 12.0f)
+        return fail("Vertical container cross-axis fill failed.");
+
     // Nested containers reject cycles and removing a container removes descendants.
     const auto nested = layoutCanvas.addContainer({0, 0, 50, 30}, {0, 0, 0, 0});
     if (!layoutCanvas.setParent(nested, row) || layoutCanvas.setParent(row, nested))

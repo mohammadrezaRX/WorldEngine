@@ -72,7 +72,8 @@ namespace {
 } // namespace
 
 bool Canvas2D::create(renderer::Renderer3D& renderer) {
-    if (quadMesh_ != 0) return true;
+    if (quadMesh_ != 0) return renderer_ == &renderer;
+    if (renderer_ != nullptr && renderer_ != &renderer) return false;
     if (!ttfInitialized_) {
         if (!TTF_Init()) return false;
         ttfInitialized_ = true;
@@ -183,6 +184,7 @@ CanvasWidgetId Canvas2D::addImage(Rect2D bounds, renderer::TextureHandle texture
 CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     const std::string& fontPath, const std::string& text, float pointSize,
     renderer::Color color) {
+    if (renderer_ != nullptr && renderer_ != &renderer) return 0;
     if (!ttfInitialized_) {
         if (!TTF_Init()) return 0;
         ttfInitialized_ = true;
@@ -216,6 +218,7 @@ CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
 }
 bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
     const std::string& text) {
+    if (renderer_ != nullptr && renderer_ != &renderer) return false;
     Widget* widget = findWidget(id);
     if (widget == nullptr || widget->type != CanvasWidgetType::Text) return false;
     if (!ttfInitialized_) {
@@ -405,10 +408,11 @@ Vec2 Canvas2D::eventPosition(const InputEvent& event) const noexcept {
 }
 CanvasWidgetId Canvas2D::hitTest(Vec2 point) const noexcept {
     for (auto it = widgets_.rbegin(); it != widgets_.rend(); ++it) {
-        if (!effectivelyEnabled(*it) || it->bounds.width <= 0.0f ||
-            it->bounds.height <= 0.0f) continue;
+        if (!effectivelyEnabled(*it)) continue;
+        const Rect2D bounds = resolvedBounds(*it);
+        if (bounds.width <= 0.0f || bounds.height <= 0.0f) continue;
         if ((it->type == CanvasWidgetType::Button || it->onEvent) &&
-            resolvedBounds(*it).contains(point)) return it->id;
+            bounds.contains(point)) return it->id;
     }
     return 0;
 }
