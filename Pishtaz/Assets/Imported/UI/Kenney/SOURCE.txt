@@ -1,0 +1,8 @@
+Kenney UI Pack (UI Pack 2.0).
+Creator: Kenney (Kenney.nl).
+Original asset page: https://kenney.nl/assets/ui-pack
+Stable creator-uploaded archive: https://opengameart.org/content/ui-pack
+Archive download: https://opengameart.org/sites/default/files/kenney_ui-pack.zip
+License: CC0 1.0 Universal. The archive's own License.txt is preserved.
+Verified archive size: 1,229,750 bytes.
+Verified archive SHA-256: a8a14a234911eb648c062622915c93e79e94e97cb7f9f375a70f6617f1174318

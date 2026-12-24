@@ -1,0 +1,22 @@
+Kenney Racing Kit models are licensed CC0 1.0.
+- Vehicles/race-car-red.glb — Race Car Red
+- Environment/tree-large.glb — Tree Large
+- Environment/light-post-modern.glb — Light Post Modern
+- Environment/billboard-low.glb — Billboard Low
+- Environment/grand-stand.glb — Grand Stand
+- Environment/pits-garage.glb — Pits Garage
+Source: https://kenney.nl/assets/racing-kit
+Catalogue: https://3d.verdagris.com/
+
+Generic vehicle alternatives below are original Mint models dedicated under CC0 1.0.
+They are generic vehicle designs, NOT accurate reproductions of the named Iranian cars.
+- Vehicles/GenericCC0/white-sedan.glb — White Car; https://mint.gg/free-3d-models/white-car
+- Vehicles/GenericCC0/beige-sedan.glb — Beige Sedan Car; https://mint.gg/free-3d-models/beige-sedan-car
+- Vehicles/GenericCC0/gray-station-wagon.glb — Gray Station Wagon; https://mint.gg/free-3d-models/gray-station-wagon
+- Vehicles/GenericCC0/red-sedan.glb — Red Sedan Car; https://mint.gg/free-3d-models/red-sedan-car
+- Vehicles/GenericCC0/yellow-sedan.glb — Yellow Sedan Car; https://mint.gg/free-3d-models/yellow-sedan-car
+- Vehicles/GenericCC0/orange-sedan.glb — Orange Sedan Car; https://mint.gg/free-3d-models/orange-sedan-car
+License for all Mint models: CC0 1.0 Universal; commercial use, modification and redistribution permitted.
+License text: https://creativecommons.org/publicdomain/zero/1.0/
+
+Note: the Mint vehicles are static single-mesh GLBs with embedded textures. Their wheels are not separate animated nodes; separate wheel visuals/rigging are still required for the game's independently simulated wheel physics.
