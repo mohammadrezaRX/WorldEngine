@@ -2399,7 +2399,7 @@ void Renderer3D::drawMeshOverlay(
 
 void Renderer3D::drawTexturedMeshOverlay(
     MeshHandle mesh, const Transform3D& transform,
-    TextureHandle texture, const Vec3& tint) noexcept {
+    TextureHandle texture, const Vec3& tint, float opacity) noexcept {
     if (!isReady() || !impl_->frameActive || impl_->uiPipeline == nullptr ||
         impl_->uiSampler == nullptr) return;
     const auto meshIt = impl_->meshes.find(mesh);
@@ -2414,7 +2414,8 @@ void Renderer3D::drawTexturedMeshOverlay(
     std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
     std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
                 sizeof(vertexUniforms.viewProjection));
-    const float tintUniforms[4] = {tint.x, tint.y, tint.z, 1.0f};
+    const float tintUniforms[4] = {
+        tint.x, tint.y, tint.z, std::clamp(opacity, 0.0f, 1.0f)};
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
