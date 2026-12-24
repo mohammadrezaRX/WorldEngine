@@ -178,7 +178,7 @@ int main() {
 
     // Selecting a UV channel not stored in MeshVertex3D must fail explicitly.
     std::string unsupportedUvJson = json;
-    const std::string texCoordZero = "\\"texCoord\\":0";
+    const std::string texCoordZero = "\"texCoord\":0";
     const std::size_t texCoordPosition = unsupportedUvJson.find(texCoordZero);
     if (texCoordPosition == std::string::npos) {
         std::cerr << "Could not locate texture transform UV set in fixture.\\n";
