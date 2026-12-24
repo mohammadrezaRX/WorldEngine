@@ -661,7 +661,18 @@ bool Renderer3D::create(void* nativeWindow) {
         destroy();
         return false;
     }
+#if defined(__ANDROID__)
     const std::string shaderRoot = YW_SHADER_DIR;
+#else
+    const char* executableBasePath = SDL_GetBasePath();
+    if (executableBasePath == nullptr) {
+        std::cerr << "[Renderer3D] Could not resolve executable directory for SPIR-V files: "
+                  << SDL_GetError() << '\\n';
+        destroy();
+        return false;
+    }
+    const std::string shaderRoot = std::string(executableBasePath) + "Shaders";
+#endif
     const auto vertexCode = readBinaryFile(shaderRoot + "/world_3d.vert.spv");
     const auto fragmentCode = readBinaryFile(shaderRoot + "/world_3d.frag.spv");
     if (vertexCode.empty() || fragmentCode.empty()) {

@@ -64,6 +64,12 @@ jobs:
           if (-not (Test-Path (Join-Path $releaseDirectory 'Assets/Imported/Models'))) {
             throw 'Runtime model assets were not copied beside PishtazGame.exe.'
           }
+          if (-not (Test-Path (Join-Path $releaseDirectory 'Shaders/world_3d.vert.spv')) -or
+              -not (Test-Path (Join-Path $releaseDirectory 'Shaders/world_3d.frag.spv')) -or
+              -not (Test-Path (Join-Path $releaseDirectory 'Shaders/world_texture.frag.spv')) -or
+              -not (Test-Path (Join-Path $releaseDirectory 'Shaders/ui_sprite.frag.spv'))) {
+            throw 'Required runtime SPIR-V shaders were not copied beside PishtazGame.exe.'
+          }
           $relativePath = [System.IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $releaseDirectory)
           "path=$relativePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Get-ChildItem $releaseDirectory -Recurse -File |

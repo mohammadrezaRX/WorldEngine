@@ -254,7 +254,7 @@ if(ANDROID)
     )
     add_dependencies(WorldEngine WorldEngineAndroidAssets)
 else()
-    set(WORLDENGINE_SHADER_RUNTIME_DIR "${YW_SHADER_BINARY_DIR}")
+    set(WORLDENGINE_SHADER_RUNTIME_DIR "Shaders")
     set(WORLDENGINE_ASSET_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
 endif()
 

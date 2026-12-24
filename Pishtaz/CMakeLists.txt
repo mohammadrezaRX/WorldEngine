@@ -57,7 +57,10 @@ if(NOT ANDROID)
         COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_LIST_DIR}/Assets/Imported"
             "$<TARGET_FILE_DIR:${PISHTAZ_TARGET}>/Assets/Imported"
-        COMMENT "Copying Pishtaz runtime assets beside the executable"
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_BINARY_DIR}/WorldEngineBuild/Shaders"
+            "$<TARGET_FILE_DIR:${PISHTAZ_TARGET}>/Shaders"
+        COMMENT "Copying Pishtaz runtime assets and SPIR-V shaders beside the executable"
         VERBATIM
     )
 endif()
