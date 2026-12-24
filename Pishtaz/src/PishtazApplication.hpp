@@ -34,16 +34,14 @@ private:
     struct RuntimeModelPart final {
         yw::renderer::MeshHandle mesh = 0;
         yw::renderer::Material3D material{};
-        yw::renderer::TextureHandle baseColorTexture = 0;
-        bool paintedBody = false;
+        yw::renderer::PbrTextureSet3D textures{};
     };
 
     struct WorldModelInstance final {
         yw::renderer::MeshHandle mesh = 0;
         yw::Transform3D transform{};
         yw::renderer::Material3D material{};
-        yw::renderer::TextureHandle baseColorTexture = 0;
-        bool paintedBody = false;
+        yw::renderer::PbrTextureSet3D textures{};
     };
 
     void updateTouchControls() noexcept;
@@ -72,13 +70,9 @@ private:
     yw::renderer::MeshHandle arrowMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
-    // Neutral maps are used when an imported GLB has no corresponding PBR map.
-    yw::renderer::TextureHandle neutralNormalTexture_ = 0;
-    yw::renderer::TextureHandle neutralRoughnessTexture_ = 0;
     yw::renderer::PbrTextureSet3D roadTextures_{};
     yw::renderer::PbrTextureSet3D groundTextures_{};
     yw::renderer::PbrTextureSet3D sidewalkTextures_{};
-    yw::renderer::PbrTextureSet3D carPaintTextures_{};
 
     std::vector<RuntimeModelPart> vehicleModelParts_;
     std::vector<std::vector<RuntimeModelPart>> parkedVehicleModelParts_;
