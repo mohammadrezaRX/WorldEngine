@@ -3,6 +3,9 @@
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
+#include <SDL3/SDL.h>
+#include <SDL3_ttf/SDL_ttf.h>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -19,6 +22,39 @@ namespace {
     };
     mesh.indices = {0,1,2,0,2,3};
     return mesh;
+}
+[[nodiscard]] renderer::TextureHandle makeTextTexture(
+    renderer::Renderer3D& renderer, const std::string& fontPath,
+    const std::string& text, float pointSize, renderer::Color color,
+    float wrapWidth, int& outputWidth, int& outputHeight) {
+    outputWidth = outputHeight = 0;
+    if (fontPath.empty() || pointSize <= 0.0f || text.empty()) return 0;
+    TTF_Font* font = TTF_OpenFont(fontPath.c_str(), pointSize);
+    if (font == nullptr) return 0;
+    const SDL_Color foreground{color.r, color.g, color.b, color.a};
+    SDL_Surface* rendered = wrapWidth > 0.0f
+        ? TTF_RenderText_Blended_Wrapped(font, text.c_str(), 0, foreground,
+            static_cast<int>(std::clamp(wrapWidth, 1.0f, 16384.0f)))
+        : TTF_RenderText_Blended(font, text.c_str(), 0, foreground);
+    TTF_CloseFont(font);
+    if (rendered == nullptr) return 0;
+    SDL_Surface* rgba = SDL_ConvertSurface(rendered, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(rendered);
+    if (rgba == nullptr || rgba->w <= 0 || rgba->h <= 0) {
+        if (rgba != nullptr) SDL_DestroySurface(rgba);
+        return 0;
+    }
+    const auto texture = renderer.createUiTextureFromRGBA(
+        static_cast<const std::uint8_t*>(rgba->pixels),
+        static_cast<std::uint32_t>(rgba->w),
+        static_cast<std::uint32_t>(rgba->h),
+        static_cast<std::uint32_t>(rgba->pitch));
+    if (texture != 0) {
+        outputWidth = rgba->w;
+        outputHeight = rgba->h;
+    }
+    SDL_DestroySurface(rgba);
+    return texture;
 }
 [[nodiscard]] renderer::Material3D flatMaterial(renderer::Color color) noexcept {
     renderer::Material3D material;
@@ -37,14 +73,30 @@ namespace {
 
 bool Canvas2D::create(renderer::Renderer3D& renderer) {
     if (quadMesh_ != 0) return true;
+    if (!ttfInitialized_) {
+        if (!TTF_Init()) return false;
+        ttfInitialized_ = true;
+    }
+    renderer_ = &renderer;
     const auto quad = makeCanvasQuad();
     quadMesh_ = renderer.createMesh(quad);
-    return quadMesh_ != 0;
+    if (quadMesh_ == 0) {
+        TTF_Quit();
+        ttfInitialized_ = false;
+        renderer_ = nullptr;
+        return false;
+    }
+    return true;
 }
 void Canvas2D::destroy(renderer::Renderer3D& renderer) noexcept {
+    clear();
     if (quadMesh_ != 0) renderer.destroyMesh(quadMesh_);
     quadMesh_ = 0;
-    clear();
+    if (ttfInitialized_) {
+        TTF_Quit();
+        ttfInitialized_ = false;
+    }
+    renderer_ = nullptr;
 }
 CanvasWidgetId Canvas2D::allocateId() noexcept {
     for (std::size_t attempt = 0; attempt <= widgets_.size(); ++attempt) {
@@ -128,8 +180,65 @@ CanvasWidgetId Canvas2D::addImage(Rect2D bounds, renderer::TextureHandle texture
     widgets_.push_back(std::move(widget));
     return id;
 }
+CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
+    const std::string& fontPath, const std::string& text, float pointSize,
+    renderer::Color color) {
+    if (!ttfInitialized_) {
+        if (!TTF_Init()) return 0;
+        ttfInitialized_ = true;
+    }
+    int textureWidth = 0;
+    int textureHeight = 0;
+    const auto texture = makeTextTexture(renderer, fontPath, text, pointSize,
+        color, bounds.width, textureWidth, textureHeight);
+    if (texture == 0) return 0;
+    const auto id = allocateId();
+    if (id == 0) {
+        renderer.destroyUiTexture(texture);
+        return 0;
+    }
+    renderer_ = &renderer;
+    Widget widget;
+    widget.id = id;
+    widget.type = CanvasWidgetType::Text;
+    widget.bounds = bounds;
+    if (widget.bounds.width <= 0.0f) widget.bounds.width = static_cast<float>(textureWidth);
+    if (widget.bounds.height <= 0.0f) widget.bounds.height = static_cast<float>(textureHeight);
+    widget.texture = texture;
+    widget.ownsTexture = true;
+    widget.fontPath = fontPath;
+    widget.text = text;
+    widget.pointSize = pointSize;
+    widget.color = {255, 255, 255, 255}; // Color is baked into the glyph surface.
+    widgets_.push_back(std::move(widget));
+    return id;
+}
+bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
+    const std::string& text) {
+    Widget* widget = findWidget(id);
+    if (widget == nullptr || widget->type != CanvasWidgetType::Text) return false;
+    if (!ttfInitialized_) {
+        if (!TTF_Init()) return false;
+        ttfInitialized_ = true;
+    }
+    int textureWidth = 0;
+    int textureHeight = 0;
+    const auto texture = makeTextTexture(renderer, widget->fontPath, text,
+        widget->pointSize, {255, 255, 255, 255}, widget->bounds.width,
+        textureWidth, textureHeight);
+    if (texture == 0) return false;
+    if (widget->ownsTexture && widget->texture != 0) renderer.destroyUiTexture(widget->texture);
+    widget->texture = texture;
+    widget->ownsTexture = true;
+    widget->text = text;
+    if (widget->bounds.width <= 0.0f) widget->bounds.width = static_cast<float>(textureWidth);
+    if (widget->bounds.height <= 0.0f) widget->bounds.height = static_cast<float>(textureHeight);
+    renderer_ = &renderer;
+    return true;
+}
 bool Canvas2D::remove(CanvasWidgetId id) noexcept {
-    if (findWidget(id) == nullptr) return false;
+    const Widget* removedRoot = findWidget(id);
+    if (removedRoot == nullptr) return false;
     std::vector<CanvasWidgetId> removed{id};
     for (std::size_t cursor = 0; cursor < removed.size(); ++cursor) {
         for (const Widget& widget : widgets_) {
@@ -146,12 +255,33 @@ bool Canvas2D::remove(CanvasWidgetId id) noexcept {
         activeTouchId_ = 0;
     }
     if (std::find(removed.begin(), removed.end(), focused_) != removed.end()) focused_ = 0;
+    if (renderer_ != nullptr) {
+        for (const Widget& widget : widgets_) {
+            (void)widget;
+        }
+    }
+    if (renderer_ != nullptr) {
+        // Release owned text textures before their widget records are erased.
+        for (const Widget& widget : widgets_) {
+            if (std::find(removed.begin(), removed.end(), widget.id) != removed.end() &&
+                widget.ownsTexture && widget.texture != 0) {
+                renderer_->destroyUiTexture(widget.texture);
+            }
+        }
+    }
     std::erase_if(widgets_, [&removed](const Widget& widget) {
         return std::find(removed.begin(), removed.end(), widget.id) != removed.end();
     });
     return true;
 }
 void Canvas2D::clear() noexcept {
+    if (renderer_ != nullptr) {
+        for (const Widget& widget : widgets_) {
+            if (widget.ownsTexture && widget.texture != 0) {
+                renderer_->destroyUiTexture(widget.texture);
+            }
+        }
+    }
     widgets_.clear();
     hovered_ = pressed_ = focused_ = 0;
     activePointer_ = PointerKind::None;
@@ -420,7 +550,7 @@ void Canvas2D::render(renderer::Renderer3D& renderer,
     for (const Widget& widget : widgets_) {
         if (!effectivelyEnabled(widget)) continue;
         const Rect2D bounds = resolvedBounds(widget);
-        if (widget.type == CanvasWidgetType::Image) {
+        if (widget.type == CanvasWidgetType::Image || widget.type == CanvasWidgetType::Text) {
             Transform3D transform;
             transform.position = {bounds.x + bounds.width * 0.5f,
                 bounds.y + bounds.height * 0.5f, 0.0f};

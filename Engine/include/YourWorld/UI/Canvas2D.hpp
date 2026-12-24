@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <vector>
 
 namespace yw::ui {
@@ -26,7 +27,7 @@ struct Rect2D final {
     }
 };
 
-enum class CanvasWidgetType : std::uint8_t { Panel, Button, Image, Container };
+enum class CanvasWidgetType : std::uint8_t { Panel, Button, Image, Container, Text };
 enum class CanvasLayoutDirection : std::uint8_t { Absolute, Horizontal, Vertical };
 
 struct CanvasLayout final {
@@ -83,6 +84,12 @@ public:
     [[nodiscard]] CanvasWidgetId addImage(
         Rect2D bounds, renderer::TextureHandle texture,
         renderer::Color tint = {255, 255, 255, 255});
+    // Font files are supplied by the game/app; UTF-8 shaping is provided by HarfBuzz.
+    [[nodiscard]] CanvasWidgetId addText(renderer::Renderer3D& renderer,
+        Rect2D bounds, const std::string& fontPath, const std::string& text,
+        float pointSize, renderer::Color color = {255, 255, 255, 255});
+    [[nodiscard]] bool setText(renderer::Renderer3D& renderer,
+        CanvasWidgetId id, const std::string& text);
 
     [[nodiscard]] bool remove(CanvasWidgetId id) noexcept;
     void clear() noexcept;
@@ -115,6 +122,10 @@ private:
         CanvasButtonStyle buttonStyle{};
         CanvasLayout layout{};
         renderer::TextureHandle texture = 0;
+        bool ownsTexture = false;
+        std::string fontPath;
+        std::string text;
+        float pointSize = 16.0f;
         bool enabled = true;
         bool focusable = false;
         std::function<void()> onClick;
@@ -141,6 +152,8 @@ private:
     PointerKind activePointer_ = PointerKind::None;
     std::int64_t activeTouchId_ = 0;
     renderer::MeshHandle quadMesh_ = 0;
+    renderer::Renderer3D* renderer_ = nullptr;
+    bool ttfInitialized_ = false;
     float viewportWidth_ = 1.0f;
     float viewportHeight_ = 1.0f;
 };

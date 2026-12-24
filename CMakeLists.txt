@@ -39,6 +39,24 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(SDL3)
 
+# SDL_ttf provides UTF-8 text rasterization; HarfBuzz is enabled for proper
+# script shaping (including right-to-left scripts). Its pinned submodules keep
+# FreeType/HarfBuzz builds reproducible on Windows and Android.
+set(SDLTTF_SAMPLES OFF CACHE BOOL "Do not build SDL_ttf samples" FORCE)
+set(SDLTTF_INSTALL OFF CACHE BOOL "Do not install SDL_ttf" FORCE)
+set(SDLTTF_VENDORED ON CACHE BOOL "Build pinned SDL_ttf dependencies" FORCE)
+set(SDLTTF_HARFBUZZ ON CACHE BOOL "Enable complex-script text shaping" FORCE)
+set(SDLTTF_PLUTOSVG OFF CACHE BOOL "Disable optional SVG emoji backend" FORCE)
+FetchContent_Declare(
+    SDL3_ttf
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
+    GIT_TAG release-3.2.2
+    GIT_SHALLOW TRUE
+    GIT_SUBMODULES_RECURSE TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(SDL3_ttf)
+
 # cgltf is a lightweight, single-header glTF 2.0 parser. Keep it pinned so
 # model-import behavior is deterministic across Windows and Android builds.
 FetchContent_Declare(
@@ -212,7 +230,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
         "${cgltf_SOURCE_DIR}"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.

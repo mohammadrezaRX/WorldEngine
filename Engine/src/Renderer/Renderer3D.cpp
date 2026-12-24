@@ -2019,6 +2019,91 @@ TextureHandle Renderer3D::createUiTexture(const std::string& path) {
     return handle;
 }
 
+TextureHandle Renderer3D::createUiTextureFromRGBA(
+    const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
+    std::uint32_t rowPitch) {
+    if (!isReady() || pixels == nullptr || width == 0 || height == 0 ||
+        width > 4096U || height > 4096U ||
+        rowPitch < width * 4U) return 0;
+    const std::uint64_t byteCount64 =
+        static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ULL;
+    if (byteCount64 > std::numeric_limits<Uint32>::max()) return 0;
+    const Uint32 byteCount = static_cast<Uint32>(byteCount64);
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.width = width;
+    textureInfo.height = height;
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = 1;
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(impl_->device, &textureInfo);
+    if (texture == nullptr) return 0;
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = byteCount;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(impl_->device, &transferInfo);
+    if (transfer == nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    auto* mapped = static_cast<std::uint8_t*>(
+        SDL_MapGPUTransferBuffer(impl_->device, transfer, false));
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    const std::size_t rowBytes = static_cast<std::size_t>(width) * 4U;
+    for (std::uint32_t row = 0; row < height; ++row) {
+        std::memcpy(mapped + static_cast<std::size_t>(row) * rowBytes,
+            pixels + static_cast<std::size_t>(row) * rowPitch, rowBytes);
+    }
+    SDL_UnmapGPUTransferBuffer(impl_->device, transfer);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(impl_->device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+    SDL_GPUTextureTransferInfo source{};
+    source.transfer_buffer = transfer;
+    source.offset = 0;
+    source.pixels_per_row = width;
+    source.rows_per_layer = height;
+    SDL_GPUTextureRegion destination{};
+    destination.texture = texture;
+    destination.mip_level = 0;
+    destination.layer = 0;
+    destination.x = destination.y = destination.z = 0;
+    destination.w = width;
+    destination.h = height;
+    destination.d = 1;
+    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(impl_->device, transfer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(impl_->device, texture);
+        return 0;
+    }
+
+    const TextureHandle handle = impl_->nextTextureHandle++;
+    impl_->uiTextures.emplace(handle, texture);
+    return handle;
+}
+
 TextureHandle Renderer3D::createWorldTexture(const std::string& path) {
     if (!isReady() || path.empty()) return 0;
     SDL_GPUTexture* texture = loadMaterialTexture(

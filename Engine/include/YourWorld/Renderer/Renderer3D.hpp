@@ -108,6 +108,10 @@ public:
         ModelHandle handle, std::size_t partIndex, const Material3D& material) noexcept;
 
     [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
+    // Upload tightly packed or row-pitched RGBA8 pixels as a sampled UI texture.
+    [[nodiscard]] TextureHandle createUiTextureFromRGBA(
+        const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
+        std::uint32_t rowPitch);
     [[nodiscard]] TextureHandle createWorldTexture(const std::string& path);
     [[nodiscard]] TextureHandle createWorldTextureFromMemory(
         const std::uint8_t* encodedBytes, std::size_t encodedSize);
