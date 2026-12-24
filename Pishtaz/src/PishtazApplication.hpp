@@ -75,6 +75,17 @@ private:
     yw::renderer::ModelHandle billboardModel_ = 0;
     yw::renderer::ModelHandle grandStandModel_ = 0;
     yw::renderer::ModelHandle garageModel_ = 0;
+    yw::renderer::ModelHandle bannerTowerGreenModel_ = 0;
+    yw::renderer::ModelHandle bannerTowerRedModel_ = 0;
+    yw::renderer::ModelHandle barrierWallModel_ = 0;
+    yw::renderer::ModelHandle fenceModel_ = 0;
+    yw::renderer::ModelHandle grandStandAwningModel_ = 0;
+    yw::renderer::ModelHandle grandStandCoveredModel_ = 0;
+    yw::renderer::ModelHandle pitsOfficeRoofModel_ = 0;
+    yw::renderer::ModelHandle tentLongModel_ = 0;
+    yw::renderer::ModelHandle tentModel_ = 0;
+    yw::renderer::ModelHandle treePineModel_ = 0;
+    yw::renderer::ModelHandle treeSmallModel_ = 0;
     std::vector<WorldModelInstance> worldModelInstances_;
 
     yw::World3D physicsWorld_{};

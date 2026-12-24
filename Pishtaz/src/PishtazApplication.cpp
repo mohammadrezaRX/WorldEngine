@@ -347,6 +347,40 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET OMITTED] Garage model removed; its GLB or texture failed.");
 
+    if (!importModel("Environment/banner-tower-green.glb", bannerTowerGreenModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Green banner tower removed.");
+    if (!importModel("Environment/banner-tower-red.glb", bannerTowerRedModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Red banner tower removed.");
+    if (!importModel("Environment/barrier-wall.glb", barrierWallModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Barrier wall removed.");
+    if (!importModel("Environment/fence-straight.glb", fenceModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Fence model removed.");
+    if (!importModel("Environment/grand-stand-awning.glb", grandStandAwningModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Grandstand awning removed.");
+    if (!importModel("Environment/grand-stand-covered.glb", grandStandCoveredModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Covered grandstand removed.");
+    if (!importModel("Environment/pits-office-roof.glb", pitsOfficeRoofModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Pits office roof removed.");
+    if (!importModel("Environment/tent-long.glb", tentLongModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Long tent removed.");
+    if (!importModel("Environment/tent.glb", tentModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Tent model removed.");
+    if (!importModel("Environment/tree-pine.glb", treePineModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Pine tree removed.");
+    if (!importModel("Environment/tree-small.glb", treeSmallModel_))
+        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET OMITTED] Small tree removed.");
+
     const auto addImportedInstances = [&](yw::renderer::ModelHandle model,
         yw::Vec3 position, yw::Vec3 scale, yw::Vec3 rotation = yw::Vec3{}) {
         if (model == 0) return;
@@ -358,40 +392,48 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         worldModelInstances_.push_back(instance);
     };
 
-    // Populate the trackside with actual imported trees and lamp posts only.
+    // Assemble a varied imported racing venue from Engine-owned GLB models.
     for (int i = 0; i < 15; ++i) {
-        const float z = -10.0f + static_cast<float>(i) * 27.0f;
+        const float z = -24.0f + static_cast<float>(i) * 25.0f;
+        const float side = (i % 2 == 0) ? -1.0f : 1.0f;
+        switch (i % 5) {
+        case 0:
+            addImportedInstances(garageModel_, {side * 16.0f, 0.0f, z}, {7.0f, 7.0f, 7.0f});
+            addImportedInstances(pitsOfficeRoofModel_, {-side * 16.0f, 0.0f, z}, {6.0f, 6.0f, 6.0f});
+            break;
+        case 1:
+            addImportedInstances(treePineModel_, {side * 12.0f, 0.0f, z}, {5.0f, 5.0f, 5.0f});
+            addImportedInstances(treeModel_, {-side * 12.0f, 0.0f, z}, {4.5f, 4.5f, 4.5f});
+            break;
+        case 2:
+            addImportedInstances(tentLongModel_, {side * 14.0f, 0.0f, z}, {7.0f, 7.0f, 7.0f});
+            addImportedInstances(tentModel_, {-side * 14.0f, 0.0f, z}, {5.0f, 5.0f, 5.0f});
+            break;
+        case 3:
+            addImportedInstances(treeSmallModel_, {side * 11.0f, 0.0f, z}, {4.0f, 4.0f, 4.0f});
+            addImportedInstances(lightPostModel_, {-side * 8.35f, 0.0f, z}, {6.0f, 6.0f, 6.0f});
+            break;
+        default:
+            addImportedInstances(fenceModel_, {side * 9.0f, 0.0f, z}, {10.0f, 10.0f, 10.0f});
+            addImportedInstances(barrierWallModel_, {-side * 8.0f, 0.0f, z}, {8.0f, 8.0f, 8.0f});
+            break;
+        }
+    }
+
+    for (int i = 0; i < 5; ++i) {
+        const float z = 12.0f + static_cast<float>(i) * 58.0f;
         for (const float side : {-1.0f, 1.0f}) {
-            if ((i % 2) == 0 && treeModel_ != 0) {
-                addImportedInstances(treeModel_,
-                    {side * 14.0f, 0.0f, z + 7.0f}, {4.5f, 4.5f, 4.5f});
-            }
-            if ((i % 2) != 0 && lightPostModel_ != 0) {
-                addImportedInstances(lightPostModel_,
-                    {side * 8.6f, 0.0f, z + 7.0f}, {4.0f, 4.0f, 4.0f});
-            }
+            addImportedInstances(billboardModel_,
+                {side * 9.3f, 1.6f, z}, {3.0f, 3.0f, 3.0f},
+                {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
+            addImportedInstances(side > 0.0f ? bannerTowerGreenModel_ : bannerTowerRedModel_,
+                {side * 18.0f, 0.0f, z + 18.0f}, {6.0f, 6.0f, 6.0f});
         }
     }
 
-    if (billboardModel_ != 0) {
-        for (int i = 0; i < 5; ++i) {
-            const float z = 24.0f + static_cast<float>(i) * 70.0f;
-            for (const float side : {-1.0f, 1.0f})
-                addImportedInstances(billboardModel_,
-                    {side * 10.2f, 0.0f, z}, {3.0f, 3.0f, 3.0f},
-                    {0.0f, side > 0.0f ? -kPi * 0.5f : kPi * 0.5f, 0.0f});
-        }
-    }
-
-    if (grandStandModel_ != 0)
-        addImportedInstances(grandStandModel_, {-19.0f, 0.0f, 145.0f},
-            {8.0f, 8.0f, 8.0f});
-    if (garageModel_ != 0) {
-        addImportedInstances(garageModel_, {19.0f, 0.0f, 205.0f},
-            {8.0f, 8.0f, 8.0f});
-        addImportedInstances(garageModel_, {19.0f, 0.0f, 245.0f},
-            {8.0f, 8.0f, 8.0f});
-    }
+    addImportedInstances(grandStandModel_, {-14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
+    addImportedInstances(grandStandCoveredModel_, {14.0f, 0.0f, 132.0f}, {8.0f, 8.0f, 8.0f});
+    addImportedInstances(grandStandAwningModel_, {-14.0f, 0.0f, 190.0f}, {8.0f, 8.0f, 8.0f});
 
     // Display the other five imported vehicle models around the paddock.
     const std::array<yw::Vec3, 5> parkedVehiclePositions{{
@@ -909,6 +951,17 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     destroyModel(billboardModel_);
     destroyModel(grandStandModel_);
     destroyModel(garageModel_);
+    destroyModel(bannerTowerGreenModel_);
+    destroyModel(bannerTowerRedModel_);
+    destroyModel(barrierWallModel_);
+    destroyModel(fenceModel_);
+    destroyModel(grandStandAwningModel_);
+    destroyModel(grandStandCoveredModel_);
+    destroyModel(pitsOfficeRoofModel_);
+    destroyModel(tentLongModel_);
+    destroyModel(tentModel_);
+    destroyModel(treePineModel_);
+    destroyModel(treeSmallModel_);
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
