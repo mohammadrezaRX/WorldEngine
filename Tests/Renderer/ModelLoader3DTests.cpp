@@ -140,6 +140,15 @@ int main() {
         return 1;
     }
 
+    Mesh3D invalidMaterial = mesh;
+    invalidMaterial.submeshes[0].materialIndex = 99;
+    Mesh3D incompleteRanges = mesh;
+    incompleteRanges.submeshes[0].firstIndex = 1;
+    if (invalidMaterial.isValid() || incompleteRanges.isValid()) {
+        std::cerr << "Mesh3D accepted an invalid submesh or material range.\\n";
+        return 1;
+    }
+
     std::cout << "glTF 2.0 import, embedded buffer, node transform, submesh and material tests passed.\n";
     return 0;
 }
