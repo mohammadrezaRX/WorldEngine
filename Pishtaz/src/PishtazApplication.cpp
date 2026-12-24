@@ -93,9 +93,11 @@ yw::renderer::PbrTextureSet3D loadPbrTextureSet(
     return result;
 }
 
-bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures) noexcept {
+bool hasPbrTextureSet(const yw::renderer::PbrTextureSet3D& textures,
+    bool requireAmbientOcclusion = false) noexcept {
     return textures.baseColor != 0 && textures.normal != 0 &&
-        textures.roughness != 0;
+        textures.roughness != 0 &&
+        (!requireAmbientOcclusion || textures.ambientOcclusion != 0);
 }
 
 yw::renderer::Mesh3D makeWheelMesh(int segments = 28) {
@@ -274,24 +276,17 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
-    carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
-
-    // GLB models commonly omit optional normal/roughness maps. Use neutral
-    // 1x1 PPM maps instead of borrowing the concrete sidewalk normal map.
-    // The neutral tangent normal (0.5, 0.5, 1.0) preserves the mesh normals.
-    constexpr std::array<std::uint8_t, 14> neutralNormalPpm{{
-        'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 128, 128, 255
-    }};
-    constexpr std::array<std::uint8_t, 14> neutralRoughnessPpm{{
-        'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 255, 255, 255
-    }};
-    neutralNormalTexture_ = renderer.createWorldTextureFromMemory(
-        neutralNormalPpm.data(), neutralNormalPpm.size(), 1);
-    neutralRoughnessTexture_ = renderer.createWorldTextureFromMemory(
-        neutralRoughnessPpm.data(), neutralRoughnessPpm.size(), 1);
-    if (neutralNormalTexture_ == 0 || neutralRoughnessTexture_ == 0) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][PBR] Could not create neutral fallback maps; GLB textures will use material colors.");
+    if (!hasPbrTextureSet(roadTextures_, true) ||
+        !hasPbrTextureSet(groundTextures_, true) ||
+        !hasPbrTextureSet(sidewalkTextures_)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET FAILED] Required road, ground, or sidewalk PBR texture is missing.");
+        return false;
+    }
+    if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][ASSET FAILED] Required touch-control UI texture is missing.");
+        return false;
     }
 
     const auto normalizeVehicleGeometry = [](std::vector<ImportedGlbPrimitive>& primitives) {
@@ -326,69 +321,111 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const auto importModel = [&](const std::string& relativePath,
         std::vector<RuntimeModelPart>& destination, bool vehicleModel = false) {
         std::vector<ImportedGlbPrimitive> imported;
-        std::vector<ImportedGlbImage> embeddedImages;
+        std::vector<ImportedGlbImage> modelImages;
         std::string error;
-        if (!loadGlbModel(modelAssetPath(relativePath), imported, embeddedImages, error)) {
+        if (!loadGlbModel(modelAssetPath(relativePath), imported, modelImages, error)) {
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
                 "[Pishtaz][GLB FAILED] %s | %s", relativePath.c_str(), error.c_str());
             return false;
         }
         if (vehicleModel) normalizeVehicleGeometry(imported);
 
-        std::vector<yw::renderer::TextureHandle> imageHandles(embeddedImages.size(), 0);
-        std::size_t decodedImageCount = 0;
-        for (std::size_t i = 0; i < embeddedImages.size(); ++i) {
-            const auto& image = embeddedImages[i];
-            if (image.encodedBytes.empty()) continue;
-            const auto texture = renderer.createWorldTextureFromMemory(
-                image.encodedBytes.data(), image.encodedBytes.size(), 512);
-            if (texture != 0) {
-                imageHandles[i] = texture;
-                importedTextures_.push_back(texture);
-                ++decodedImageCount;
-            } else {
-                SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB IMAGE] %s image %zu could not be decoded (mime=%s, bytes=%zu).",
-                    relativePath.c_str(), i, image.mimeType.c_str(), image.encodedBytes.size());
-            }
-        }
+        std::vector<yw::renderer::TextureHandle> imageHandles(modelImages.size(), 0);
+        std::vector<yw::renderer::TextureHandle> pendingTextures;
+        const auto releasePendingTextures = [&]() {
+            for (const auto texture : pendingTextures)
+                if (texture != 0) renderer.destroyUiTexture(texture);
+            pendingTextures.clear();
+        };
 
-        for (const ImportedGlbPrimitive& primitive : imported) {
-            const auto handle = renderer.createMesh(primitive.mesh);
-            if (handle == 0) {
-                for (const RuntimeModelPart& part : destination)
-                    if (part.mesh != 0) renderer.destroyMesh(part.mesh);
-                destination.clear();
-                std::cerr << "[Pishtaz] GPU mesh creation failed for "
-                          << relativePath << '\\n';
+        // Every image declared by the model must decode and reach the GPU.
+        // Never keep a partially textured model alive.
+        for (std::size_t i = 0; i < modelImages.size(); ++i) {
+            const ImportedGlbImage& image = modelImages[i];
+            if (image.encodedBytes.empty()) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                    "[Pishtaz][GLB IMAGE FAILED] %s image %zu is empty.",
+                    relativePath.c_str(), i);
+                releasePendingTextures();
                 return false;
             }
-            RuntimeModelPart part;
-            part.mesh = handle;
-            part.material = primitive.material;
-            if (primitive.baseColorImage >= 0 &&
-                static_cast<std::size_t>(primitive.baseColorImage) < imageHandles.size()) {
-                part.baseColorTexture =
-                    imageHandles[static_cast<std::size_t>(primitive.baseColorImage)];
+            const auto texture = renderer.createWorldTextureFromMemory(
+                image.encodedBytes.data(), image.encodedBytes.size(), 1024);
+            if (texture == 0) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                    "[Pishtaz][GLB IMAGE FAILED] %s image %zu failed GPU upload (mime=%s, bytes=%zu).",
+                    relativePath.c_str(), i, image.mimeType.c_str(), image.encodedBytes.size());
+                releasePendingTextures();
+                return false;
             }
-            const float brightest = std::max({
-                primitive.material.baseColor.x,
-                primitive.material.baseColor.y,
-                primitive.material.baseColor.z
-            });
-            part.paintedBody = vehicleModel && part.baseColorTexture == 0 &&
-                brightest > 0.34f && primitive.material.roughness > 0.18f &&
-                primitive.material.metallic < 0.70f;
-            destination.push_back(part);
+            imageHandles[i] = texture;
+            pendingTextures.push_back(texture);
         }
-        SDL_Log("[Pishtaz][GLB OK] %s | primitives=%zu | embedded-images=%zu | gpu-textures=%zu",
-            relativePath.c_str(), destination.size(), embeddedImages.size(), decodedImageCount);
+
+        const auto resolveImage = [&](std::int32_t imageIndex,
+            yw::renderer::TextureHandle& handle) {
+            if (imageIndex < 0) return true;
+            if (static_cast<std::size_t>(imageIndex) >= imageHandles.size()) return false;
+            handle = imageHandles[static_cast<std::size_t>(imageIndex)];
+            return handle != 0;
+        };
+
+        std::vector<RuntimeModelPart> pendingParts;
+        pendingParts.reserve(imported.size());
+        for (const ImportedGlbPrimitive& primitive : imported) {
+            RuntimeModelPart part;
+            if (!resolveImage(primitive.baseColorImage, part.textures.baseColor) ||
+                !resolveImage(primitive.normalImage, part.textures.normal) ||
+                !resolveImage(primitive.metallicRoughnessImage,
+                    part.textures.metallicRoughness) ||
+                !resolveImage(primitive.occlusionImage,
+                    part.textures.ambientOcclusion)) {
+                for (const RuntimeModelPart& created : pendingParts)
+                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
+                releasePendingTextures();
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                    "[Pishtaz][GLB MATERIAL FAILED] %s has an unresolved referenced texture.",
+                    relativePath.c_str());
+                return false;
+            }
+
+            // The selected player/parked vehicle must provide its own base-color
+            // image. No painted-metal pack or other model is allowed to replace it.
+            if (vehicleModel && part.textures.baseColor == 0) {
+                for (const RuntimeModelPart& created : pendingParts)
+                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
+                releasePendingTextures();
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                    "[Pishtaz][GLB MATERIAL FAILED] Vehicle %s contains a primitive without its own base-color texture.",
+                    relativePath.c_str());
+                return false;
+            }
+
+            part.mesh = renderer.createMesh(primitive.mesh);
+            if (part.mesh == 0) {
+                for (const RuntimeModelPart& created : pendingParts)
+                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
+                releasePendingTextures();
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                    "[Pishtaz][GLB MESH FAILED] Could not upload mesh for %s.",
+                    relativePath.c_str());
+                return false;
+            }
+            part.material = primitive.material;
+            pendingParts.push_back(part);
+        }
+
+        destination = std::move(pendingParts);
+        importedTextures_.insert(
+            importedTextures_.end(), pendingTextures.begin(), pendingTextures.end());
+        SDL_Log("[Pishtaz][GLB OK] %s | primitives=%zu | image-files=%zu | GPU-textures=%zu",
+            relativePath.c_str(), destination.size(), modelImages.size(), pendingTextures.size());
         return !destination.empty();
     };
 
-    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true) &&
-        !importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[Pishtaz] No supported player vehicle model imported.");
+    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz] Selected player vehicle failed strict model/material loading.");
         return false;
     }
 
@@ -400,14 +437,24 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         "Vehicles/GenericCC0/orange-sedan.glb"
     }};
     parkedVehicleModelParts_.resize(parkedVehiclePaths.size());
-    for (std::size_t i = 0; i < parkedVehiclePaths.size(); ++i)
-        (void)importModel(parkedVehiclePaths[i], parkedVehicleModelParts_[i], true);
+    for (std::size_t i = 0; i < parkedVehiclePaths.size(); ++i) {
+        if (!importModel(parkedVehiclePaths[i], parkedVehicleModelParts_[i], true)) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                "[Pishtaz] Parked vehicle failed strict loading: %s",
+                parkedVehiclePaths[i].c_str());
+            return false;
+        }
+    }
 
-    (void)importModel("Environment/tree-large.glb", treeModelParts_);
-    (void)importModel("Environment/light-post-modern.glb", lightPostModelParts_);
-    (void)importModel("Environment/billboard-low.glb", billboardModelParts_);
-    (void)importModel("Environment/grand-stand.glb", grandStandModelParts_);
-    (void)importModel("Environment/pits-garage.glb", garageModelParts_);
+    if (!importModel("Environment/tree-large.glb", treeModelParts_) ||
+        !importModel("Environment/light-post-modern.glb", lightPostModelParts_) ||
+        !importModel("Environment/billboard-low.glb", billboardModelParts_) ||
+        !importModel("Environment/grand-stand.glb", grandStandModelParts_) ||
+        !importModel("Environment/pits-garage.glb", garageModelParts_)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz] Required environment model or image failed strict loading.");
+        return false;
+    }
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
@@ -419,11 +466,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             WorldModelInstance instance;
             instance.mesh = part.mesh;
             instance.material = part.material;
-            instance.baseColorTexture = part.baseColorTexture;
+            instance.textures = part.textures;
             instance.transform.position = position;
             instance.transform.scale = scale;
             instance.transform.rotation = rotation;
-            instance.paintedBody = part.paintedBody;
             worldModelInstances_.push_back(instance);
         }
     };
@@ -823,13 +869,8 @@ void PishtazApplication::drawTouchButton(
     button.scale = {buttonWidth, buttonHeight, 0.12f};
     const yw::Vec3 inactiveColor = color * 0.68f;
     const auto sprite = pressed ? touchButtonPressedTexture_ : touchButtonNormalTexture_;
-    if (sprite != 0) {
-        renderer.drawTexturedMeshOverlay(hudPanelMesh_, button, sprite,
-            pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.86f, 0.91f, 1.0f});
-    } else {
-        renderer.drawMeshOverlay(
-            hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
-    }
+    renderer.drawTexturedMeshOverlay(hudPanelMesh_, button, sprite,
+        pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.86f, 0.91f, 1.0f});
 
     if (arrowRotation > 10.0f) {
         // Accelerator/brake controls use a metal pedal face with anti-slip ribs,
@@ -882,18 +923,16 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
 
     const auto drawImportedMesh = [&](yw::renderer::MeshHandle mesh,
         const yw::Transform3D& transform, const yw::renderer::Material3D& modelMaterial,
-        yw::renderer::TextureHandle baseColorTexture, bool paintedBody) {
-        if (baseColorTexture != 0 &&
-            neutralNormalTexture_ != 0 && neutralRoughnessTexture_ != 0) {
-            const yw::renderer::PbrTextureSet3D modelTextures{
-                baseColorTexture, neutralNormalTexture_, neutralRoughnessTexture_, 0};
+        const yw::renderer::PbrTextureSet3D& modelTextures) {
+        const bool hasAnyTexture = modelTextures.baseColor != 0 ||
+            modelTextures.normal != 0 || modelTextures.roughness != 0 ||
+            modelTextures.ambientOcclusion != 0 ||
+            modelTextures.metallicRoughness != 0;
+        if (hasAnyTexture) {
             renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial, modelTextures);
-            return;
-        }
-        if (paintedBody && hasPbrTextureSet(carPaintTextures_)) {
-            renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial,
-                carPaintTextures_, 2.0f, 2.0f);
         } else {
+            // An untextured GLB material is rendered only with its own glTF factors.
+            // No other model's texture pack or generated map is substituted.
             renderer.drawMesh(mesh, transform, modelMaterial);
         }
     };
@@ -903,39 +942,26 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    if (hasPbrTextureSet(groundTextures_)) {
-        renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
-            material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
-    } else {
-        renderer.drawMesh(planeMesh_, ground, material({0.12f, 0.27f, 0.13f}, 1.0f));
-    }
+    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
-    if (hasPbrTextureSet(roadTextures_)) {
-        renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
-            material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
-    } else {
-        renderer.drawMesh(planeMesh_, road, material({0.075f, 0.082f, 0.09f}, 0.96f));
-    }
+    renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
+        material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
     for (const float side : {-1.0f, 1.0f}) {
         yw::Transform3D sidewalk;
         sidewalk.position = {side * 7.85f, -0.012f, 165.0f};
         sidewalk.scale = {1.75f, 0.035f, 390.0f};
-        if (hasPbrTextureSet(sidewalkTextures_)) {
-            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
-                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
-        } else {
-            renderer.drawMesh(planeMesh_, sidewalk,
-                material({0.34f, 0.35f, 0.36f}, 0.96f));
-        }
+        renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
+            material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
     }
 
     for (const WorldModelInstance& instance : worldModelInstances_) {
         drawImportedMesh(instance.mesh, instance.transform, instance.material,
-            instance.baseColorTexture, instance.paintedBody);
+            instance.textures);
     }
 
     yw::Transform3D vehicleTransform;
@@ -944,7 +970,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
     for (const RuntimeModelPart& part : vehicleModelParts_) {
         drawImportedMesh(part.mesh, vehicleTransform, part.material,
-            part.baseColorTexture, part.paintedBody);
+            part.textures);
     }
 
     // Keep independently simulated Jolt wheels and suspension visible on the sedan.
@@ -998,9 +1024,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         groundTextures_.roughness, groundTextures_.ambientOcclusion,
         sidewalkTextures_.baseColor, sidewalkTextures_.normal,
         sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion,
-        carPaintTextures_.baseColor, carPaintTextures_.normal,
-        carPaintTextures_.roughness, carPaintTextures_.ambientOcclusion,
-        neutralNormalTexture_, neutralRoughnessTexture_
     };
     for (const auto texture : worldTextures) {
         if (texture != 0) renderer.destroyUiTexture(texture);
@@ -1012,9 +1035,7 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     roadTextures_ = {};
     groundTextures_ = {};
     sidewalkTextures_ = {};
-    carPaintTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
-    neutralNormalTexture_ = neutralRoughnessTexture_ = 0;
 
     const auto destroyModelParts = [&](std::vector<RuntimeModelPart>& parts) {
         for (const RuntimeModelPart& part : parts)
