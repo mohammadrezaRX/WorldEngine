@@ -316,6 +316,10 @@ bool PhysicsWorld3D::createVehicle(
     settings.maxPitchRollAngle = std::clamp(settings.maxPitchRollAngle, 0.2f, 1.45f);
     settings.longitudinalGripScale = std::clamp(settings.longitudinalGripScale, 0.10f, 1.75f);
     settings.lateralGripScale = std::clamp(settings.lateralGripScale, 0.10f, 1.75f);
+    settings.frontLongitudinalGripScale = std::clamp(settings.frontLongitudinalGripScale, 0.10f, 1.75f);
+    settings.frontLateralGripScale = std::clamp(settings.frontLateralGripScale, 0.10f, 1.75f);
+    settings.rearLongitudinalGripScale = std::clamp(settings.rearLongitudinalGripScale, 0.10f, 1.75f);
+    settings.rearLateralGripScale = std::clamp(settings.rearLateralGripScale, 0.10f, 1.75f);
     settings.antiRollBarStiffness = std::clamp(settings.antiRollBarStiffness, 0.0f, 10000.0f);
 
     JPH::VehicleConstraintSettings vehicleSettings;
@@ -338,11 +342,15 @@ bool PhysicsWorld3D::createVehicle(
         wheel->mEnableSuspensionForcePoint = settings.enableSuspensionForcePoint;
         // Jolt keeps each tire's longitudinal and lateral slip curves independent.
         // Scale the built-in slip response without replacing its stable default profile.
+        const float longitudinalGrip = settings.longitudinalGripScale *
+            (front ? settings.frontLongitudinalGripScale : settings.rearLongitudinalGripScale);
+        const float lateralGrip = settings.lateralGripScale *
+            (front ? settings.frontLateralGripScale : settings.rearLateralGripScale);
         for (auto& point : wheel->mLongitudinalFriction.mPoints) {
-            point.mY *= settings.longitudinalGripScale;
+            point.mY *= longitudinalGrip;
         }
         for (auto& point : wheel->mLateralFriction.mPoints) {
-            point.mY *= settings.lateralGripScale;
+            point.mY *= lateralGrip;
         }
         wheel->mRadius = settings.wheelRadius;
         wheel->mWidth = settings.wheelWidth;
