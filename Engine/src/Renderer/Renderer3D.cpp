@@ -2281,13 +2281,6 @@ bool Renderer3D::loadPbrTextureSet(
     }
     const auto assign = [](const std::string& path, TextureSource3D& destination) {
         if (path.empty()) return true;
-        std::size_t bytes = 0;
-        void* data = SDL_LoadFile(path.c_str(), &bytes);
-        if (data == nullptr || bytes == 0) {
-            if (data != nullptr) SDL_free(data);
-            return false;
-        }
-        SDL_free(data);
         destination.path = path;
         return true;
     };
@@ -2298,7 +2291,41 @@ bool Renderer3D::loadPbrTextureSet(
         !assign(paths.metallicRoughness, output.metallicRoughness) ||
         !assign(paths.emissive, output.emissive)) {
         output = {};
-        if (error != nullptr) *error = "A PBR texture path could not be read.";
+        if (error != nullptr) *error = "Invalid PBR texture path.";
+        return false;
+    }
+
+    // Decode and upload every requested PBR image during asset preparation,
+    // before a render pass is active. This avoids first-frame stalls and
+    // prevents texture-copy submissions from being triggered by draw calls.
+    const auto prepareTexture = [&](const TextureSource3D& source, bool srgb,
+                                    SDL_GPUTexture* fallback, bool normalMap,
+                                    const char* slotName) {
+        if (source.empty()) return true;
+        SDL_GPUTexture* texture = impl_->resolveMaterialTexture(
+            source, srgb, fallback, normalMap);
+        if (texture != nullptr && texture != fallback) return true;
+
+        const std::string message = std::string("Could not decode/upload PBR ") +
+            slotName + " texture: " + source.path;
+        if (error != nullptr) *error = message;
+        std::cerr << "[Renderer3D][PBR TEXTURE FAILED] " << message << '\\n';
+        return false;
+    };
+
+    if (!prepareTexture(output.baseColor, true, impl_->materialFallbackWhite,
+                        false, "base-color") ||
+        !prepareTexture(output.normal, false, impl_->materialFallbackNormal,
+                        true, "normal") ||
+        !prepareTexture(output.roughness, false, impl_->materialFallbackWhite,
+                        false, "roughness") ||
+        !prepareTexture(output.ambientOcclusion, false, impl_->materialFallbackWhite,
+                        false, "ambient-occlusion") ||
+        !prepareTexture(output.metallicRoughness, false, impl_->materialFallbackWhite,
+                        false, "metallic-roughness") ||
+        !prepareTexture(output.emissive, true, impl_->materialFallbackBlack,
+                        false, "emissive")) {
+        output = {};
         return false;
     }
     return true;
