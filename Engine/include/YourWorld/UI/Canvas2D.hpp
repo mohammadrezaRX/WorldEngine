@@ -47,7 +47,7 @@ struct CanvasButtonStyle final {
 };
 
 enum class CanvasEventType : std::uint8_t {
-    PointerEnter, PointerLeave, PointerDown, PointerUp, Click, PointerCancel,
+    PointerEnter, PointerLeave, PointerMove, PointerDown, PointerUp, Click, PointerCancel,
     FocusGained, FocusLost, KeyDown
 };
 

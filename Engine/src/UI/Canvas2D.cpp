@@ -494,15 +494,25 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
             hovered_ = target;
             if (hovered_ != 0) dispatch({CanvasEventType::PointerEnter, hovered_, 0, eventPosition(event)});
         }
-        const bool mouseCaptured = std::any_of(pointerCaptures_.begin(), pointerCaptures_.end(),
+        const auto mouseCapture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
             [](const PointerCapture& capture) { return capture.kind == PointerKind::Mouse; });
-        return target != 0 || mouseCaptured;
+        const CanvasWidgetId moveTarget = mouseCapture != pointerCaptures_.end()
+            ? mouseCapture->widget : target;
+        if (moveTarget != 0) {
+            dispatch({CanvasEventType::PointerMove, moveTarget, 0,
+                eventPosition(event), 0});
+        }
+        return target != 0 || mouseCapture != pointerCaptures_.end();
     }
     if (touchMotion) {
-        return std::any_of(pointerCaptures_.begin(), pointerCaptures_.end(),
+        const auto touchCapture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
             [&event](const PointerCapture& capture) {
                 return capture.kind == PointerKind::Touch && capture.id == event.touchId;
             });
+        if (touchCapture == pointerCaptures_.end()) return false;
+        dispatch({CanvasEventType::PointerMove, touchCapture->widget, 0,
+            eventPosition(event), event.touchId});
+        return true;
     }
 
     const bool mouseDown = event.type == InputEventType::MouseButtonDown && event.leftMouseButton;

@@ -48,6 +48,32 @@ int main() {
     if (!canvas.handleEvent(event) || clicks != 2)
         return fail("Matching touch pointer did not activate the button.");
 
+    // Pointer movement is routed to the captured widget even outside its bounds.
+    Canvas2D dragCanvas;
+    dragCanvas.setViewport(100.0f, 100.0f);
+    int dragMoves = 0;
+    int dragClicks = 0;
+    const auto dragButton = dragCanvas.addButton(
+        {0, 0, 20, 20}, style, [&] { ++dragClicks; });
+    if (!dragCanvas.setEventHandler(dragButton, [&](const CanvasEvent& e) {
+        if (e.type == CanvasEventType::PointerMove &&
+            e.currentTarget == dragButton && e.position.x > 20.0f) ++dragMoves;
+        return false;
+    })) return fail("Drag event handler setup failed.");
+    event = {};
+    event.type = InputEventType::TouchDown;
+    event.touchId = 303;
+    event.touchX = 0.1f;
+    event.touchY = 0.1f;
+    if (!dragCanvas.handleEvent(event)) return fail("Drag touch down was not captured.");
+    event.type = InputEventType::TouchMotion;
+    event.touchX = 0.6f;
+    if (!dragCanvas.handleEvent(event) || dragMoves != 1)
+        return fail("Captured pointer movement was not routed outside widget bounds.");
+    event.type = InputEventType::TouchUp;
+    if (!dragCanvas.handleEvent(event) || dragClicks != 0)
+        return fail("Releasing a drag outside its widget incorrectly clicked.");
+
     // Independent fingers can press and release different widgets simultaneously.
     Canvas2D multiTouchCanvas;
     multiTouchCanvas.setViewport(100.0f, 100.0f);
