@@ -54,6 +54,20 @@ int main() {
         return 1;
     }
 
+    const Mat4 orthographic = Mat4::orthographic(
+        -640.0f, 640.0f, -360.0f, 360.0f, nearPlane, farPlane);
+    const float orthographicNearDepth =
+        orthographic.at(2, 2) * -nearPlane + orthographic.at(2, 3);
+    const float orthographicFarDepth =
+        orthographic.at(2, 2) * -farPlane + orthographic.at(2, 3);
+    if (!near(orthographicNearDepth, 0.0f) ||
+        !near(orthographicFarDepth, 1.0f) ||
+        !near(orthographic.at(0, 0) * 640.0f + orthographic.at(0, 3), 1.0f) ||
+        !near(orthographic.at(1, 1) * 360.0f + orthographic.at(1, 3), 1.0f)) {
+        std::cerr << "Orthographic Vulkan 0..1 projection test failed.\n";
+        return 1;
+    }
+
     Transform3D transform;
     transform.position = {2.0f, 4.0f, 6.0f};
     transform.scale = {2.0f, 3.0f, 4.0f};

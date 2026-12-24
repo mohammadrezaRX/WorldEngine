@@ -38,6 +38,53 @@ FetchContent_Declare(
     GIT_PROGRESS TRUE
 )
 FetchContent_MakeAvailable(SDL3)
+# SDL_ttf's CMake package discovery requires SDL3Config.cmake even when SDL3
+# was added through FetchContent. Point it at SDL3's generated build-tree config.
+FetchContent_GetProperties(SDL3 SOURCE_DIR SDL3_SOURCE_DIR BINARY_DIR SDL3_BINARY_DIR)
+set(SDL3_DIR "${SDL3_BINARY_DIR}" CACHE PATH "SDL3 FetchContent package config" FORCE)
+
+# SDL3 exposes these aliases in normal builds; keep them explicit for SDL_ttf's
+# package-detection guard when SDL3 is brought in through FetchContent.
+if(TARGET SDL3_Headers AND NOT TARGET SDL3::Headers)
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+elseif(NOT TARGET SDL3::Headers)
+    add_library(SDL3_Headers INTERFACE)
+    target_include_directories(SDL3_Headers INTERFACE
+        "${SDL3_SOURCE_DIR}/include" "${SDL3_BINARY_DIR}/include-revision")
+    add_library(SDL3::Headers ALIAS SDL3_Headers)
+endif()
+if(NOT TARGET SDL3::SDL3)
+    if(TARGET SDL3-static)
+        add_library(SDL3::SDL3 ALIAS SDL3-static)
+    elseif(TARGET SDL3-shared)
+        add_library(SDL3::SDL3 ALIAS SDL3-shared)
+    endif()
+endif()
+if(TARGET SDL3-shared AND NOT TARGET SDL3::SDL3-shared)
+    add_library(SDL3::SDL3-shared ALIAS SDL3-shared)
+endif()
+
+# SDL_ttf provides UTF-8 text rasterization; HarfBuzz is enabled for proper
+# script shaping (including right-to-left scripts). Its pinned submodules keep
+# FreeType/HarfBuzz builds reproducible on Windows and Android.
+# Keep SDL_ttf static on Windows as well as Android so it links against
+# the SDL3 target selected above (SDL3::SDL3).
+set(BUILD_SHARED_LIBS OFF)
+set(SDLTTF_SAMPLES OFF CACHE BOOL "Do not build SDL_ttf samples" FORCE)
+set(SDLTTF_INSTALL OFF CACHE BOOL "Do not install SDL_ttf" FORCE)
+set(SDLTTF_VENDORED ON CACHE BOOL "Build pinned SDL_ttf dependencies" FORCE)
+set(SDLTTF_HARFBUZZ ON CACHE BOOL "Enable complex-script text shaping" FORCE)
+set(SDLTTF_PLUTOSVG OFF CACHE BOOL "Disable optional SVG emoji backend" FORCE)
+FetchContent_Declare(
+    SDL3_ttf
+    GIT_REPOSITORY https://github.com/libsdl-org/SDL_ttf.git
+    # Pin a known SDL_ttf revision whose CMake correctly detects SDL3 FetchContent targets.
+    GIT_TAG 878ed6c4d7fb3f39fa80ac2500505a526e5b835c
+    GIT_SHALLOW FALSE
+    GIT_SUBMODULES_RECURSE TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(SDL3_ttf)
 
 # cgltf is a lightweight, single-header glTF 2.0 parser. Keep it pinned so
 # model-import behavior is deterministic across Windows and Android builds.
@@ -104,6 +151,7 @@ set(YW_SKY_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sky_fullscreen.vert.spv")
 set(YW_SKY_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/sky_atmosphere.frag.spv")
 set(YW_DUST_VERTEX_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.vert.spv")
 set(YW_DUST_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/dust_billboard.frag.spv")
+set(YW_UI_SPRITE_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/ui_sprite.frag.spv")
 
 add_custom_command(
     OUTPUT "${YW_VERTEX_SHADER_SPV}"
@@ -177,11 +225,22 @@ add_custom_command(
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
     VERBATIM
 )
+
+add_custom_command(
+    OUTPUT "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+            -o "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
+    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
+    VERBATIM
+)
 add_custom_target(WorldEngineShaders ALL
     DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
             "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"
             "${YW_DUST_VERTEX_SHADER_SPV}" "${YW_DUST_FRAGMENT_SHADER_SPV}"
+            "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
 )
 
 file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
@@ -200,7 +259,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
         "${cgltf_SOURCE_DIR}"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
+target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
@@ -208,7 +267,7 @@ if(ANDROID)
     # Gradle's Assets source directory is merged into the APK assets root.
     # SDL 3.4.20 resolves relative I/O paths against packaged assets on Android.
     set(WORLDENGINE_ASSET_RUNTIME_DIR ".")
-    set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_SOURCE_DIR}/Android/app/src/main/assets")
+    set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/AndroidTemplate/app/src/main/assets")
     add_custom_target(WorldEngineAndroidAssets
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_3d.vert.spv"
@@ -219,6 +278,7 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SKY_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/sky_atmosphere.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/ui_sprite.frag.spv"
         DEPENDS WorldEngineShaders
         VERBATIM
     )
@@ -257,6 +317,10 @@ if(WORLDENGINE_BUILD_TESTS)
     add_executable(WorldEngineModelLoader3DTests Tests/Renderer/ModelLoader3DTests.cpp)
     target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
+
+    add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
+    target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)
 
     add_executable(WorldEngineVehiclePhysics3DTests Tests/Physics/VehiclePhysics3DTests.cpp)
     target_link_libraries(WorldEngineVehiclePhysics3DTests PRIVATE WorldEngine::Engine)
@@ -491,7 +555,7 @@ endif()
 if(MSVC)
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
-                   WorldEngineModelLoader3DTests WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineModelLoader3DTests WorldEngineCanvas2DTests WorldEnginePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests
@@ -522,7 +586,7 @@ if(MSVC)
 else()
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
-                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineCanvas2DTests WorldEnginePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests

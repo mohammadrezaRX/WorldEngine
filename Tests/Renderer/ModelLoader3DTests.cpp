@@ -73,7 +73,7 @@ int main() {
     const std::string json =
         std::string("{")
         + "\"asset\":{\"version\":\"2.0\"},"
-        + "\"extensionsUsed\":[\"KHR_materials_transmission\",\"KHR_materials_ior\"],"
+        + "\"extensionsUsed\":[\"KHR_materials_transmission\",\"KHR_materials_ior\",\"KHR_texture_transform\"],"
         + "\"buffers\":[{\"byteLength\":86,\"uri\":\"data:application/octet-stream;base64,"
         + base64Encode(binary) + "\"}],"
         + "\"bufferViews\":["
@@ -92,14 +92,18 @@ int main() {
         + "{\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\","
         + "\"sparse\":{\"count\":3,\"indices\":{\"bufferView\":4,\"componentType\":5121},"
         + "\"values\":{\"bufferView\":5}}}],"
-        + "\"materials\":[{\"pbrMetallicRoughness\":{"
+        + "\"images\":[{\"uri\":\"test-texture.png\"}],"
+        + "\"textures\":[{\"source\":0}],"
+        + "\"materials\":[{\"name\":\"TestMaterial\",\"pbrMetallicRoughness\":{"
+        + "\"baseColorTexture\":{\"index\":0,\"extensions\":{\"KHR_texture_transform\":{"
+        + "\"offset\":[0.25,0.5],\"rotation\":1.57079632679,\"scale\":[2.0,3.0],\"texCoord\":0}}},"
         + "\"baseColorFactor\":[0.8,0.2,0.1,0.65],"
         + "\"metallicFactor\":0.25,\"roughnessFactor\":0.5},"
         + "\"emissiveFactor\":[0.1,0.2,0.3],\"alphaMode\":\"OPAQUE\","
         + "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":0.8},"
         + "\"KHR_materials_ior\":{\"ior\":1.33}},"
         + "\"doubleSided\":true}],"
-        + "\"meshes\":[{\"primitives\":[{\"attributes\":{"
+        + "\"meshes\":[{\"name\":\"TestMesh\",\"primitives\":[{\"attributes\":{"
         + "\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},"
         + "\"indices\":3,\"material\":0}]}],"
         + "\"nodes\":[{\"mesh\":0,\"translation\":[2,3,4]}],"
@@ -133,6 +137,7 @@ int main() {
     const MeshSubmesh3D& submesh = mesh.submeshes.front();
     const Material3D& material = mesh.materials[submesh.materialIndex];
     if (submesh.materialIndex != 1 || submesh.indexCount != 3 ||
+        submesh.name != "TestMesh" || submesh.materialName != "TestMaterial" ||
         material.alphaMode != MaterialAlphaMode3D::Blend ||
         !material.doubleSided ||
         !near(material.baseColor.x, 0.8f) ||
@@ -142,7 +147,12 @@ int main() {
         !near(material.roughness, 0.5f) ||
         !near(material.emissiveFactor.z, 0.3f) ||
         !near(material.transmission, 0.8f) ||
-        !near(material.ior, 1.33f)) {
+        !near(material.ior, 1.33f) ||
+        !near(material.baseColorTextureTransform.offset.x, 0.25f) ||
+        !near(material.baseColorTextureTransform.offset.y, 0.5f) ||
+        !near(material.baseColorTextureTransform.scale.x, 2.0f) ||
+        !near(material.baseColorTextureTransform.scale.y, 3.0f) ||
+        !near(material.baseColorTextureTransform.rotation, 1.57079632679f)) {
         std::cerr << "glTF material properties were not imported correctly.\n";
         return 1;
     }
@@ -162,10 +172,61 @@ int main() {
     Mesh3D incompleteRanges = mesh;
     incompleteRanges.submeshes[0].firstIndex = 1;
     if (invalidMaterial.isValid() || incompleteRanges.isValid()) {
-        std::cerr << "Mesh3D accepted an invalid submesh or material range.\\n";
+        std::cerr << "Mesh3D accepted an invalid submesh or material range.\n";
         return 1;
     }
 
-    std::cout << "glTF 2.0 import, embedded buffer, node transform, submesh and material tests passed.\n";
+    // Selecting a UV channel not stored in MeshVertex3D must fail explicitly.
+    std::string unsupportedUvJson = json;
+    const std::string texCoordZero = "\"texCoord\":0";
+    const std::size_t texCoordPosition = unsupportedUvJson.find(texCoordZero);
+    if (texCoordPosition == std::string::npos) {
+        std::cerr << "Could not locate texture transform UV set in fixture.\n";
+        return 1;
+    }
+    unsupportedUvJson.replace(texCoordPosition, texCoordZero.size(), "\"texCoord\":1");
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(unsupportedUvJson.data(),
+            static_cast<std::streamsize>(unsupportedUvJson.size()))) {
+            std::cerr << "Could not write unsupported UV fixture.\n";
+            return 1;
+        }
+    }
+    Mesh3D unsupportedUvMesh;
+    if (loadGLTF3D(path.string(), unsupportedUvMesh, &error) ||
+        error.find("TEXCOORD_0") == std::string::npos) {
+        std::cerr << "glTF importer accepted an unsupported texture UV set.\n";
+        return 1;
+    }
+    std::filesystem::remove(path, removeError);
+
+    // Unsupported compressed geometry must fail before attempting to decode buffers.
+    const std::string dracoJson =
+        "{\"asset\":{\"version\":\"2.0\"},"
+        "\"extensionsUsed\":[\"KHR_draco_mesh_compression\"],"
+        "\"buffers\":[{\"byteLength\":1,\"uri\":\"data:application/octet-stream;base64,AA==\"}],"
+        "\"bufferViews\":[{\"buffer\":0,\"byteLength\":1}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":\"VEC3\"}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},"
+        "\"extensions\":{\"KHR_draco_mesh_compression\":{\"bufferView\":0,"
+        "\"attributes\":{\"POSITION\":0}}}}]}]}";
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(dracoJson.data(),
+            static_cast<std::streamsize>(dracoJson.size()))) {
+            std::cerr << "Could not write Draco rejection fixture.\n";
+            return 1;
+        }
+    }
+    Mesh3D dracoMesh;
+    if (loadGLTF3D(path.string(), dracoMesh, &error) ||
+        error.find("KHR_draco_mesh_compression") == std::string::npos) {
+        std::cerr << "glTF importer did not report unsupported Draco compression.\n";
+        return 1;
+    }
+    std::filesystem::remove(path, removeError);
+
+    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\n";
     return 0;
 }

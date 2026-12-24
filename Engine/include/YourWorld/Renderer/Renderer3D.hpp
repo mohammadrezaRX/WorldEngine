@@ -4,6 +4,7 @@
 #include "YourWorld/Renderer/Color.hpp"
 #include "YourWorld/Renderer/Material3D.hpp"
 #include "YourWorld/Renderer/Mesh3D.hpp"
+#include "YourWorld/Renderer/ModelLoader3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
 #include <cstddef>
@@ -14,6 +15,38 @@
 namespace yw::renderer {
 
 using MeshHandle = std::uint32_t;
+using ModelHandle = std::uint32_t;
+using TextureHandle = std::uint32_t;
+
+struct PbrTextureSetPaths3D final {
+    std::string baseColor;
+    std::string normal;
+    std::string roughness;
+    std::string ambientOcclusion;
+    std::string metallicRoughness;
+    std::string emissive;
+    std::string clearcoat;
+    std::string clearcoatRoughness;
+    std::string clearcoatNormal;
+};
+
+// CPU-side source references; the renderer's material cache performs GPU upload.
+struct PbrTextureSet3D final {
+    TextureSource3D baseColor, normal, roughness, ambientOcclusion;
+    TextureSource3D metallicRoughness, emissive;
+    TextureSource3D clearcoat, clearcoatRoughness, clearcoatNormal;
+};
+struct ModelLoadOptions3D final {
+    std::uint32_t maxTextureDimension = 1024;
+    bool fitToBounds = false;
+    Vec3 targetBounds{1.0f, 1.0f, 1.0f};
+    bool requireBaseColorTexture = false;
+};
+struct ModelPartInfo3D final {
+    std::string name;
+    std::string materialName;
+    Material3D material{};
+};
 
 struct SandRenderInstance final {
     Vec3 position{};
@@ -61,6 +94,38 @@ public:
     [[nodiscard]] bool create(void* nativeWindow);
     [[nodiscard]] MeshHandle createMesh(const Mesh3D& mesh);
     void destroyMesh(MeshHandle handle) noexcept;
+
+    [[nodiscard]] ModelHandle createModel(const Mesh3D& model, std::string* error = nullptr);
+    [[nodiscard]] ModelHandle loadModel(const std::string& path, std::string* error = nullptr);
+    [[nodiscard]] ModelHandle loadModel(const std::string& path,
+        const ModelLoadOptions3D& options, std::string* error = nullptr);
+    void destroyModel(ModelHandle handle) noexcept;
+    void drawModel(ModelHandle handle, const Transform3D& transform) noexcept;
+    [[nodiscard]] std::size_t getModelPartCount(ModelHandle handle) const noexcept;
+    [[nodiscard]] bool getModelPartInfo(
+        ModelHandle handle, std::size_t partIndex, ModelPartInfo3D& output) const;
+    [[nodiscard]] bool setModelPartMaterial(
+        ModelHandle handle, std::size_t partIndex, const Material3D& material) noexcept;
+
+    [[nodiscard]] TextureHandle createUiTexture(const std::string& path);
+    // Upload tightly packed or row-pitched RGBA8 pixels as a sampled UI texture.
+    [[nodiscard]] TextureHandle createUiTextureFromRGBA(
+        const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
+        std::uint32_t rowPitch);
+    [[nodiscard]] TextureHandle createWorldTexture(const std::string& path);
+    [[nodiscard]] TextureHandle createWorldTextureFromMemory(
+        const std::uint8_t* encodedBytes, std::size_t encodedSize);
+    void destroyUiTexture(TextureHandle handle) noexcept;
+    void destroyWorldTexture(TextureHandle handle) noexcept;
+    void drawTexturedMeshOverlay(MeshHandle mesh, const Transform3D& transform,
+        TextureHandle texture, const Vec3& tint = {1.0f, 1.0f, 1.0f},
+        float opacity = 1.0f) noexcept;
+
+    [[nodiscard]] bool loadPbrTextureSet(const PbrTextureSetPaths3D& paths,
+        PbrTextureSet3D& output, std::string* error = nullptr);
+    void destroyPbrTextureSet(PbrTextureSet3D& textures) noexcept;
+    void drawPbrTexturedMesh(MeshHandle mesh, const Transform3D& transform,
+        const Material3D& material, const PbrTextureSet3D& textures) noexcept;
 
     [[nodiscard]] bool createSandResources(const std::string& textureDirectory);
     [[nodiscard]] bool updateSandInstances(const std::vector<SandRenderInstance>& instances);

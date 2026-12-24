@@ -5,6 +5,7 @@
 #include "YourWorld/Renderer/Material3D.hpp"
 
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace yw::renderer {
@@ -21,6 +22,9 @@ struct MeshSubmesh3D final {
     std::uint32_t firstIndex = 0;
     std::uint32_t indexCount = 0;
     std::uint32_t materialIndex = 0;
+    // Optional source names are preserved by the importer and GPU upload.
+    std::string name;
+    std::string materialName;
 };
 
 struct Mesh3D final {

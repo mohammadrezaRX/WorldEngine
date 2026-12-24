@@ -20,7 +20,7 @@ game project, not to this repository's `main` branch.
 - Vulkan SDK with `glslc`
 - Git and Git LFS
 
-SDL3 and Box2D are fetched by CMake. Jolt is pinned as a Git submodule.
+SDL3, SDL_ttf (with vendored FreeType and HarfBuzz) and Box2D are fetched by CMake. Jolt is pinned as a Git submodule.
 
 ## Get the source
 

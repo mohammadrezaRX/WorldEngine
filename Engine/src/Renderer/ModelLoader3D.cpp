@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -180,6 +181,85 @@ TextureSource3D makeTextureSource(
     return result;
 }
 
+[[nodiscard]] TextureTransform3D readTextureTransform(
+    const cgltf_texture_view& view) noexcept {
+    TextureTransform3D result;
+    if (!view.has_transform) return result;
+    result.offset = {view.transform.offset[0], view.transform.offset[1]};
+    result.scale = {view.transform.scale[0], view.transform.scale[1]};
+    result.rotation = view.transform.rotation;
+    return result;
+}
+
+[[nodiscard]] bool supportsTextureView(const cgltf_texture_view& view) noexcept {
+    const cgltf_int texcoord = view.has_transform && view.transform.has_texcoord
+        ? view.transform.texcoord : view.texcoord;
+    // BasisU/WebP-only textures are not decoded by the current raster-image path.
+    return texcoord == 0 && (view.texture == nullptr || view.texture->image != nullptr);
+}
+
+[[nodiscard]] const char* unsupportedGLTFFeature(const cgltf_data* data) noexcept {
+    for (cgltf_size i = 0; i < data->buffer_views_count; ++i) {
+        if (data->buffer_views[i].has_meshopt_compression) {
+            return "EXT_meshopt_compression is not supported by the current glTF importer.";
+        }
+    }
+    for (cgltf_size meshIndex = 0; meshIndex < data->meshes_count; ++meshIndex) {
+        const cgltf_mesh& mesh = data->meshes[meshIndex];
+        for (cgltf_size primitiveIndex = 0; primitiveIndex < mesh.primitives_count; ++primitiveIndex) {
+            const cgltf_primitive& primitive = mesh.primitives[primitiveIndex];
+            if (primitive.has_draco_mesh_compression) {
+                return "KHR_draco_mesh_compression is not supported by the current glTF importer.";
+            }
+            if (primitive.mappings_count != 0) {
+                return "KHR_materials_variants is not supported by the current glTF importer.";
+            }
+        }
+    }
+    for (cgltf_size i = 0; i < data->materials_count; ++i) {
+        const cgltf_material& material = data->materials[i];
+        if (material.has_pbr_specular_glossiness || material.has_clearcoat ||
+            material.has_specular || material.has_sheen || material.has_volume ||
+            material.has_iridescence || material.has_diffuse_transmission ||
+            material.has_anisotropy || material.has_dispersion) {
+            return "The glTF material uses a KHR_materials extension not supported by the current PBR renderer.";
+        }
+    }
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        if (data->nodes[i].skin != nullptr) {
+            return "glTF skinning is not supported by the current model renderer.";
+        }
+        if (data->nodes[i].has_mesh_gpu_instancing) {
+            return "EXT_mesh_gpu_instancing is not supported by the current model renderer.";
+        }
+    }
+    for (cgltf_size meshIndex = 0; meshIndex < data->meshes_count; ++meshIndex) {
+        const cgltf_mesh& mesh = data->meshes[meshIndex];
+        for (cgltf_size primitiveIndex = 0; primitiveIndex < mesh.primitives_count; ++primitiveIndex) {
+            if (mesh.primitives[primitiveIndex].targets_count != 0) {
+                return "glTF morph targets are not supported by the current model renderer.";
+            }
+        }
+    }
+    if (data->animations_count != 0) {
+        return "glTF animations are not supported by the current model renderer.";
+    }
+    const auto isSupportedRequiredExtension = [](const char* extension) {
+        return extension != nullptr &&
+            (std::strcmp(extension, "KHR_texture_transform") == 0 ||
+             std::strcmp(extension, "KHR_materials_transmission") == 0 ||
+             std::strcmp(extension, "KHR_materials_ior") == 0 ||
+             std::strcmp(extension, "KHR_materials_emissive_strength") == 0 ||
+             std::strcmp(extension, "KHR_materials_unlit") == 0);
+    };
+    for (cgltf_size i = 0; i < data->extensions_required_count; ++i) {
+        if (!isSupportedRequiredExtension(data->extensions_required[i])) {
+            return "The glTF file requires an extension not supported by the current importer.";
+        }
+    }
+    return nullptr;
+}
+
 std::uint32_t materialIndexFor(
     const cgltf_data* data, const cgltf_material* material) noexcept {
     // Slot zero is the glTF default material used by primitives without an
@@ -191,7 +271,7 @@ std::uint32_t materialIndexFor(
     return 0;
 }
 
-void appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
+bool appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
                      Mesh3D& mesh) {
     Material3D defaultMaterial;
     defaultMaterial.baseColor={1,1,1};
@@ -206,17 +286,27 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         dst.baseColor={1,1,1}; dst.roughness=1; dst.metallic=1;
         if (src.has_pbr_metallic_roughness) {
             const auto& p=src.pbr_metallic_roughness;
+            if (!supportsTextureView(p.base_color_texture) ||
+                !supportsTextureView(p.metallic_roughness_texture)) return false;
             dst.baseColor={p.base_color_factor[0],p.base_color_factor[1],p.base_color_factor[2]};
             dst.baseColorAlpha=p.base_color_factor[3];
             dst.roughness=p.roughness_factor; dst.metallic=p.metallic_factor;
             dst.baseColorTexture=makeTextureSource(p.base_color_texture,directory);
+            dst.baseColorTextureTransform=readTextureTransform(p.base_color_texture);
             dst.metallicRoughnessTexture=makeTextureSource(p.metallic_roughness_texture,directory);
+            dst.metallicRoughnessTextureTransform=readTextureTransform(p.metallic_roughness_texture);
         }
+        if (!supportsTextureView(src.normal_texture) ||
+            !supportsTextureView(src.occlusion_texture) ||
+            !supportsTextureView(src.emissive_texture)) return false;
         dst.normalTexture=makeTextureSource(src.normal_texture,directory);
+        dst.normalTextureTransform=readTextureTransform(src.normal_texture);
         if (!dst.normalTexture.empty()) dst.normalScale=src.normal_texture.scale;
         dst.occlusionTexture=makeTextureSource(src.occlusion_texture,directory);
+        dst.occlusionTextureTransform=readTextureTransform(src.occlusion_texture);
         if (!dst.occlusionTexture.empty()) dst.occlusionStrength=src.occlusion_texture.scale;
         dst.emissiveTexture=makeTextureSource(src.emissive_texture,directory);
+        dst.emissiveTextureTransform=readTextureTransform(src.emissive_texture);
         dst.emissiveFactor={src.emissive_factor[0],src.emissive_factor[1],src.emissive_factor[2]};
         if (src.has_emissive_strength) dst.emissiveStrength=src.emissive_strength.emissive_strength;
         dst.alphaCutoff=src.alpha_cutoff; dst.doubleSided=src.double_sided; dst.unlit=src.unlit;
@@ -231,6 +321,7 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         }
         mesh.materials.push_back(std::move(dst));
     }
+    return true;
 }
 
 bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
@@ -393,11 +484,28 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
 
 bool appendNode(const cgltf_data* data,const cgltf_node* node,Mesh3D& output) {
     if (!node) return true;
-    float world[16]{}; cgltf_node_transform_world(node,world);
-    if (node->mesh) for (cgltf_size i=0;i<node->mesh->primitives_count;++i)
-        if (!appendPrimitive(data,node->mesh->primitives[i],world,output)) return false;
-    for (cgltf_size i=0;i<node->children_count;++i)
-        if (!appendNode(data,node->children[i],output)) return false;
+    float world[16]{};
+    cgltf_node_transform_world(node, world);
+    if (node->mesh) {
+        const std::string partName = node->name != nullptr && node->name[0] != '\0'
+            ? node->name
+            : (node->mesh->name != nullptr ? node->mesh->name : "");
+        for (cgltf_size i = 0; i < node->mesh->primitives_count; ++i) {
+            const cgltf_primitive& primitive = node->mesh->primitives[i];
+            const std::size_t previousSubmeshCount = output.submeshes.size();
+            if (!appendPrimitive(data, primitive, world, output)) return false;
+            if (output.submeshes.size() > previousSubmeshCount) {
+                MeshSubmesh3D& submesh = output.submeshes.back();
+                submesh.name = partName;
+                if (primitive.material != nullptr && primitive.material->name != nullptr) {
+                    submesh.materialName = primitive.material->name;
+                }
+            }
+        }
+    }
+    for (cgltf_size i = 0; i < node->children_count; ++i) {
+        if (!appendNode(data, node->children[i], output)) return false;
+    }
     return true;
 }
 
@@ -420,13 +528,16 @@ bool loadGLTF3D(const std::string& path,Mesh3D& output,std::string* errorMessage
             return fail("Could not parse glTF/GLB file.");
         }
         struct Guard { cgltf_data* p; ~Guard(){ if(p) cgltf_free(p); } } guard{data};
+        if (const char* unsupported = unsupportedGLTFFeature(data)) return fail(unsupported);
         if (cgltf_load_buffers(&options,data,path.c_str())!=cgltf_result_success)
             return fail("Could not load glTF buffer data.");
         if (cgltf_validate(data)!=cgltf_result_success)
             return fail("glTF validation failed.");
 
         Mesh3D loaded;
-        appendMaterials(data,std::filesystem::path(path).parent_path(),loaded);
+        if (!appendMaterials(data, std::filesystem::path(path).parent_path(), loaded)) {
+            return fail("glTF material uses an unsupported texture source or UV set; standard images with TEXCOORD_0 are required.");
+        }
         const cgltf_scene* scene=data->scene;
         if (!scene && data->scenes_count) scene=&data->scenes[0];
         bool ok=true;
