@@ -207,6 +207,7 @@ int main() {
         "\"extensionsUsed\":[\"KHR_draco_mesh_compression\"],"
         "\"buffers\":[{\"byteLength\":1,\"uri\":\"data:application/octet-stream;base64,AA==\"}],"
         "\"bufferViews\":[{\"buffer\":0,\"byteLength\":1}],"
+        "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":1,\"type\":\"VEC3\"}],"
         "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},"
         "\"extensions\":{\"KHR_draco_mesh_compression\":{\"bufferView\":0,"
         "\"attributes\":{\"POSITION\":0}}}}]}]}";
