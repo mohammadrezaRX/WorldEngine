@@ -56,7 +56,6 @@ jobs:
       - name: Install Android NDK and shader compiler
         shell: bash
         run: |
-          yes | sdkmanager --licenses >/dev/null
           sdkmanager --install "ndk;27.2.12479018"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
           sudo apt-get update
