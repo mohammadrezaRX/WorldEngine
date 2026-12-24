@@ -67,6 +67,7 @@ struct alignas(16) PbrTextureFragmentUniforms final {
     float textureScale[4]{};
     float emissiveColor[4]{};
     float clearcoatParameters[4]{};
+    float textureUv[18][4]{};
 };
 
 struct alignas(16) SandGpuInstance final {
@@ -603,6 +604,7 @@ public:
     ModelHandle nextModelHandle = 1;
     std::unordered_map<TextureHandle, SDL_GPUTexture*> uiTextures;
     std::unordered_map<TextureHandle, SDL_GPUTexture*> worldTextures;
+    TextureHandle defaultMaterialTexture = 0;
     TextureHandle nextTextureHandle = 1;
     SDL_GPUGraphicsPipeline* uiPipeline = nullptr;
     SDL_GPUSampler* uiSampler = nullptr;
@@ -724,14 +726,20 @@ bool Renderer3D::create(void* nativeWindow) {
         {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3,
             static_cast<Uint32>(offsetof(MeshVertex3D, normal))},
         {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
-            static_cast<Uint32>(offsetof(MeshVertex3D, uv))}
+            static_cast<Uint32>(offsetof(MeshVertex3D, uv))},
+        {3, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2,
+            static_cast<Uint32>(offsetof(MeshVertex3D, uv1))},
+        {4, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+            static_cast<Uint32>(offsetof(MeshVertex3D, tangent))},
+        {5, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4,
+            static_cast<Uint32>(offsetof(MeshVertex3D, color))}
     };
 
     SDL_GPUVertexInputState vertexInput{};
     vertexInput.vertex_buffer_descriptions = &vertexBufferDescription;
     vertexInput.num_vertex_buffers = 1;
     vertexInput.vertex_attributes = attributes;
-    vertexInput.num_vertex_attributes = 3;
+    vertexInput.num_vertex_attributes = 6;
 
     SDL_GPUColorTargetDescription colorTarget{};
     colorTarget.format = impl_->swapchainFormat;
@@ -948,6 +956,24 @@ ModelHandle Renderer3D::createModel(
         return 0;
     };
 
+    if (impl_->defaultMaterialTexture == 0) {
+        static constexpr std::array<std::uint8_t, 68> whitePng{{
+            0x89,0x50,0x4E,0x47,0x0D,0x0A,0x1A,0x0A,
+            0x00,0x00,0x00,0x0D,0x49,0x48,0x44,0x52,
+            0x00,0x00,0x00,0x01,0x00,0x00,0x00,0x01,
+            0x08,0x06,0x00,0x00,0x00,0x1F,0x15,0xC4,
+            0x89,0x00,0x00,0x00,0x0B,0x49,0x44,0x41,
+            0x54,0x78,0x9C,0x63,0xF8,0x0F,0x04,0x00,
+            0x09,0xFB,0x03,0xFD,0xFB,0x5E,0x6B,0x2B,
+            0x00,0x00,0x00,0x00,0x49,0x45,0x4E,0x44,
+            0xAE,0x42,0x60,0x82
+        }};
+        impl_->defaultMaterialTexture = createWorldTextureFromMemory(
+            whitePng.data(), whitePng.size(), 1);
+        if (impl_->defaultMaterialTexture == 0)
+            return fail("Could not create neutral fallback texture for factor-only materials.");
+    }
+
     for (std::size_t i = 0; i < model.images.size(); ++i) {
         const assets::ModelImage3D& image = model.images[i];
         if (image.encodedBytes.empty())
@@ -986,6 +1012,15 @@ ModelHandle Renderer3D::createModel(
             !resolveImage(primitive.clearcoatNormalImage, part.textures.clearcoatNormal)) {
             return fail("A material in model references an invalid or unavailable image.");
         }
+        const bool hasAnyTexture =
+            part.textures.baseColor != 0 || part.textures.normal != 0 ||
+            part.textures.roughness != 0 || part.textures.ambientOcclusion != 0 ||
+            part.textures.metallicRoughness != 0 || part.textures.emissive != 0 ||
+            part.textures.clearcoat != 0 || part.textures.clearcoatRoughness != 0 ||
+            part.textures.clearcoatNormal != 0;
+        if (!hasAnyTexture)
+            part.textures.baseColor = impl_->defaultMaterialTexture;
+
         part.mesh = createMesh(primitive.mesh);
         if (part.mesh == 0)
             return fail("Could not upload model mesh: " + primitive.name);
@@ -1080,7 +1115,11 @@ bool Renderer3D::setModelPartMaterial(
     const auto found = impl_->models.find(handle);
     if (found == impl_->models.end() || partIndex >= found->second.parts.size())
         return false;
-    found->second.parts[partIndex].material = material;
+    auto& part = found->second.parts[partIndex];
+    const auto uvTransforms = part.material.textureUvTransforms;
+    part.material = material;
+    // Keep imported texture-coordinate layouts when scalar material factors change.
+    part.material.textureUvTransforms = uvTransforms;
     return true;
 }
 
@@ -1100,17 +1139,8 @@ void Renderer3D::drawModel(
     if (!isReady() || !impl_->frameActive || handle == 0) return;
     const auto found = impl_->models.find(handle);
     if (found == impl_->models.end()) return;
-    for (const GpuModelPart& part : found->second.parts) {
-        const bool hasTexture = part.textures.baseColor != 0 ||
-            part.textures.normal != 0 || part.textures.roughness != 0 ||
-            part.textures.ambientOcclusion != 0 ||
-            part.textures.metallicRoughness != 0 || part.textures.emissive != 0 ||
-            part.textures.clearcoat != 0 || part.textures.clearcoatRoughness != 0 ||
-            part.textures.clearcoatNormal != 0;
-        if (hasTexture) drawPbrTexturedMesh(
-            part.mesh, transform, part.material, part.textures);
-        else drawMesh(part.mesh, transform, part.material);
-    }
+    for (const GpuModelPart& part : found->second.parts)
+        drawPbrTexturedMesh(part.mesh, transform, part.material, part.textures);
 }
 
 TextureHandle Renderer3D::createUiTexture(const std::string& path) {
@@ -2319,6 +2349,21 @@ void Renderer3D::drawPbrTexturedMesh(
         std::clamp(material.clearcoatRoughness, 0.04f, 1.0f);
     fragmentUniforms.clearcoatParameters[2] =
         std::clamp(material.clearcoatNormalScale, 0.0f, 2.0f);
+    for (std::size_t slot = 0; slot < material.textureUvTransforms.size(); ++slot) {
+        const auto& uvTransform = material.textureUvTransforms[slot];
+        const float cosine = std::cos(uvTransform.rotation);
+        const float sine = std::sin(uvTransform.rotation);
+        float* offsetScale = fragmentUniforms.textureUv[slot * 2U];
+        offsetScale[0] = uvTransform.offset.x;
+        offsetScale[1] = uvTransform.offset.y;
+        offsetScale[2] = uvTransform.scale.x;
+        offsetScale[3] = uvTransform.scale.y;
+        float* rotationSet = fragmentUniforms.textureUv[slot * 2U + 1U];
+        rotationSet[0] = cosine;
+        rotationSet[1] = sine;
+        rotationSet[2] = uvTransform.texCoord == 1U ? 1.0f : 0.0f;
+        rotationSet[3] = 0.0f;
+    }
 
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms,
@@ -2477,6 +2522,7 @@ void Renderer3D::destroy() noexcept {
             if (texture != nullptr) SDL_ReleaseGPUTexture(impl_->device, texture);
         }
         impl_->worldTextures.clear();
+        impl_->defaultMaterialTexture = 0;
         if (impl_->uiSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->uiSampler);
             impl_->uiSampler = nullptr;
