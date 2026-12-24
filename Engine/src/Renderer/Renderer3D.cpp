@@ -1978,7 +1978,7 @@ void Renderer3D::drawMeshRange(
             // Preserve rendering if a transparent queue allocation fails.
             // The fallback is immediate and may not be correctly depth-sorted.
             std::cerr << "[Renderer3D] Transparent draw queue allocation failed; "
-                         "drawing this submesh immediately.\\n";
+                         "drawing this submesh immediately.\n";
         }
     }
 
