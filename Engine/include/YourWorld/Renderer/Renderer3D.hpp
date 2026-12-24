@@ -6,7 +6,8 @@
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
-#include <cstddef>\n#include <cstdint>
+#include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
