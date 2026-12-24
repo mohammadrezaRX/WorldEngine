@@ -454,10 +454,76 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return false;
     }
 
+    // The game HUD and touch controls are rendered by the Engine Canvas2D.
+    if (!canvas_.create(renderer)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][UI FAILED] WorldEngine Canvas2D initialization failed.");
+        return false;
+    }
+#if defined(__ANDROID__)
+    const std::string uiFontPath = "PishtazUI/Font/Kenney Future Narrow.ttf";
+#else
+    const std::string uiFontPath = desktopAssetRoot(PISHTAZ_UI_ASSET_DIR) +
+        "/Font/Kenney Future Narrow.ttf";
+#endif
+    speedPanelWidget_ = canvas_.addPanel(
+        {20.0f, 20.0f, 228.0f, 66.0f}, {12, 18, 28, 190},
+        {96, 116, 142, 210}, 1.5f);
+    speedTextWidget_ = canvas_.addText(renderer,
+        {34.0f, 30.0f, 200.0f, 42.0f}, uiFontPath, "0 km/h", 29.0f,
+        {245, 249, 255, 255});
+    if (speedPanelWidget_ == 0 || speedTextWidget_ == 0) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][UI FAILED] Could not create the Canvas2D speed HUD or load its font.");
+        canvas_.destroy(renderer);
+        return false;
+    }
+
+#if defined(__ANDROID__)
+    const std::array<yw::renderer::TextureHandle, 5> controlBackgrounds{{
+        touchButtonNormalTexture_, touchButtonNormalTexture_,
+        touchButtonNormalTexture_, touchPedalNormalTexture_,
+        touchPedalNormalTexture_
+    }};
+    const std::array<yw::renderer::TextureHandle, 5> controlIcons{{
+        touchSteerLeftTexture_, touchSteerRightTexture_, 0,
+        touchBrakeTexture_, touchGasTexture_
+    }};
+    for (std::size_t i = 0; i < controlBackgrounds.size(); ++i) {
+        touchControlBackgroundWidgets_[i] = canvas_.addImage(
+            {0.0f, 0.0f, 1.0f, 1.0f}, controlBackgrounds[i]);
+        if (controlIcons[i] != 0) {
+            touchControlIconWidgets_[i] = canvas_.addImage(
+                {0.0f, 0.0f, 1.0f, 1.0f}, controlIcons[i]);
+        } else {
+            touchControlIconWidgets_[i] = canvas_.addText(renderer,
+                {0.0f, 0.0f, 1.0f, 1.0f}, uiFontPath, "HB", 17.0f,
+                {250, 252, 255, 255});
+        }
+        yw::ui::CanvasButtonStyle hitStyle;
+        hitStyle.normal = {0, 0, 0, 0};
+        hitStyle.hover = {255, 255, 255, 18};
+        hitStyle.pressed = {255, 255, 255, 58};
+        hitStyle.border = {0, 0, 0, 0};
+        hitStyle.borderWidth = 0.0f;
+        touchControlHitWidgets_[i] = canvas_.addButton(
+            {0.0f, 0.0f, 1.0f, 1.0f}, hitStyle, [] {});
+        if (touchControlBackgroundWidgets_[i] == 0 ||
+            touchControlHitWidgets_[i] == 0 ||
+            touchControlIconWidgets_[i] == 0) {
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                "[Pishtaz][UI FAILED] Could not create an Engine Canvas2D touch control.");
+            canvas_.destroy(renderer);
+            return false;
+        }
+    }
+#endif
+
     resetCar();
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
+    updateCanvasUiLayout(width, height);
     updateCamera(width, height, 0.0f);
     context.setWindowTitle("Pishtaz | Drive");
     return true;
@@ -552,9 +618,61 @@ void PishtazApplication::resetCar() noexcept {
     }
 }
 
+void PishtazApplication::updateCanvasUiLayout(
+    int viewportWidth, int viewportHeight) noexcept {
+    const float width = static_cast<float>(std::max(viewportWidth, 1));
+    const float height = static_cast<float>(std::max(viewportHeight, 1));
+    canvas_.setViewport(width, height);
+    canvasViewportWidth_ = viewportWidth;
+    canvasViewportHeight_ = viewportHeight;
+
+    const float hudScale = std::clamp(std::min(width / 1280.0f, height / 720.0f),
+        0.72f, 1.35f);
+    const float panelWidth = 228.0f * hudScale;
+    const float panelHeight = 66.0f * hudScale;
+    const float panelX = 20.0f * hudScale;
+    const float panelY = 20.0f * hudScale;
+    if (speedPanelWidget_ != 0) {
+        (void)canvas_.setBounds(speedPanelWidget_,
+            {panelX, panelY, panelWidth, panelHeight});
+    }
+    if (speedTextWidget_ != 0) {
+        (void)canvas_.setBounds(speedTextWidget_,
+            {panelX + 14.0f * hudScale, panelY + 10.0f * hudScale,
+             panelWidth - 28.0f * hudScale, panelHeight - 18.0f * hudScale});
+    }
+
+#if defined(__ANDROID__)
+    constexpr std::array<float, 5> centerX{{0.11f, 0.29f, 0.50f, 0.71f, 0.89f}};
+    constexpr std::array<float, 5> halfWidth{{0.065f, 0.065f, 0.055f, 0.065f, 0.065f}};
+    constexpr std::array<float, 5> halfHeight{{0.092f, 0.092f, 0.086f, 0.092f, 0.092f}};
+    for (std::size_t i = 0; i < centerX.size(); ++i) {
+        const float buttonWidth = halfWidth[i] * 2.0f * width;
+        const float buttonHeight = halfHeight[i] * 2.0f * height;
+        const float x = centerX[i] * width - buttonWidth * 0.5f;
+        const float y = 0.84f * height - buttonHeight * 0.5f;
+        const yw::ui::Rect2D buttonBounds{x, y, buttonWidth, buttonHeight};
+        if (touchControlBackgroundWidgets_[i] != 0)
+            (void)canvas_.setBounds(touchControlBackgroundWidgets_[i], buttonBounds);
+        if (touchControlHitWidgets_[i] != 0)
+            (void)canvas_.setBounds(touchControlHitWidgets_[i], buttonBounds);
+        if (touchControlIconWidgets_[i] != 0) {
+            const float iconWidth = buttonWidth * 0.48f;
+            const float iconHeight = buttonHeight * 0.48f;
+            (void)canvas_.setBounds(touchControlIconWidgets_[i], {
+                centerX[i] * width - iconWidth * 0.5f,
+                0.84f * height - iconHeight * 0.5f,
+                iconWidth, iconHeight
+            });
+        }
+    }
+#endif
+}
+
 void PishtazApplication::onEvent(
     const yw::InputEvent& event, yw::ApplicationContext& context) {
     (void)context;
+    (void)canvas_.handleEvent(event);
     if (event.type == yw::InputEventType::FocusLost) {
         throttle_ = 0.0f;
         brake_ = 0.0f;
@@ -710,6 +828,7 @@ void PishtazApplication::onUpdate(
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
+    updateCanvasUiLayout(width, height);
     updateCamera(width, height, dt);
 
     titleAccumulator_ += dt;
@@ -718,6 +837,10 @@ void PishtazApplication::onUpdate(
         const int kmh = static_cast<int>(
             std::round(std::abs(speedMetersPerSecond_) * 3.6f));
         context.setWindowTitle("Pishtaz | " + std::to_string(kmh) + " km/h");
+        if (speedTextWidget_ != 0) {
+            (void)canvas_.setText(context.renderer(), speedTextWidget_,
+                std::to_string(kmh) + " km/h");
+        }
     }
 }
 
@@ -908,7 +1031,11 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     // Do not draw a second set of procedural wheels/springs over those baked wheels.
     // Jolt still simulates all four wheels for vehicle handling and suspension.
 
-    drawTouchControls(renderer);
+    int viewportWidth = 0;
+    int viewportHeight = 0;
+    context.getWindowSize(viewportWidth, viewportHeight);
+    canvas_.render(renderer, camera_,
+        static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
 }
 
 void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
@@ -916,6 +1043,11 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     physicsWorld_.clear();
 
     auto& renderer = context.renderer();
+    canvas_.destroy(renderer);
+    touchControlBackgroundWidgets_.fill(0);
+    touchControlIconWidgets_.fill(0);
+    touchControlHitWidgets_.fill(0);
+    speedPanelWidget_ = speedTextWidget_ = 0;
     if (cubeMesh_ != 0) renderer.destroyMesh(cubeMesh_);
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
     if (roadSurfaceMesh_ != 0) renderer.destroyMesh(roadSurfaceMesh_);
