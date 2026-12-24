@@ -325,9 +325,11 @@ void readTextureUvTransform(
     const cgltf_data& data,
     std::vector<ModelPrimitive3D>& output,
     std::string& error) {
-    if (primitive.type != cgltf_primitive_type_triangles) {
+    if (primitive.type != cgltf_primitive_type_triangles &&
+        primitive.type != cgltf_primitive_type_triangle_strip &&
+        primitive.type != cgltf_primitive_type_triangle_fan) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-            "[WorldEngine][GLB] Skipping unsupported non-triangle primitive %s (mode=%d).",
+            "[WorldEngine][GLB] Skipping point/line primitive %s (mode=%d).",
             primitiveName.c_str(), static_cast<int>(primitive.type));
         return true;
     }
@@ -484,30 +486,63 @@ void readTextureUvTransform(
         }
     }
 
+    std::vector<std::uint32_t> sourceIndices;
     if (primitive.indices != nullptr) {
         if (primitive.indices->count < 3 ||
             primitive.indices->count > std::numeric_limits<std::uint32_t>::max()) {
             error = "GLB primitive has an invalid index count.";
             return false;
         }
-        imported.mesh.indices.reserve(primitive.indices->count);
+        sourceIndices.reserve(primitive.indices->count);
         for (cgltf_size i = 0; i < primitive.indices->count; ++i) {
             const cgltf_size index = cgltf_accessor_read_index(primitive.indices, i);
             if (index >= positions->count) {
                 error = "GLB primitive contains an out-of-range index.";
                 return false;
             }
-            imported.mesh.indices.push_back(static_cast<std::uint32_t>(index));
+            sourceIndices.push_back(static_cast<std::uint32_t>(index));
         }
     } else {
-        imported.mesh.indices.reserve(positions->count);
+        sourceIndices.reserve(positions->count);
         for (cgltf_size i = 0; i < positions->count; ++i)
-            imported.mesh.indices.push_back(static_cast<std::uint32_t>(i));
+            sourceIndices.push_back(static_cast<std::uint32_t>(i));
     }
 
-    if (imported.mesh.indices.size() % 3 != 0) {
-        error = "GLB triangle primitive has a non-triangle index count.";
-        return false;
+    if (primitive.type == cgltf_primitive_type_triangles) {
+        if (sourceIndices.size() % 3U != 0U) {
+            error = "GLB triangle primitive has a non-triangle index count.";
+            return false;
+        }
+        imported.mesh.indices = std::move(sourceIndices);
+    } else if (primitive.type == cgltf_primitive_type_triangle_strip) {
+        if (sourceIndices.size() < 3U) {
+            error = "GLB triangle strip contains fewer than three indices.";
+            return false;
+        }
+        imported.mesh.indices.reserve((sourceIndices.size() - 2U) * 3U);
+        for (std::size_t i = 0; i + 2U < sourceIndices.size(); ++i) {
+            if ((i & 1U) == 0U) {
+                imported.mesh.indices.push_back(sourceIndices[i]);
+                imported.mesh.indices.push_back(sourceIndices[i + 1U]);
+            } else {
+                // Flip alternating strip triangles to retain a consistent winding.
+                imported.mesh.indices.push_back(sourceIndices[i + 1U]);
+                imported.mesh.indices.push_back(sourceIndices[i]);
+            }
+            imported.mesh.indices.push_back(sourceIndices[i + 2U]);
+        }
+    } else {
+        // Triangle fan: the first source index is shared by every triangle.
+        if (sourceIndices.size() < 3U) {
+            error = "GLB triangle fan contains fewer than three indices.";
+            return false;
+        }
+        imported.mesh.indices.reserve((sourceIndices.size() - 2U) * 3U);
+        for (std::size_t i = 1U; i + 1U < sourceIndices.size(); ++i) {
+            imported.mesh.indices.push_back(sourceIndices[0]);
+            imported.mesh.indices.push_back(sourceIndices[i]);
+            imported.mesh.indices.push_back(sourceIndices[i + 1U]);
+        }
     }
 
     if (normals == nullptr) {
