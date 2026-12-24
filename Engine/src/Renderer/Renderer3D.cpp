@@ -880,7 +880,12 @@ public:
         const auto found = materialTextures.find(key);
         if (found != materialTextures.end()) return found->second;
         SDL_GPUTexture* loaded = loadMaterialTexture(device, source, srgb, normalMap);
-        if (loaded == nullptr) return fallback;
+        if (loaded == nullptr) {
+            // Remember failed loads too: a missing asset should not trigger
+            // disk decoding and error logging on every frame.
+            materialTextures.emplace(std::move(key), fallback);
+            return fallback;
+        }
         materialTextures.emplace(std::move(key), loaded);
         return loaded;
     }
@@ -1966,8 +1971,15 @@ void Renderer3D::drawMeshRange(
         pending.firstVertex = firstVertex;
         pending.vertexCount = vertexCount;
         pending.distanceSquared = delta.lengthSquared();
-        impl_->transparentDraws.push_back(std::move(pending));
-        return;
+        try {
+            impl_->transparentDraws.push_back(std::move(pending));
+            return;
+        } catch (...) {
+            // Preserve rendering if a transparent queue allocation fails.
+            // The fallback is immediate and may not be correctly depth-sorted.
+            std::cerr << "[Renderer3D] Transparent draw queue allocation failed; "
+                         "drawing this submesh immediately.\\n";
+        }
     }
 
     SDL_GPUGraphicsPipeline* selectedPipeline = overlay
