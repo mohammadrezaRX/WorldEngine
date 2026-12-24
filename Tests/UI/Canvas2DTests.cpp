@@ -70,9 +70,11 @@ int main() {
         return fail("Concurrent touch widgets were not created.");
     event.type = InputEventType::TouchUp;
     event.touchId = 101;
+    event.touchX = 0.1f;
     if (!multiTouchCanvas.handleEvent(event) || leftClicks != 1 || rightClicks != 0)
         return fail("First concurrent touch released the wrong widget.");
     event.touchId = 202;
+    event.touchX = 0.4f;
     if (!multiTouchCanvas.handleEvent(event) || rightClicks != 1)
         return fail("Second concurrent touch did not release its own widget.");
 
