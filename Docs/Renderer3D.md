@@ -107,9 +107,16 @@ renderer.setLights(lights);
 ## Current importer and renderer boundaries
 
 This is a core real-time material renderer, not a complete offline/AAA rendering stack.
-The current importer does not decode Draco-compressed geometry, skinning, morph targets,
-additional texture-coordinate sets, or KHR_texture_transform. Those assets need to be
-exported without those features or converted before import.
+The importer supports the core glTF 2.0 geometry/material path, KHR_materials_transmission,
+KHR_materials_ior, KHR_materials_emissive_strength, KHR_materials_unlit and
+KHR_texture_transform for TEXCOORD_0. Texture transforms are applied independently to
+base-color, normal, metallic-roughness, occlusion and emissive map sampling.
+
+The current importer does not decode Draco-compressed geometry or EXT_meshopt_compression,
+and does not implement skinning, morph-target animation, or additional texture-coordinate
+sets. A texture transform that selects TEXCOORD_1 or another channel is rejected with a
+clear import error rather than silently sampling the wrong UVs. Such assets need to be
+exported with supported features or converted before import.
 
 Transmission and IOR are preserved as material metadata; screen-space refraction and
 volumetric glass are not implemented. Emissive surfaces are self-lit, but do not yet

@@ -287,13 +287,22 @@ bool Canvas2D::setEnabled(CanvasWidgetId id, bool enabled) noexcept {
     if (widget == nullptr) return false;
     widget->enabled = enabled;
     if (!enabled) {
-        if (hovered_ == id) hovered_ = 0;
-        if (pressed_ == id) {
+        const auto belongsToDisabledSubtree = [this, id](CanvasWidgetId candidate) {
+            while (candidate != 0) {
+                if (candidate == id) return true;
+                const Widget* current = findWidget(candidate);
+                if (current == nullptr) break;
+                candidate = current->parent;
+            }
+            return false;
+        };
+        if (belongsToDisabledSubtree(hovered_)) hovered_ = 0;
+        if (belongsToDisabledSubtree(pressed_)) {
             pressed_ = 0;
             activePointer_ = PointerKind::None;
             activeTouchId_ = 0;
         }
-        if (focused_ == id) focused_ = 0;
+        if (belongsToDisabledSubtree(focused_)) focused_ = 0;
     }
     return true;
 }

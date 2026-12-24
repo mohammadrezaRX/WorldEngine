@@ -115,6 +115,31 @@ int main() {
     if (!layoutCanvas.remove(row) || layoutCanvas.size() != 0)
         return fail("Removing a container did not remove its descendants.");
 
+    // Disabling a parent container cancels pointer capture and focus in its subtree.
+    Canvas2D disabledTreeCanvas;
+    const auto disabledRoot = disabledTreeCanvas.addContainer(
+        {0, 0, 80, 80}, {0, 0, 0, 0});
+    const auto disabledChild = disabledTreeCanvas.addButton(
+        {5, 5, 20, 20}, style, [] {});
+    if (!disabledTreeCanvas.setParent(disabledChild, disabledRoot))
+        return fail("Disabled-subtree setup failed.");
+    event = {};
+    event.type = InputEventType::MouseButtonDown;
+    event.leftMouseButton = true;
+    event.mouseX = 10;
+    event.mouseY = 10;
+    if (!disabledTreeCanvas.handleEvent(event) ||
+        disabledTreeCanvas.focusedWidget() != disabledChild)
+        return fail("Nested button did not capture input/focus.");
+    if (!disabledTreeCanvas.setEnabled(disabledRoot, false) ||
+        disabledTreeCanvas.focusedWidget() != 0)
+        return fail("Disabling a container did not clear descendant focus.");
+    event.type = InputEventType::MouseButtonUp;
+    if (disabledTreeCanvas.handleEvent(event))
+        return fail("Disabled container retained a descendant pointer capture.");
+    if (!disabledTreeCanvas.setEnabled(disabledRoot, true))
+        return fail("Re-enabling container failed.");
+
     // Event handlers bubble from the target to its parent, with currentTarget updated.
     Canvas2D eventCanvas;
     const auto eventContainer = eventCanvas.addContainer({0, 0, 80, 80}, {0, 0, 0, 0});
