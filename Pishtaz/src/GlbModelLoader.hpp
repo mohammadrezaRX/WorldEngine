@@ -16,6 +16,7 @@ struct ImportedGlbPrimitive final {
     std::int32_t normalImage = -1;
     std::int32_t metallicRoughnessImage = -1;
     std::int32_t occlusionImage = -1;
+    std::int32_t emissiveImage = -1;
 };
 
 struct ImportedGlbImage final {
