@@ -54,7 +54,6 @@ private:
     yw::renderer::MeshHandle planeMesh_ = 0;
     yw::renderer::MeshHandle roadSurfaceMesh_ = 0;
     yw::renderer::MeshHandle groundSurfaceMesh_ = 0;
-    yw::renderer::MeshHandle sidewalkSurfaceMesh_ = 0;
     yw::renderer::MeshHandle hudPanelMesh_ = 0;
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle suspensionSpringMesh_ = 0;
@@ -63,7 +62,6 @@ private:
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
     yw::renderer::PbrTextureSet3D roadTextures_{};
     yw::renderer::PbrTextureSet3D groundTextures_{};
-    yw::renderer::PbrTextureSet3D sidewalkTextures_{};
 
     yw::renderer::ModelHandle vehicleModel_ = 0;
     std::vector<yw::renderer::ModelHandle> parkedVehicleModels_;
