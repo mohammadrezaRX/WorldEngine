@@ -6,7 +6,7 @@ if(NOT EXISTS "${ASSET_SOURCE_DIR}")
     message(FATAL_ERROR "Required GLB model directory is missing: ${ASSET_SOURCE_DIR}")
 endif()
 
-file(GLOB_RECURSE GLB_FILES CONFIGURE_DEPENDS "${ASSET_SOURCE_DIR}/*.glb")
+file(GLOB_RECURSE GLB_FILES "${ASSET_SOURCE_DIR}/*.glb")
 if(NOT GLB_FILES)
     message(FATAL_ERROR "No GLB model files found in: ${ASSET_SOURCE_DIR}")
 endif()
