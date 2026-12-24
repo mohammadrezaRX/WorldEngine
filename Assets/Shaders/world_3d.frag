@@ -51,7 +51,8 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 
 void main() {
     vec4 baseSample = texture(baseColorMap, uv) * material.baseColor;
-    if (material.materialOptions.z > 0.5 &&\n        baseSample.a < material.materialParameters.w) discard;
+    if (material.materialOptions.z > 0.5 &&
+        baseSample.a < material.materialParameters.w) discard;
 
     vec3 albedo = max(baseSample.rgb, vec3(0.0));
     vec4 mr = texture(metallicRoughnessMap, uv);
