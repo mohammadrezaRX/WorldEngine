@@ -4,12 +4,21 @@ layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 uv;
 
+struct LocalLight {
+    vec4 positionRange;
+    vec4 colorIntensity;
+    vec4 directionType; // xyz direction, w: 1 for spot, 0 for point
+    vec4 coneCosines;   // x: inner cosine, y: outer cosine
+};
+
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 baseColor;
     vec4 cameraPosition;
     vec4 lightDirection;
     vec4 materialParameters;
     vec4 emissiveColor;
+    vec4 lightCounts;
+    LocalLight localLights[8];
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -66,6 +75,37 @@ void main() {
 
     vec3 radiance = vec3(3.2, 3.0, 2.75);
     vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
+    int localLightCount = clamp(int(material.lightCounts.x + 0.5), 0, 8);
+    for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex) {
+        LocalLight light = material.localLights[lightIndex];
+        vec3 toLight = light.positionRange.xyz - worldPosition;
+        float distanceSquared = max(dot(toLight, toLight), 1.0e-4);
+        float distanceToLight = sqrt(distanceSquared);
+        if (distanceToLight >= light.positionRange.w) continue;
+        vec3 localL = toLight / distanceToLight;
+        float rangeFade = clamp(1.0 - distanceToLight /
+            max(light.positionRange.w, 1.0e-3), 0.0, 1.0);
+        float attenuation = rangeFade * rangeFade / max(distanceSquared, 0.01);
+        if (light.directionType.w > 0.5) {
+            float coneCosine = dot(-localL, normalize(light.directionType.xyz));
+            attenuation *= smoothstep(light.coneCosines.y,
+                light.coneCosines.x, coneCosine);
+        }
+        vec3 localH = normalize(V + localL);
+        float localNdotL = max(dot(N, localL), 0.0);
+        float localNdotV = max(dot(N, V), 0.0);
+        if (localNdotL <= 0.0 || localNdotV <= 0.0) continue;
+        vec3 localF = fresnelSchlick(max(dot(localH, V), 0.0), F0);
+        float localD = distributionGGX(N, localH, roughness);
+        float localG = geometrySmith(N, V, localL, roughness);
+        vec3 localSpecular = (localD * localG * localF) /
+            max(4.0 * localNdotV * localNdotL, 0.001);
+        vec3 localKD = (vec3(1.0) - localF) * (1.0 - metallic);
+        vec3 localRadiance = max(light.colorIntensity.rgb, vec3(0.0)) *
+            max(light.colorIntensity.w, 0.0) * attenuation;
+        direct += (localKD * albedo / PI + localSpecular) *
+            localRadiance * localNdotL;
+    }
     vec3 ambient = albedo * material.materialParameters.z;
 
     vec3 color = ambient + direct + material.emissiveColor.rgb;

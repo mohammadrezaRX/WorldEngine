@@ -17,6 +17,13 @@ layout(set = 2, binding = 6) uniform sampler2D clearcoatMap;
 layout(set = 2, binding = 7) uniform sampler2D clearcoatRoughnessMap;
 layout(set = 2, binding = 8) uniform sampler2D clearcoatNormalMap;
 
+struct LocalLight {
+    vec4 positionRange;
+    vec4 colorIntensity;
+    vec4 directionType; // xyz direction, w: 1 for spot, 0 for point
+    vec4 coneCosines;   // x: inner cosine, y: outer cosine
+};
+
 layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 baseColor;
     vec4 cameraPosition;
@@ -26,6 +33,8 @@ layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 emissiveColor;
     vec4 clearcoatParameters;
     vec4 textureUv[18];
+    vec4 lightCounts;
+    LocalLight localLights[8];
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -166,6 +175,38 @@ void main() {
     vec3 kD = (vec3(1.0)-F)*(1.0-metallic);
     vec3 radiance = vec3(2.0,1.92,1.78);
     vec3 directBase = (kD * albedo / PI + specular) * radiance * NdotL;
+    int localLightCount = clamp(int(material.lightCounts.x + 0.5), 0, 8);
+    for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex) {
+        LocalLight light = material.localLights[lightIndex];
+        vec3 toLight = light.positionRange.xyz - worldPosition;
+        float distanceSquared = max(dot(toLight, toLight), 1.0e-4);
+        float distanceToLight = sqrt(distanceSquared);
+        if (distanceToLight >= light.positionRange.w) continue;
+        vec3 localL = toLight / distanceToLight;
+        float rangeFade = clamp(1.0 - distanceToLight /
+            max(light.positionRange.w, 1.0e-3), 0.0, 1.0);
+        float attenuation = rangeFade * rangeFade / max(distanceSquared, 0.01);
+        if (light.directionType.w > 0.5) {
+            float coneCosine = dot(-localL, normalize(light.directionType.xyz));
+            attenuation *= smoothstep(light.coneCosines.y,
+                light.coneCosines.x, coneCosine);
+        }
+        float localNdotL = max(dot(N, localL), 0.0);
+        float localNdotV = max(dot(N, V), 0.0);
+        if (localNdotL <= 0.0 || localNdotV <= 0.0) continue;
+        vec3 localH = normalize(V + localL);
+        vec3 localF = fresnelSchlick(max(dot(localH, V), 0.0), F0);
+        float localD = distributionGGX(N, localH, roughness);
+        float localG = geometrySchlickGGX(localNdotV, roughness) *
+            geometrySchlickGGX(localNdotL, roughness);
+        vec3 localSpecular = (localD * localG * localF) /
+            max(4.0 * localNdotV * localNdotL, 0.001);
+        vec3 localKD = (vec3(1.0) - localF) * (1.0 - metallic);
+        vec3 localRadiance = max(light.colorIntensity.rgb, vec3(0.0)) *
+            max(light.colorIntensity.w, 0.0) * attenuation;
+        directBase += (localKD * albedo / PI + localSpecular) *
+            localRadiance * localNdotL;
+    }
     vec3 viewFresnel = fresnelSchlick(NdotV, F0);
     // Approximate a restrained sky reflection until image-based lighting is available.
     vec3 ambientSpecular = viewFresnel * (0.025 + 0.13 * (1.0 - roughness));

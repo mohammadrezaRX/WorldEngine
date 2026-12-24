@@ -52,12 +52,21 @@ struct alignas(16) VertexUniforms final {
     float viewProjection[16]{};
 };
 
+struct alignas(16) GpuLocalLight final {
+    float positionRange[4]{};
+    float colorIntensity[4]{};
+    float directionType[4]{};
+    float coneCosines[4]{};
+};
+
 struct alignas(16) FragmentUniforms final {
     float baseColor[4]{};
     float cameraPosition[4]{};
     float lightDirection[4]{};
     float materialParameters[4]{};
     float emissiveColor[4]{};
+    float lightCounts[4]{};
+    GpuLocalLight localLights[MaxLocalLights3D]{};
 };
 
 struct alignas(16) PbrTextureFragmentUniforms final {
@@ -69,6 +78,8 @@ struct alignas(16) PbrTextureFragmentUniforms final {
     float emissiveColor[4]{};
     float clearcoatParameters[4]{};
     float textureUv[18][4]{};
+    float lightCounts[4]{};
+    GpuLocalLight localLights[MaxLocalLights3D]{};
 };
 
 struct alignas(16) SandGpuInstance final {
@@ -600,6 +611,7 @@ public:
     SDL_GPUTexture* swapchainTexture = nullptr;
 
     Camera3D camera{};
+    std::vector<LocalLight3D> localLights;
     std::unordered_map<MeshHandle, GpuMesh> meshes;
     MeshHandle nextMeshHandle = 1;
     std::unordered_map<ModelHandle, GpuModel> models;
@@ -2153,6 +2165,25 @@ void Renderer3D::setCamera(const Camera3D& camera) noexcept {
     }
 }
 
+void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
+    if (impl_ == nullptr) return;
+    impl_->localLights.clear();
+    impl_->localLights.reserve(std::min(lights.size(), MaxLocalLights3D));
+    for (const LocalLight3D& source : lights) {
+        if (impl_->localLights.size() >= MaxLocalLights3D) break;
+        if (!std::isfinite(source.intensity) || !std::isfinite(source.range) ||
+            source.intensity <= 0.0f || source.range <= 0.0f) continue;
+        LocalLight3D light = source;
+        light.intensity = std::max(light.intensity, 0.0f);
+        light.range = std::max(light.range, 0.001f);
+        light.innerConeCos = std::clamp(light.innerConeCos, -1.0f, 1.0f);
+        light.outerConeCos = std::clamp(light.outerConeCos, -1.0f, 1.0f);
+        if (light.innerConeCos < light.outerConeCos)
+            std::swap(light.innerConeCos, light.outerConeCos);
+        impl_->localLights.push_back(light);
+    }
+}
+
 void Renderer3D::drawSky(
     float elapsedSeconds, const Vec3& requestedSunDirection) noexcept {
     if (!isReady() || !impl_->frameActive || impl_->skyPipeline == nullptr) return;
@@ -2324,6 +2355,25 @@ void Renderer3D::drawMesh(
     fragmentUniforms.emissiveColor[1] = material.emissive.y;
     fragmentUniforms.emissiveColor[2] = material.emissive.z;
     fragmentUniforms.emissiveColor[3] = 1.0f;
+    fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLights.size());
+    for (std::size_t i = 0; i < impl_->localLights.size(); ++i) {
+        const LocalLight3D& light = impl_->localLights[i];
+        GpuLocalLight& gpu = fragmentUniforms.localLights[i];
+        gpu.positionRange[0] = light.position.x;
+        gpu.positionRange[1] = light.position.y;
+        gpu.positionRange[2] = light.position.z;
+        gpu.positionRange[3] = light.range;
+        gpu.colorIntensity[0] = light.color.x;
+        gpu.colorIntensity[1] = light.color.y;
+        gpu.colorIntensity[2] = light.color.z;
+        gpu.colorIntensity[3] = light.intensity;
+        gpu.directionType[0] = light.direction.x;
+        gpu.directionType[1] = light.direction.y;
+        gpu.directionType[2] = light.direction.z;
+        gpu.directionType[3] = light.type == LocalLightType3D::Spot ? 1.0f : 0.0f;
+        gpu.coneCosines[0] = light.innerConeCos;
+        gpu.coneCosines[1] = light.outerConeCos;
+    }
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
@@ -2454,6 +2504,25 @@ void Renderer3D::drawPbrTexturedMesh(
             std::abs(uvTransform.scale.y - 1.0f) < 1.0e-6f &&
             std::abs(uvTransform.rotation) < 1.0e-6f;
         rotationSet[3] = tangentUvCompatible ? 1.0f : 0.0f;
+    }
+    fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLights.size());
+    for (std::size_t i = 0; i < impl_->localLights.size(); ++i) {
+        const LocalLight3D& light = impl_->localLights[i];
+        GpuLocalLight& gpu = fragmentUniforms.localLights[i];
+        gpu.positionRange[0] = light.position.x;
+        gpu.positionRange[1] = light.position.y;
+        gpu.positionRange[2] = light.position.z;
+        gpu.positionRange[3] = light.range;
+        gpu.colorIntensity[0] = light.color.x;
+        gpu.colorIntensity[1] = light.color.y;
+        gpu.colorIntensity[2] = light.color.z;
+        gpu.colorIntensity[3] = light.intensity;
+        gpu.directionType[0] = light.direction.x;
+        gpu.directionType[1] = light.direction.y;
+        gpu.directionType[2] = light.direction.z;
+        gpu.directionType[3] = light.type == LocalLightType3D::Spot ? 1.0f : 0.0f;
+        gpu.coneCosines[0] = light.innerConeCos;
+        gpu.coneCosines[1] = light.outerConeCos;
     }
 
     SDL_PushGPUVertexUniformData(

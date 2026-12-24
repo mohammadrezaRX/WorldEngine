@@ -65,6 +65,21 @@ struct ModelPartInfo3D final {
     Material3D material{};
 };
 
+enum class LocalLightType3D : std::uint8_t { Point, Spot };
+
+struct LocalLight3D final {
+    Vec3 position{};
+    Vec3 direction{0.0f, -1.0f, 0.0f};
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    float intensity = 1.0f;
+    float range = 10.0f;
+    float innerConeCos = 0.90f;
+    float outerConeCos = 0.80f;
+    LocalLightType3D type = LocalLightType3D::Point;
+};
+
+inline constexpr std::size_t MaxLocalLights3D = 8;
+
 struct ModelLoadOptions3D final {
     std::uint32_t maxTextureDimension = 1024;
     bool fitToBounds = false;
@@ -122,6 +137,7 @@ public:
     void drawDustParticles() noexcept;
 
     void setCamera(const Camera3D& camera) noexcept;
+    void setLights(const std::vector<LocalLight3D>& lights) noexcept;
     void drawSky(float elapsedSeconds, const Vec3& sunDirection) noexcept;
     void beginFrame(Color clearColor = {17, 22, 31, 255}) noexcept;
     void drawMesh(MeshHandle mesh, const Transform3D& transform,
