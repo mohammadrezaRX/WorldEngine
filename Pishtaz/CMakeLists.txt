@@ -37,7 +37,8 @@ target_include_directories(${PISHTAZ_TARGET} PRIVATE
 target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
     PISHTAZ_UI_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/UI/Kenney"
     PISHTAZ_TEXTURE_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Textures"
-    PISHTAZ_MODEL_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Models")
+    PISHTAZ_MODEL_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Models"
+    PISHTAZ_MODEL_ONLY_DIAGNOSTIC=1)
 
 if(MSVC)
     target_compile_options(${PISHTAZ_TARGET} PRIVATE /W4 /permissive- /Zc:preprocessor)
