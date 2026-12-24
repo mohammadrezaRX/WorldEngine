@@ -62,7 +62,14 @@ void main() {
                    clamp(material.materialParameters.z, 0.0, 1.0));
 
     vec3 N = normalize(worldNormal);
-    vec3 T = normalize(worldTangent - N * dot(N, worldTangent));
+    if (material.materialOptions.w > 0.5 && !gl_FrontFacing) N = -N;
+    vec3 T = worldTangent - N * dot(N, worldTangent);
+    if (dot(T, T) < 1.0e-8) {
+        vec3 helperAxis = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0)
+                                           : vec3(1.0, 0.0, 0.0);
+        T = cross(helperAxis, N);
+    }
+    T = normalize(T);
     vec3 B = normalize(cross(N, T)) * sign(tangentSign);
     vec3 tangentNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
     tangentNormal.xy *= material.materialOptions.y;
