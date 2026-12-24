@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <iterator>
 #include <memory>
 #include <utility>
 
@@ -124,37 +125,74 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     return transformed.normalized();
 }
 
+[[nodiscard]] std::int32_t textureImageIndex(
+    const cgltf_texture_view& view, const cgltf_data& data) {
+    const cgltf_texture* texture = view.texture;
+    if (texture == nullptr) return -1;
+    const cgltf_image* image = texture->image != nullptr ? texture->image :
+        (texture->basisu_image != nullptr ? texture->basisu_image : texture->webp_image);
+    if (image == nullptr || image < data.images ||
+        image >= data.images + data.images_count) return -1;
+    return static_cast<std::int32_t>(image - data.images);
+}
+
 [[nodiscard]] yw::renderer::Material3D readMaterial(
     const cgltf_material* source, const cgltf_data& data,
-    std::int32_t& baseColorImage) {
+    ImportedGlbPrimitive& imported) {
     yw::renderer::Material3D material;
-    baseColorImage = -1;
-    if (source == nullptr || !source->has_pbr_metallic_roughness) return material;
+    imported.baseColorImage = -1;
+    imported.normalImage = -1;
+    imported.metallicRoughnessImage = -1;
+    imported.occlusionImage = -1;
+    if (source == nullptr) return material;
 
-    const auto& pbr = source->pbr_metallic_roughness;
-    material.baseColor = {
-        pbr.base_color_factor[0],
-        pbr.base_color_factor[1],
-        pbr.base_color_factor[2]
-    };
-    material.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
-    material.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
-    if (pbr.base_color_texture.texture != nullptr) {
-        const cgltf_texture* texture = pbr.base_color_texture.texture;
-        const cgltf_image* image = texture->image != nullptr
-            ? texture->image
-            : texture->basisu_image;
-        if (image != nullptr && image >= data.images &&
-            image < data.images + data.images_count) {
-            baseColorImage = static_cast<std::int32_t>(image - data.images);
-        }
+    if (source->has_pbr_metallic_roughness) {
+        const auto& pbr = source->pbr_metallic_roughness;
+        material.baseColor = {
+            pbr.base_color_factor[0],
+            pbr.base_color_factor[1],
+            pbr.base_color_factor[2]
+        };
+        material.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
+        material.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
+        imported.baseColorImage = textureImageIndex(pbr.base_color_texture, data);
+        imported.metallicRoughnessImage =
+            textureImageIndex(pbr.metallic_roughness_texture, data);
     }
+    imported.normalImage = textureImageIndex(source->normal_texture, data);
+    imported.occlusionImage = textureImageIndex(source->occlusion_texture, data);
     return material;
 }
 
+[[nodiscard]] bool decodeBase64(
+    const std::string& encoded, std::vector<std::uint8_t>& output) {
+    constexpr char alphabet[] =
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    output.clear();
+    std::uint32_t accumulator = 0;
+    int bitCount = 0;
+    for (const unsigned char character : encoded) {
+        if (character == '=') break;
+        if (character == ' ' || character == '\n' ||
+            character == '\r' || character == '\t') continue;
+        const char* found = std::find(std::begin(alphabet), std::end(alphabet) - 1,
+            static_cast<char>(character));
+        if (found == std::end(alphabet) - 1) return false;
+        accumulator = (accumulator << 6U) |
+            static_cast<std::uint32_t>(found - alphabet);
+        bitCount += 6;
+        if (bitCount >= 8) {
+            bitCount -= 8;
+            output.push_back(static_cast<std::uint8_t>(
+                (accumulator >> bitCount) & 0xFFU));
+        }
+    }
+    return !output.empty();
+}
+
 [[nodiscard]] bool copyEmbeddedImages(
-    const cgltf_data& data, std::vector<ImportedGlbImage>& output,
-    std::string& error) {
+    const cgltf_data& data, const std::string& modelPath,
+    std::vector<ImportedGlbImage>& output, std::string& error) {
     output.clear();
     output.resize(data.images_count);
     for (cgltf_size i = 0; i < data.images_count; ++i) {
@@ -162,28 +200,56 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         ImportedGlbImage& imported = output[i];
         if (image.mime_type != nullptr) imported.mimeType = image.mime_type;
 
-        // A GLB may legally reference an external image. Keep the image slot
-        // empty in that case so geometry still imports and can render with its
-        // material factor instead of rejecting the whole model.
-        if (image.buffer_view == nullptr) continue;
-
-        const cgltf_buffer_view& view = *image.buffer_view;
-        const void* bytes = view.data;
-        if (bytes == nullptr && view.buffer != nullptr && view.buffer->data != nullptr) {
-            const auto* base = static_cast<const std::uint8_t*>(view.buffer->data);
-            if (view.offset > view.buffer->size ||
-                view.size > view.buffer->size - view.offset) {
-                error = "Embedded GLB image references an invalid buffer range.";
+        if (image.buffer_view != nullptr) {
+            const cgltf_buffer_view& view = *image.buffer_view;
+            const void* bytes = view.data;
+            if (bytes == nullptr && view.buffer != nullptr && view.buffer->data != nullptr) {
+                const auto* base = static_cast<const std::uint8_t*>(view.buffer->data);
+                if (view.offset > view.buffer->size ||
+                    view.size > view.buffer->size - view.offset) {
+                    error = "Embedded GLB image references an invalid buffer range.";
+                    return false;
+                }
+                bytes = base + view.offset;
+            }
+            if (bytes == nullptr || view.size == 0) {
+                error = "Embedded GLB image has no readable bytes.";
                 return false;
             }
-            bytes = base + view.offset;
+            const auto* begin = static_cast<const std::uint8_t*>(bytes);
+            imported.encodedBytes.assign(begin, begin + view.size);
+            continue;
         }
-        if (bytes == nullptr || view.size == 0) {
-            error = "Embedded GLB image has no readable bytes.";
+
+        if (image.uri == nullptr || image.uri[0] == '\0') {
+            error = "GLB image has neither embedded bytes nor a URI.";
             return false;
         }
-        const auto* begin = static_cast<const std::uint8_t*>(bytes);
-        imported.encodedBytes.assign(begin, begin + view.size);
+        const std::string uri(image.uri);
+        if (uri.rfind("data:", 0) == 0) {
+            const std::size_t comma = uri.find(',');
+            if (comma == std::string::npos ||
+                uri.substr(0, comma).find(";base64") == std::string::npos ||
+                !decodeBase64(uri.substr(comma + 1), imported.encodedBytes)) {
+                error = "GLB data-URI image is not valid base64.";
+                return false;
+            }
+            continue;
+        }
+
+        const std::size_t separator = modelPath.find_last_of("/\\");
+        const std::string directory = separator == std::string::npos
+            ? std::string{} : modelPath.substr(0, separator + 1);
+        const std::string imagePath = directory + uri;
+        std::size_t imageSize = 0;
+        std::unique_ptr<void, decltype(&SDL_free)> imageData(
+            SDL_LoadFile(imagePath.c_str(), &imageSize), &SDL_free);
+        if (imageData == nullptr || imageSize == 0) {
+            error = "Could not load referenced GLB image: " + imagePath;
+            return false;
+        }
+        const auto* begin = static_cast<const std::uint8_t*>(imageData.get());
+        imported.encodedBytes.assign(begin, begin + imageSize);
     }
     return true;
 }
@@ -225,7 +291,7 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     }
 
     ImportedGlbPrimitive imported;
-    imported.material = readMaterial(primitive.material, data, imported.baseColorImage);
+    imported.material = readMaterial(primitive.material, data, imported);
     imported.mesh.vertices.resize(positions->count);
 
     for (cgltf_size i = 0; i < positions->count; ++i) {
@@ -368,7 +434,7 @@ bool loadGlbModel(
     }
 
     if (!decodeMeshoptViews(*data, error)) return false;
-    if (!copyEmbeddedImages(*data, images, error)) return false;
+    if (!copyEmbeddedImages(*data, path, images, error)) return false;
 
     bool foundSceneNode = false;
     if (data->scene != nullptr) {
