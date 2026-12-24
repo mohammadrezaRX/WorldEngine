@@ -213,8 +213,9 @@ if(ANDROID)
     )
     add_dependencies(WorldEngine WorldEngineAndroidAssets)
 else()
-    set(WORLDENGINE_SHADER_RUNTIME_DIR "${YW_SHADER_BINARY_DIR}")
-    set(WORLDENGINE_ASSET_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
+    # Use paths relative to the executable so packaged desktop builds are relocatable.
+    set(WORLDENGINE_SHADER_RUNTIME_DIR "Shaders")
+    set(WORLDENGINE_ASSET_RUNTIME_DIR "Assets")
 endif()
 
 target_compile_definitions(WorldEngine PRIVATE
@@ -550,3 +551,16 @@ set_target_properties(${YOURWORLD_TARGET} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/lib"
 )
+
+if(NOT ANDROID)
+    # Stage runtime content beside the desktop executable for portable Windows builds.
+    add_custom_command(TARGET ${YOURWORLD_TARGET} POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
+                "$<TARGET_FILE_DIR:${YOURWORLD_TARGET}>/Assets"
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                "${YW_SHADER_BINARY_DIR}"
+                "$<TARGET_FILE_DIR:${YOURWORLD_TARGET}>/Shaders"
+        VERBATIM
+    )
+endif()
