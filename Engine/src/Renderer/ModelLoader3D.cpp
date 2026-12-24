@@ -1,0 +1,308 @@
+#define CGLTF_IMPLEMENTATION
+#include <cgltf.h>
+
+#include "YourWorld/Renderer/ModelLoader3D.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <limits>
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace yw::renderer {
+namespace {
+
+Vec3 transformPoint(const float* m, const Vec3& p) noexcept {
+    return {m[0]*p.x + m[4]*p.y + m[8]*p.z + m[12],
+            m[1]*p.x + m[5]*p.y + m[9]*p.z + m[13],
+            m[2]*p.x + m[6]*p.y + m[10]*p.z + m[14]};
+}
+
+Vec3 transformNormal(const float* m, const Vec3& n) noexcept {
+    const float a=m[0], b=m[4], c=m[8], d=m[1], e=m[5], f=m[9],
+                g=m[2], h=m[6], i=m[10];
+    const float c00=e*i-f*h, c01=f*g-d*i, c02=d*h-e*g;
+    const float c10=c*h-b*i, c11=a*i-c*g, c12=b*g-a*h;
+    const float c20=b*f-c*e, c21=c*d-a*f, c22=a*e-b*d;
+    const float determinant=a*c00+b*c01+c*c02;
+    if (std::abs(determinant)<1.0e-8f) {
+        return Vec3{m[0]*n.x+m[4]*n.y+m[8]*n.z,
+                    m[1]*n.x+m[5]*n.y+m[9]*n.z,
+                    m[2]*n.x+m[6]*n.y+m[10]*n.z}.normalized();
+    }
+    const float inv=1.0f/determinant;
+    return Vec3{c00*n.x+c01*n.y+c02*n.z,
+                c10*n.x+c11*n.y+c12*n.z,
+                c20*n.x+c21*n.y+c22*n.z}.operator*(inv).normalized();
+}
+
+Vec3 readVec3(const cgltf_accessor* accessor, cgltf_size index, Vec3 fallback={}) noexcept {
+    if (!accessor) return fallback;
+    float value[3]{};
+    return cgltf_accessor_read_float(accessor,index,value,3)
+        ? Vec3{value[0],value[1],value[2]} : fallback;
+}
+
+Vec2 readVec2(const cgltf_accessor* accessor, cgltf_size index) noexcept {
+    float value[2]{};
+    if (!accessor || !cgltf_accessor_read_float(accessor,index,value,2)) return {};
+    return {value[0],value[1]};
+}
+
+std::shared_ptr<const std::vector<std::uint8_t>> decodeDataUri(const std::string& uri) {
+    const std::size_t marker=uri.find(";base64,");
+    if (uri.rfind("data:",0)!=0 || marker==std::string::npos) return {};
+    const std::string alphabet=
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::array<int,256> table{}; table.fill(-1);
+    for (std::size_t i=0;i<alphabet.size();++i)
+        table[static_cast<unsigned char>(alphabet[i])]=static_cast<int>(i);
+    auto bytes=std::make_shared<std::vector<std::uint8_t>>();
+    const std::string payload=uri.substr(marker+8);
+    bytes->reserve(payload.size()*3/4);
+    std::uint32_t buffer=0; int bits=0;
+    for (unsigned char ch:payload) {
+        if (ch=='=') break;
+        const int value=table[ch];
+        if (value<0) {
+            if (ch==' ' || ch=='\r' || ch=='\n' || ch=='\t') continue;
+            return {};
+        }
+        buffer=(buffer<<6U)|static_cast<std::uint32_t>(value); bits+=6;
+        if (bits>=8) { bits-=8; bytes->push_back(
+            static_cast<std::uint8_t>((buffer>>bits)&0xffU)); }
+    }
+    return bytes->empty()?nullptr:bytes;
+}
+
+TextureSource3D makeTextureSource(
+    const cgltf_texture_view& view, const std::filesystem::path& directory) {
+    TextureSource3D result;
+    if (!view.texture || !view.texture->image) return result;
+    const cgltf_image& image=*view.texture->image;
+    if (image.buffer_view && image.buffer_view->buffer &&
+        image.buffer_view->buffer->data) {
+        const auto* begin=static_cast<const std::uint8_t*>(
+            image.buffer_view->buffer->data)+image.buffer_view->offset;
+        result.encodedBytes=std::make_shared<const std::vector<std::uint8_t>>(
+            begin,begin+image.buffer_view->size);
+    } else if (image.uri) {
+        const std::string uri(image.uri);
+        if (uri.rfind("data:",0)==0) result.encodedBytes=decodeDataUri(uri);
+        else result.path=(directory/std::filesystem::path(uri)).lexically_normal().string();
+    }
+    return result;
+}
+
+std::uint32_t materialIndexFor(
+    const cgltf_data* data, const cgltf_material* material) noexcept {
+    if (!material) return 0;
+    for (cgltf_size i=0;i<data->materials_count;++i)
+        if (&data->materials[i]==material) return static_cast<std::uint32_t>(i);
+    return 0;
+}
+
+void appendMaterials(const cgltf_data* data,const std::filesystem::path& directory,
+                     Mesh3D& mesh) {
+    mesh.materials.reserve(std::max<cgltf_size>(1,data->materials_count));
+    for (cgltf_size i=0;i<data->materials_count;++i) {
+        const cgltf_material& src=data->materials[i];
+        Material3D dst;
+        dst.baseColor={1,1,1}; dst.roughness=1; dst.metallic=1;
+        if (src.has_pbr_metallic_roughness) {
+            const auto& p=src.pbr_metallic_roughness;
+            dst.baseColor={p.base_color_factor[0],p.base_color_factor[1],p.base_color_factor[2]};
+            dst.baseColorAlpha=p.base_color_factor[3];
+            dst.roughness=p.roughness_factor; dst.metallic=p.metallic_factor;
+            dst.baseColorTexture=makeTextureSource(p.base_color_texture,directory);
+            dst.metallicRoughnessTexture=makeTextureSource(p.metallic_roughness_texture,directory);
+        }
+        dst.normalTexture=makeTextureSource(src.normal_texture,directory);
+        if (!dst.normalTexture.empty()) dst.normalScale=src.normal_texture.scale;
+        dst.occlusionTexture=makeTextureSource(src.occlusion_texture,directory);
+        if (!dst.occlusionTexture.empty()) dst.occlusionStrength=src.occlusion_texture.scale;
+        dst.emissiveTexture=makeTextureSource(src.emissive_texture,directory);
+        dst.emissiveFactor={src.emissive_factor[0],src.emissive_factor[1],src.emissive_factor[2]};
+        if (src.has_emissive_strength) dst.emissiveStrength=src.emissive_strength.emissive_strength;
+        dst.alphaCutoff=src.alpha_cutoff; dst.doubleSided=src.double_sided; dst.unlit=src.unlit;
+        if (src.has_transmission) dst.transmission=src.transmission.transmission_factor;
+        if (src.has_ior) dst.ior=src.ior.ior;
+        if (src.alpha_mode==cgltf_alpha_mode_mask) dst.alphaMode=MaterialAlphaMode3D::Mask;
+        else if (src.alpha_mode==cgltf_alpha_mode_blend) dst.alphaMode=MaterialAlphaMode3D::Blend;
+        mesh.materials.push_back(std::move(dst));
+    }
+    if (mesh.materials.empty()) {
+        Material3D fallback; fallback.baseColor={1,1,1};
+        fallback.roughness=1; fallback.metallic=1;
+        mesh.materials.push_back(std::move(fallback));
+    }
+}
+
+bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
+                     const float* world,Mesh3D& output) {
+    if (primitive.has_draco_mesh_compression) return false;
+    if (primitive.type!=cgltf_primitive_type_triangles &&
+        primitive.type!=cgltf_primitive_type_triangle_strip &&
+        primitive.type!=cgltf_primitive_type_triangle_fan) return true;
+
+    const cgltf_accessor *positions=nullptr,*normals=nullptr,*uvs=nullptr,*tangents=nullptr;
+    for (cgltf_size i=0;i<primitive.attributes_count;++i) {
+        const auto& attr=primitive.attributes[i];
+        if (attr.index!=0) continue;
+        switch(attr.type) {
+            case cgltf_attribute_type_position: positions=attr.data; break;
+            case cgltf_attribute_type_normal: normals=attr.data; break;
+            case cgltf_attribute_type_texcoord: uvs=attr.data; break;
+            case cgltf_attribute_type_tangent: tangents=attr.data; break;
+            default: break;
+        }
+    }
+    if (!positions || positions->count<3 ||
+        output.vertices.size()>std::numeric_limits<std::uint32_t>::max()-positions->count)
+        return false;
+
+    const std::uint32_t base=static_cast<std::uint32_t>(output.vertices.size());
+    const std::size_t firstVertex=output.vertices.size();
+    output.vertices.reserve(firstVertex+positions->count);
+    for (cgltf_size i=0;i<positions->count;++i) {
+        MeshVertex3D v;
+        v.position=transformPoint(world,readVec3(positions,i));
+        v.normal=normals?transformNormal(world,readVec3(normals,i)):Vec3{};
+        v.uv=readVec2(uvs,i);
+        v.tangent={};
+        if (tangents) {
+            float t[4]{1,0,0,1};
+            if (cgltf_accessor_read_float(tangents,i,t,4)) {
+                v.tangent=Vec3{world[0]*t[0]+world[4]*t[1]+world[8]*t[2],
+                               world[1]*t[0]+world[5]*t[1]+world[9]*t[2],
+                               world[2]*t[0]+world[6]*t[1]+world[10]*t[2]}.normalized();
+                v.tangentSign=t[3];
+            }
+        }
+        output.vertices.push_back(v);
+    }
+
+    const cgltf_size count=primitive.indices?primitive.indices->count:positions->count;
+    if (count>std::numeric_limits<std::uint32_t>::max()) return false;
+    std::vector<std::uint32_t> indices; indices.reserve(count);
+    for (cgltf_size i=0;i<count;++i) {
+        const cgltf_size index=primitive.indices?cgltf_accessor_read_index(primitive.indices,i):i;
+        if (index>=positions->count) return false;
+        indices.push_back(static_cast<std::uint32_t>(index));
+    }
+
+    MeshSubmesh3D sub;
+    sub.firstIndex=static_cast<std::uint32_t>(output.indices.size());
+    sub.materialIndex=materialIndexFor(data,primitive.material);
+    auto tri=[&](std::uint32_t a,std::uint32_t b,std::uint32_t c) {
+        if (a==b || b==c || a==c) return;
+        output.indices.push_back(base+a); output.indices.push_back(base+b);
+        output.indices.push_back(base+c);
+    };
+    if (primitive.type==cgltf_primitive_type_triangles) {
+        if (indices.size()%3!=0) return false;
+        for (std::size_t i=0;i+2<indices.size();i+=3) tri(indices[i],indices[i+1],indices[i+2]);
+    } else if (primitive.type==cgltf_primitive_type_triangle_strip) {
+        for (std::size_t i=2;i<indices.size();++i)
+            if ((i&1U)==0) tri(indices[i-2],indices[i-1],indices[i]);
+            else tri(indices[i-1],indices[i-2],indices[i]);
+    } else {
+        for (std::size_t i=2;i<indices.size();++i) tri(indices[0],indices[i-1],indices[i]);
+    }
+    sub.indexCount=static_cast<std::uint32_t>(output.indices.size())-sub.firstIndex;
+    if (sub.indexCount==0) return true;
+    output.submeshes.push_back(sub);
+
+    if (!normals || !tangents) {
+        std::vector<Vec3> normalSum(positions->count);
+        std::vector<Vec3> tangentSum(positions->count),bitangentSum(positions->count);
+        for (std::size_t i=sub.firstIndex;i<output.indices.size();i+=3) {
+            const std::uint32_t ia=output.indices[i]-base;
+            const std::uint32_t ib=output.indices[i+1]-base;
+            const std::uint32_t ic=output.indices[i+2]-base;
+            const Vec3 e1=output.vertices[firstVertex+ib].position-output.vertices[firstVertex+ia].position;
+            const Vec3 e2=output.vertices[firstVertex+ic].position-output.vertices[firstVertex+ia].position;
+            const Vec3 face=cross(e1,e2);
+            normalSum[ia]+=face; normalSum[ib]+=face; normalSum[ic]+=face;
+            const Vec2 duv1=output.vertices[firstVertex+ib].uv-output.vertices[firstVertex+ia].uv;
+            const Vec2 duv2=output.vertices[firstVertex+ic].uv-output.vertices[firstVertex+ia].uv;
+            const float det=duv1.x*duv2.y-duv1.y*duv2.x;
+            if (std::abs(det)>1.0e-8f) {
+                const float inv=1.0f/det;
+                const Vec3 tangent=(e1*duv2.y-e2*duv1.y)*inv;
+                const Vec3 bitangent=(e2*duv1.x-e1*duv2.x)*inv;
+                tangentSum[ia]+=tangent; tangentSum[ib]+=tangent; tangentSum[ic]+=tangent;
+                bitangentSum[ia]+=bitangent; bitangentSum[ib]+=bitangent; bitangentSum[ic]+=bitangent;
+            }
+        }
+        for (std::size_t i=0;i<positions->count;++i) {
+            auto& v=output.vertices[firstVertex+i];
+            if (!normals) v.normal=normalSum[i].normalized();
+            if (!tangents) {
+                const Vec3 tangent=(tangentSum[i]-v.normal*dot(v.normal,tangentSum[i])).normalized();
+                v.tangent=tangent.lengthSquared()>1.0e-8f?tangent:Vec3{1,0,0};
+                v.tangentSign=dot(cross(v.normal,v.tangent),bitangentSum[i])<0?-1.0f:1.0f;
+            }
+        }
+    }
+    return true;
+}
+
+bool appendNode(const cgltf_data* data,const cgltf_node* node,Mesh3D& output) {
+    if (!node) return true;
+    float world[16]{}; cgltf_node_transform_world(node,world);
+    if (node->mesh) for (cgltf_size i=0;i<node->mesh->primitives_count;++i)
+        if (!appendPrimitive(data,node->mesh->primitives[i],world,output)) return false;
+    for (cgltf_size i=0;i<node->children_count;++i)
+        if (!appendNode(data,node->children[i],output)) return false;
+    return true;
+}
+
+} // namespace
+
+bool loadGLTF3D(const std::string& path,Mesh3D& output,std::string* errorMessage) noexcept {
+    auto fail=[&](const char* message) {
+        if (errorMessage) *errorMessage=message;
+        output={}; return false;
+    };
+    try {
+        cgltf_options options{}; cgltf_data* data=nullptr;
+        if (cgltf_parse_file(&options,path.c_str(),&data)!=cgltf_result_success || !data) {
+            if (data) cgltf_free(data);
+            return fail("Could not parse glTF/GLB file.");
+        }
+        struct Guard { cgltf_data* p; ~Guard(){ if(p) cgltf_free(p); } } guard{data};
+        if (cgltf_load_buffers(&options,data,path.c_str())!=cgltf_result_success)
+            return fail("Could not load glTF buffer data.");
+        if (cgltf_validate(data)!=cgltf_result_success)
+            return fail("glTF validation failed.");
+
+        Mesh3D loaded;
+        appendMaterials(data,std::filesystem::path(path).parent_path(),loaded);
+        const cgltf_scene* scene=data->scene;
+        if (!scene && data->scenes_count) scene=&data->scenes[0];
+        bool ok=true;
+        if (scene) {
+            for (cgltf_size i=0;i<scene->nodes_count;++i)
+                if (!appendNode(data,scene->nodes[i],loaded)) { ok=false; break; }
+        } else {
+            for (cgltf_size i=0;i<data->nodes_count;++i)
+                if (!data->nodes[i].parent && !appendNode(data,&data->nodes[i],loaded)) {
+                    ok=false; break;
+                }
+        }
+        if (!ok || !loaded.isValid())
+            return fail("The glTF scene contains unsupported or invalid geometry.");
+        output=std::move(loaded);
+        if (errorMessage) errorMessage->clear();
+        return true;
+    } catch (...) {
+        return fail("Unexpected error while loading glTF/GLB file.");
+    }
+}
+
+} // namespace yw::renderer
