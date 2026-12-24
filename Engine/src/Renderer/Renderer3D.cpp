@@ -41,6 +41,7 @@ struct alignas(16) FragmentUniforms final {
     float cameraPosition[4]{};
     float lightDirection[4]{};
     float materialParameters[4]{};
+    float emissiveColor[4]{};
 };
 
 struct alignas(16) PbrTextureFragmentUniforms final {
@@ -49,6 +50,7 @@ struct alignas(16) PbrTextureFragmentUniforms final {
     float lightDirection[4]{};
     float materialParameters[4]{};
     float textureScale[4]{};
+    float emissiveColor[4]{};
 };
 
 struct alignas(16) SandGpuInstance final {
@@ -734,7 +736,7 @@ bool Renderer3D::create(void* nativeWindow) {
         shaderRoot + "/world_texture.frag.spv");
     SDL_GPUShader* worldTextureFragmentShader = createSandShader(
         impl_->device, worldTextureFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
-        5, "PBR world texture fragment");
+        6, "PBR world texture fragment");
     if (worldTextureFragmentShader != nullptr) {
         SDL_GPUGraphicsPipelineCreateInfo worldTextureInfo = pipelineInfo;
         worldTextureInfo.vertex_shader = vertexShader;
@@ -1917,6 +1919,10 @@ void Renderer3D::drawMesh(
     fragmentUniforms.materialParameters[1] = std::clamp(material.metallic, 0.0f, 1.0f);
     fragmentUniforms.materialParameters[2] = 0.12f;
     fragmentUniforms.materialParameters[3] = 0.0f;
+    fragmentUniforms.emissiveColor[0] = material.emissive.x;
+    fragmentUniforms.emissiveColor[1] = material.emissive.y;
+    fragmentUniforms.emissiveColor[2] = material.emissive.z;
+    fragmentUniforms.emissiveColor[3] = 1.0f;
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
@@ -1950,19 +1956,21 @@ void Renderer3D::drawPbrTexturedMesh(
     SDL_GPUTexture* roughness = resolveTexture(textures.roughness);
     SDL_GPUTexture* ao = resolveTexture(textures.ambientOcclusion);
     SDL_GPUTexture* metallicRoughness = resolveTexture(textures.metallicRoughness);
+    SDL_GPUTexture* emissive = resolveTexture(textures.emissive);
 
     if ((textures.baseColor != 0 && baseColor == nullptr) ||
         (textures.normal != 0 && normal == nullptr) ||
         (textures.roughness != 0 && roughness == nullptr) ||
         (textures.ambientOcclusion != 0 && ao == nullptr) ||
-        (textures.metallicRoughness != 0 && metallicRoughness == nullptr)) return;
+        (textures.metallicRoughness != 0 && metallicRoughness == nullptr) ||
+        (textures.emissive != 0 && emissive == nullptr)) return;
 
     // The descriptor layout is fixed. Missing optional glTF maps are disabled
     // by flags in the shader; the already-loaded material texture only fills
     // the unused descriptor slot and is never sampled for that map.
     SDL_GPUTexture* descriptorTexture = baseColor != nullptr ? baseColor :
         (normal != nullptr ? normal : (roughness != nullptr ? roughness :
-        (ao != nullptr ? ao : metallicRoughness)));
+        (ao != nullptr ? ao : (metallicRoughness != nullptr ? metallicRoughness : emissive))));
     if (descriptorTexture == nullptr) return;
 
     int textureFlags = 0;
@@ -1971,6 +1979,7 @@ void Renderer3D::drawPbrTexturedMesh(
     if (roughness != nullptr) textureFlags |= 4;
     if (ao != nullptr) textureFlags |= 8;
     if (metallicRoughness != nullptr) textureFlags |= 16;
+    if (emissive != nullptr) textureFlags |= 32;
 
     SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->worldTexturePipeline);
     const Mat4 model = transform.matrix();
@@ -2000,6 +2009,10 @@ void Renderer3D::drawPbrTexturedMesh(
     fragmentUniforms.materialParameters[3] = static_cast<float>(textureFlags);
     fragmentUniforms.textureScale[0] = std::max(tilingU, 0.001f);
     fragmentUniforms.textureScale[1] = std::max(tilingV, 0.001f);
+    fragmentUniforms.emissiveColor[0] = material.emissive.x;
+    fragmentUniforms.emissiveColor[1] = material.emissive.y;
+    fragmentUniforms.emissiveColor[2] = material.emissive.z;
+    fragmentUniforms.emissiveColor[3] = 1.0f;
 
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms,
@@ -2013,16 +2026,17 @@ void Renderer3D::drawPbrTexturedMesh(
     vertexBinding.offset = 0;
     SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &vertexBinding, 1);
 
-    SDL_GPUTextureSamplerBinding textureBindings[5]{};
+    SDL_GPUTextureSamplerBinding textureBindings[6]{};
     textureBindings[0].texture = baseColor != nullptr ? baseColor : descriptorTexture;
     textureBindings[1].texture = normal != nullptr ? normal : descriptorTexture;
     textureBindings[2].texture = roughness != nullptr ? roughness : descriptorTexture;
     textureBindings[3].texture = ao != nullptr ? ao : descriptorTexture;
     textureBindings[4].texture =
         metallicRoughness != nullptr ? metallicRoughness : descriptorTexture;
+    textureBindings[5].texture = emissive != nullptr ? emissive : descriptorTexture;
     for (SDL_GPUTextureSamplerBinding& binding : textureBindings)
         binding.sampler = impl_->worldSampler;
-    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 5);
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 6);
     SDL_DrawGPUPrimitives(impl_->renderPass, meshIt->second.vertexCount, 1, 0, 0);
 }
 
