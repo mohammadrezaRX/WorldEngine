@@ -248,6 +248,7 @@ PishtazApplication::~PishtazApplication() = default;
 bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
 
+#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
     roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
@@ -259,28 +260,22 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) {
-        return false;
-    }
+        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) return false;
+#endif
 
+#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
 #else
     const std::string uiRoot = std::string(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
 #endif
-    // Rectangular automotive-style controls are easier to read and hit than oversized circles.
-    touchButtonNormalTexture_ = renderer.createUiTexture(
-        uiRoot + "button_rectangle_depth_flat.png");
-    touchButtonPressedTexture_ = renderer.createUiTexture(
-        uiRoot + "button_rectangle_depth_gloss.png");
-    if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
-        std::cerr << "[Pishtaz] Kenney touch sprites unavailable; using vector fallback.\n";
-    }
-
+    touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
+    touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
+#endif
 
     const auto normalizeVehicleGeometry = [](std::vector<ImportedGlbPrimitive>& primitives) {
         yw::Vec3 minimum{1.0e9f, 1.0e9f, 1.0e9f};
@@ -316,8 +311,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         std::vector<ImportedGlbPrimitive> imported;
         std::string error;
         if (!loadGlbModel(modelAssetPath(relativePath), imported, error)) {
-            std::cerr << "[Pishtaz] Model import skipped (" << relativePath
-                      << "): " << error << '\n';
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                "[Pishtaz][GLB FAILED] %s | %s", relativePath.c_str(), error.c_str());
             return false;
         }
         if (vehicleModel) normalizeVehicleGeometry(imported);
@@ -344,18 +339,24 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 primitive.material.metallic < 0.70f;
             destination.push_back(part);
         }
-        std::cout << "[Pishtaz] Imported " << destination.size()
-                  << " GLB primitives from " << relativePath << '\n';
+        SDL_Log("[Pishtaz][GLB OK] %s | primitives=%zu", relativePath.c_str(), destination.size());
         return !destination.empty();
     };
 
-    // The player now uses a real CC0 sedan mesh, with the race-kit mesh as
-    // a real-model fallback. The old box-built vehicle is no longer rendered.
-    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true) &&
-        !importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true)) {
-        std::cerr << "[Pishtaz] No supported player vehicle model was imported.\n";
+    // Diagnostic build deliberately has no fallback: only the requested GLB can appear.
+#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
+    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+            "[Pishtaz][FATAL] Player GLB did not load; no procedural vehicle fallback exists.");
         return false;
     }
+#else
+    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true) &&
+        !importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true)) {
+        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[Pishtaz] No supported player vehicle model imported.");
+        return false;
+    }
+#endif
 
     const std::array<std::string, 5> parkedVehiclePaths{{
         "Vehicles/GenericCC0/white-sedan.glb",
@@ -441,10 +442,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
     }
 
+#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
     if (!createPhysicsScene()) {
         physics_.shutdown();
         return false;
     }
+#else
+    SDL_Log("[Pishtaz][DIAGNOSTIC] Procedural meshes, terrain, wheels, springs, HUD and physics scene are disabled.");
+    SDL_Log("[Pishtaz][DIAGNOSTIC] Imported model parts: player=%zu, world instances=%zu",
+        vehicleModelParts_.size(), worldModelInstances_.size());
+#endif
 
     resetCar();
     int width = 0;
@@ -843,7 +850,19 @@ void PishtazApplication::drawTouchControls(
 void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
     renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
+#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
+    // Render ONLY geometry parsed from imported GLB files. No generated meshes,
+    // ground planes, wheels, suspension, HUD overlays or primitive fallbacks.
+    for (const WorldModelInstance& instance : worldModelInstances_)
+        renderer.drawMesh(instance.mesh, instance.transform, instance.material);
 
+    yw::Transform3D vehicleTransform;
+    vehicleTransform.position = carPosition_;
+    vehicleTransform.rotation = carRotation_;
+    for (const RuntimeModelPart& part : vehicleModelParts_)
+        renderer.drawMesh(part.mesh, vehicleTransform, part.material);
+    return;
+#else
     // PBR road, grass and concrete surfaces replace flat world-color planes.
     // The 3D dressing and vehicles below are imported meshes, not box-built props.
     yw::Transform3D ground;
@@ -927,6 +946,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     }
 
     drawTouchControls(renderer);
+#endif
 }
 
 void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
