@@ -48,6 +48,7 @@ struct alignas(16) GpuLocalLight final {
     float positionRange[4]{};
     float colorIntensity[4]{};
     float directionType[4]{};
+    float coneCosines[4]{};
 };
 
 struct alignas(16) FragmentUniforms final {
@@ -2076,6 +2077,8 @@ void Renderer3D::drawMeshRange(
         gpuLight.directionType[2] = light.direction.z;
         gpuLight.directionType[3] =
             light.type == LocalLightType3D::Spot ? 1.0f : 0.0f;
+        gpuLight.coneCosines[0] = light.innerConeCos;
+        gpuLight.coneCosines[1] = light.outerConeCos;
     }
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
