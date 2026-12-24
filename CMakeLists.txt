@@ -484,6 +484,7 @@ if(MSVC)
                    WorldEngineBPSNextBranchingEngineTests
                    WorldEngineBPSNextDemBridgeTests
                    WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSProbeSystemTests
                    WorldEngineBPSNextAdaptiveResolutionTests
                    WorldEngineBPSNextMergingEngineTests
                    WorldEngineBPSNextGranularContactTests
@@ -514,6 +515,7 @@ else()
                    WorldEngineBPSNextBranchingEngineTests
                    WorldEngineBPSNextDemBridgeTests
                    WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSProbeSystemTests
                    WorldEngineBPSNextAdaptiveResolutionTests
                    WorldEngineBPSNextMergingEngineTests
                    WorldEngineBPSNextGranularContactTests
