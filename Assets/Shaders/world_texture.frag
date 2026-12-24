@@ -3,6 +3,9 @@
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 uv;
+layout(location = 3) in vec2 uv1;
+layout(location = 4) in vec4 worldTangent;
+layout(location = 5) in vec4 vertexColor;
 
 layout(set = 2, binding = 0) uniform sampler2D baseColorMap;
 layout(set = 2, binding = 1) uniform sampler2D normalMap;
@@ -22,6 +25,7 @@ layout(set = 3, binding = 0, std140) uniform PbrTextureUniforms {
     vec4 textureScale;
     vec4 emissiveColor;
     vec4 clearcoatParameters;
+    vec4 textureUv[18];
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -62,6 +66,17 @@ vec3 fresnelSchlick(float c, vec3 F0) {
     return F0 + (1.0-F0) * pow(clamp(1.0-c,0.0,1.0),5.0);
 }
 
+vec2 textureCoordinates(int slot) {
+    vec4 offsetScale = material.textureUv[slot * 2];
+    vec4 rotationSet = material.textureUv[slot * 2 + 1];
+    vec2 sourceUv = rotationSet.z > 0.5 ? uv1 : uv;
+    vec2 scaledUv = sourceUv * offsetScale.zw * material.textureScale.xy;
+    return vec2(
+        rotationSet.x * scaledUv.x - rotationSet.y * scaledUv.y,
+        rotationSet.y * scaledUv.x + rotationSet.x * scaledUv.y
+    ) + offsetScale.xy;
+}
+
 void main() {
     // Flags: base color=1, normal=2, roughness=4, AO=8, metallic-roughness=16, emissive=32.
     int flags = int(material.materialParameters.w + 0.5);
@@ -75,46 +90,68 @@ void main() {
     bool hasClearcoatRoughness = (flags & 128) != 0;
     bool hasClearcoatNormal = (flags & 256) != 0;
 
-    vec2 tiledUv = uv * max(material.textureScale.xy, vec2(0.001));
-    vec3 sampledColor = hasBaseColor ? texture(baseColorMap, tiledUv).rgb : vec3(1.0);
+    vec2 baseColorUv = textureCoordinates(0);
+    vec3 sampledColor = hasBaseColor
+        ? texture(baseColorMap, baseColorUv).rgb : vec3(1.0);
     vec3 albedo = material.baseColor.rgb *
-        (hasBaseColor ? pow(max(sampledColor, vec3(0.001)), vec3(2.2)) : vec3(1.0));
+        (hasBaseColor ? pow(max(sampledColor, vec3(0.001)), vec3(2.2)) : vec3(1.0)) *
+        max(vertexColor.rgb, vec3(0.0));
 
     float roughnessSample = 1.0;
     float metallicSample = 1.0;
     if (hasMetallicRoughness) {
-        vec4 metallicRoughness = texture(metallicRoughnessMap, tiledUv);
+        vec4 metallicRoughness = texture(
+            metallicRoughnessMap, textureCoordinates(4));
         roughnessSample = metallicRoughness.g;
         metallicSample = metallicRoughness.b;
     } else if (hasRoughness) {
-        roughnessSample = texture(roughnessMap, tiledUv).r;
+        roughnessSample = texture(roughnessMap, textureCoordinates(2)).r;
     }
     float roughness = clamp(material.materialParameters.x * roughnessSample, 0.045, 1.0);
     float metallic = clamp(material.materialParameters.y * metallicSample, 0.0, 1.0);
     float aoSample = hasAmbientOcclusion
-        ? clamp(texture(ambientOcclusionMap, tiledUv).r, 0.0, 1.0) : 1.0;
+        ? clamp(texture(ambientOcclusionMap, textureCoordinates(3)).r, 0.0, 1.0) : 1.0;
     float ao = mix(1.0, aoSample, clamp(material.textureScale.w, 0.0, 1.0));
 
     vec3 geometricNormal = normalize(worldNormal);
     vec3 N = geometricNormal;
     if (hasNormal) {
-        vec3 tangentNormal = texture(normalMap, tiledUv).xyz * 2.0 - 1.0;
+        vec2 normalUv = textureCoordinates(1);
+        vec3 tangentNormal = texture(normalMap, normalUv).xyz * 2.0 - 1.0;
         tangentNormal.xy *= clamp(material.textureScale.z, 0.0, 2.0);
         tangentNormal = normalize(tangentNormal);
-        N = normalize(cotangentFrame(geometricNormal, worldPosition, tiledUv) * tangentNormal);
+        if (abs(worldTangent.w) > 0.5) {
+            vec3 T = normalize(worldTangent.xyz -
+                geometricNormal * dot(geometricNormal, worldTangent.xyz));
+            vec3 B = normalize(cross(geometricNormal, T)) * sign(worldTangent.w);
+            N = normalize(mat3(T, B, geometricNormal) * tangentNormal);
+        } else {
+            N = normalize(cotangentFrame(
+                geometricNormal, worldPosition, normalUv) * tangentNormal);
+        }
     }
 
     float clearcoat = clamp(material.clearcoatParameters.x *
-        (hasClearcoat ? texture(clearcoatMap, tiledUv).r : 1.0), 0.0, 1.0);
+        (hasClearcoat ? texture(clearcoatMap, textureCoordinates(6)).r : 1.0), 0.0, 1.0);
+    // KHR_materials_clearcoat specifies the G channel for clearcoat roughness.
     float clearcoatRoughnessSample = hasClearcoatRoughness
-        ? texture(clearcoatRoughnessMap, tiledUv).r : 1.0;
+        ? texture(clearcoatRoughnessMap, textureCoordinates(7)).g : 1.0;
     float clearcoatRoughness = clamp(
         material.clearcoatParameters.y * clearcoatRoughnessSample, 0.045, 1.0);
     vec3 Nc = geometricNormal;
     if (hasClearcoatNormal) {
-        vec3 coatNormal = texture(clearcoatNormalMap, tiledUv).xyz * 2.0 - 1.0;
+        vec2 clearcoatNormalUv = textureCoordinates(8);
+        vec3 coatNormal = texture(clearcoatNormalMap, clearcoatNormalUv).xyz * 2.0 - 1.0;
         coatNormal.xy *= clamp(material.clearcoatParameters.z, 0.0, 2.0);
-        Nc = normalize(cotangentFrame(geometricNormal, worldPosition, tiledUv) * normalize(coatNormal));
+        if (abs(worldTangent.w) > 0.5) {
+            vec3 T = normalize(worldTangent.xyz -
+                geometricNormal * dot(geometricNormal, worldTangent.xyz));
+            vec3 B = normalize(cross(geometricNormal, T)) * sign(worldTangent.w);
+            Nc = normalize(mat3(T, B, geometricNormal) * normalize(coatNormal));
+        } else {
+            Nc = normalize(cotangentFrame(
+                geometricNormal, worldPosition, clearcoatNormalUv) * normalize(coatNormal));
+        }
     }
     vec3 V = normalize(material.cameraPosition.xyz-worldPosition);
     vec3 L = normalize(-material.lightDirection.xyz);
@@ -151,12 +188,12 @@ void main() {
     }
 
     vec3 emissiveSample = hasEmissive
-        ? pow(max(texture(emissiveMap, tiledUv).rgb, vec3(0.0)), vec3(2.2))
+        ? pow(max(texture(emissiveMap, textureCoordinates(5)).rgb, vec3(0.0)), vec3(2.2))
         : vec3(1.0);
     vec3 emissive = material.emissiveColor.rgb * emissiveSample;
     vec3 color = ambient + directBase * (1.0 - clearcoat * 0.04) +
         clearcoatSpecular + emissive;
     color = color/(color+vec3(1.0));
     color = pow(max(color,vec3(0.0)),vec3(1.0/2.2));
-    outColor = vec4(color,material.baseColor.a);
+    outColor = vec4(color, material.baseColor.a * clamp(vertexColor.a, 0.0, 1.0));
 }
