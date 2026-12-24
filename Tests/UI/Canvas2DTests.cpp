@@ -276,6 +276,21 @@ int main() {
     if (!canvas.remove(button) || canvas.remove(button) || canvas.size() != 0)
         return fail("Canvas widget removal/lifecycle test failed.");
 
-    std::cout << "Canvas2D layout, nested routing, keyboard focus, pointer capture and lifecycle tests passed.\n";
+    // Renderer resource APIs must remain safe and idempotent before device creation.
+    renderer::Renderer3D resourceRenderer;
+    const std::uint8_t rgbaPixel[4]{255, 255, 255, 255};
+    if (resourceRenderer.isReady() ||
+        resourceRenderer.createUiTextureFromRGBA(rgbaPixel, 1, 1, 4) != 0)
+        return fail("Renderer accepted a GPU texture upload without a device.");
+    resourceRenderer.destroyUiTexture(0);
+    resourceRenderer.destroyWorldTexture(0);
+    resourceRenderer.destroyMesh(0);
+    resourceRenderer.destroyModel(0);
+    resourceRenderer.destroy();
+    resourceRenderer.destroy();
+    if (resourceRenderer.isReady())
+        return fail("Renderer destroy was not idempotent.");
+
+    std::cout << "Canvas2D layout, nested routing, multi-pointer input, keyboard focus, resource lifecycle and tests passed.\n";
     return 0;
 }
