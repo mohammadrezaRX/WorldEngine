@@ -1873,7 +1873,9 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.emissive[3] = std::max(0.0f, material.emissiveStrength);
     fragmentUniforms.materialOptions[0] = material.unlit ? 1.0f : 0.0f;
     fragmentUniforms.materialOptions[1] = std::clamp(material.normalScale, 0.0f, 4.0f);
-    fragmentUniforms.materialOptions[2] =\n        material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f : 0.0f;\n    fragmentUniforms.materialOptions[3] = std::clamp(material.transmission, 0.0f, 1.0f);
+    fragmentUniforms.materialOptions[2] =
+        material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f : 0.0f;
+    fragmentUniforms.materialOptions[3] = std::clamp(material.transmission, 0.0f, 1.0f);
     SDL_PushGPUVertexUniformData(
         impl_->commandBuffer, 0, &vertexUniforms, static_cast<Uint32>(sizeof(vertexUniforms)));
     SDL_PushGPUFragmentUniformData(
