@@ -21,10 +21,11 @@ struct TextureSource3D final {
 };
 
 struct Material3D final {
+    // Preserve the original aggregate-initialization order for source compatibility.
     Vec3 baseColor{0.72f, 0.74f, 0.78f};
-    float baseColorAlpha = 1.0f;
     float roughness = 0.72f;
     float metallic = 0.0f;
+    float baseColorAlpha = 1.0f;
 
     Vec3 emissiveFactor{};
     float emissiveStrength = 1.0f;
