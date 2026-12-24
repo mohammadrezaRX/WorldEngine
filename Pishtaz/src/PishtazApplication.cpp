@@ -517,6 +517,8 @@ void PishtazApplication::resetCar() noexcept {
     brake_ = 0.0f;
     physicsAccumulator_ = 0.0f;
     handbrake_ = false;
+    handbrakeKeyPressed_ = false;
+    handbrakeTouchPressed_ = false;
 
     if (carBodyId_ != 0 && physics_.isInitialized()) {
         (void)physics_.setPositionAndRotation(carBodyId_, carPosition_, {}, true);
@@ -539,6 +541,7 @@ void PishtazApplication::onEvent(
         brake_ = 0.0f;
         steering_ = 0.0f;
         handbrake_ = false;
+        handbrakeKeyPressed_ = false;
         activeTouches_.clear();
         leftTouchPressed_ = rightTouchPressed_ = false;
         gasTouchPressed_ = brakeTouchPressed_ = handbrakeTouchPressed_ = false;
@@ -588,7 +591,8 @@ void PishtazApplication::onEvent(
         steering_ = pressed ? 1.0f : (steering_ > 0.0f ? 0.0f : steering_);
         break;
     case yw::KeyCode::Space:
-        handbrake_ = pressed;
+        handbrakeKeyPressed_ = pressed;
+        handbrake_ = handbrakeKeyPressed_ || handbrakeTouchPressed_;
         break;
     case yw::KeyCode::R:
         if (pressed && !event.repeat) resetCar();
@@ -632,7 +636,7 @@ void PishtazApplication::updateTouchControls() noexcept {
     steering_ = static_cast<float>(right - left);
     throttle_ = gasTouchPressed_ ? 1.0f : 0.0f;
     brake_ = brakeTouchPressed_ ? 1.0f : 0.0f;
-    handbrake_ = handbrakeTouchPressed_;
+    handbrake_ = handbrakeKeyPressed_ || handbrakeTouchPressed_;
 }
 
 void PishtazApplication::updateVehiclePhysics(float deltaTime) noexcept {
@@ -790,7 +794,8 @@ void PishtazApplication::drawTouchButton(
         icon.scale = {buttonWidth * 0.48f, buttonHeight * 0.48f, 0.035f};
         renderer.drawTexturedMeshOverlay(
             hudPanelMesh_, icon, iconTexture, {0.96f, 0.98f, 1.0f}, 0.98f);
-    } else if (pedalControl) {
+    }
+    if (pedalControl) {
         // Original vector-style pedal: angled metal plate with anti-slip ribs.
         yw::Transform3D pedal;
         pedal.position = center - forward * 0.075f;
@@ -835,9 +840,9 @@ void PishtazApplication::drawTouchControls(
     drawTouchButton(renderer, 0.50f, 0.84f, 0.042f, 0.086f,
         0, false, true, handbrakeTouchPressed_);
     drawTouchButton(renderer, 0.71f, 0.84f, 0.045f, 0.092f,
-        0, true, false, brakeTouchPressed_);
+        touchBrakeTexture_, true, false, brakeTouchPressed_);
     drawTouchButton(renderer, 0.89f, 0.84f, 0.045f, 0.092f,
-        0, true, false, gasTouchPressed_);
+        touchGasTexture_, true, false, gasTouchPressed_);
 #else
     (void)renderer;
 #endif
