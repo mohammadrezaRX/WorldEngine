@@ -225,8 +225,10 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
         primitive.type == cgltf_primitive_type_triangles
             ? static_cast<std::uint64_t>(count)
             : (count > 2 ? static_cast<std::uint64_t>(count - 2) * 3ULL : 0ULL);
-    if (maximumNewIndices >
-        std::numeric_limits<std::uint32_t>::max() - output.indices.size()) {
+    const std::uint64_t currentIndexCount =
+        static_cast<std::uint64_t>(output.indices.size());
+    if (currentIndexCount + maximumNewIndices >
+        std::numeric_limits<std::uint32_t>::max()) {
         return false;
     }
     std::vector<std::uint32_t> indices; indices.reserve(count);
