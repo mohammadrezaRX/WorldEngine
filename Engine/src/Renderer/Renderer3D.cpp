@@ -335,7 +335,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         if (encodedData != nullptr) SDL_free(encodedData);
         std::cerr << "[Renderer3D] Could not read texture " << path
-                  << ": " << SDL_GetError() << '\\n';
+                  << ": " << SDL_GetError() << '\n';
         return nullptr;
     }
 
