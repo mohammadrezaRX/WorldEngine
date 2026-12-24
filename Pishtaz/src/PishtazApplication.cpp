@@ -206,31 +206,6 @@ yw::renderer::Mesh3D makeHudPanelMesh() {
     return mesh;
 }
 
-yw::renderer::Mesh3D makeArrowMesh() {
-    using yw::renderer::Mesh3D;
-    using yw::renderer::MeshVertex3D;
-    Mesh3D mesh;
-    const std::array<yw::Vec3, 7> points{{
-        {0.0f, 0.50f, 0.0f},
-        {-0.42f, 0.12f, 0.0f},
-        {-0.20f, 0.12f, 0.0f},
-        {-0.20f, -0.48f, 0.0f},
-        {0.20f, -0.48f, 0.0f},
-        {0.20f, 0.12f, 0.0f},
-        {0.42f, 0.12f, 0.0f}
-    }};
-    for (const yw::Vec3& point : points) {
-        mesh.vertices.push_back({point, {0.0f, 0.0f, -1.0f}, {point.x + 0.5f, point.y + 0.5f}});
-    }
-    mesh.indices = {
-        0, 1, 2,
-        0, 2, 5,
-        0, 5, 6,
-        2, 3, 4,
-        2, 4, 5
-    };
-    return mesh;
-}
 } // namespace
 
 PishtazApplication::~PishtazApplication() = default;
@@ -245,10 +220,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
-    arrowMesh_ = renderer.createMesh(makeArrowMesh());
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) return false;
+        wheelMesh_ == 0 || suspensionSpringMesh_ == 0) return false;
 
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
@@ -899,7 +873,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
-    if (arrowMesh_ != 0) renderer.destroyMesh(arrowMesh_);
     if (touchButtonNormalTexture_ != 0) renderer.destroyUiTexture(touchButtonNormalTexture_);
     if (touchButtonPressedTexture_ != 0) renderer.destroyUiTexture(touchButtonPressedTexture_);
     if (touchSteerLeftTexture_ != 0) renderer.destroyUiTexture(touchSteerLeftTexture_);
@@ -928,7 +901,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
         hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
-        arrowMesh_ = 0;
     carBodyId_ = 0;
 }
 
