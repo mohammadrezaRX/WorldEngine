@@ -852,7 +852,6 @@ void PishtazApplication::drawTouchButton(
     float centerX, float centerY,
     float radiusX, float radiusY,
     float arrowRotation,
-    const yw::Vec3& color,
     bool pressed) const noexcept {
     const yw::Vec3 forward = (camera_.target - camera_.position).normalized();
     const yw::Vec3 worldUp{0.0f, 1.0f, 0.0f};
@@ -875,7 +874,6 @@ void PishtazApplication::drawTouchButton(
     button.position = center;
     button.rotation = {cameraPitch, cameraYaw, 0.0f};
     button.scale = {buttonWidth, buttonHeight, 0.12f};
-    const yw::Vec3 inactiveColor = color * 0.68f;
     const auto sprite = pressed ? touchButtonPressedTexture_ : touchButtonNormalTexture_;
     renderer.drawTexturedMeshOverlay(hudPanelMesh_, button, sprite,
         pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.86f, 0.91f, 1.0f});
@@ -913,13 +911,13 @@ void PishtazApplication::drawTouchControls(
 #if defined(__ANDROID__)
     // All hit areas and visuals share normalized coordinates, independent of DPI/resolution.
     drawTouchButton(renderer, 0.095f, 0.84f, 0.030f, 0.082f,
-        kPi * 0.5f, {0.12f, 0.35f, 0.66f}, leftTouchPressed_);
+        kPi * 0.5f, leftTouchPressed_);
     drawTouchButton(renderer, 0.235f, 0.84f, 0.030f, 0.082f,
-        -kPi * 0.5f, {0.12f, 0.35f, 0.66f}, rightTouchPressed_);
+        -kPi * 0.5f, rightTouchPressed_);
     drawTouchButton(renderer, 0.765f, 0.84f, 0.030f, 0.082f,
-        99.0f, {0.72f, 0.22f, 0.10f}, brakeTouchPressed_);
+        99.0f, brakeTouchPressed_);
     drawTouchButton(renderer, 0.905f, 0.84f, 0.030f, 0.082f,
-        99.0f, {0.12f, 0.55f, 0.26f}, gasTouchPressed_);
+        99.0f, gasTouchPressed_);
 #else
     (void)renderer;
 #endif
