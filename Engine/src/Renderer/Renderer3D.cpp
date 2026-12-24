@@ -1132,6 +1132,34 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     }
     if (expanded.empty()) return 0;
 
+    // Generate tangent frames for application-created meshes that do not
+    // provide them. glTF imports already supply or generate tangent frames.
+    for (std::size_t i = 0; i + 2 < expanded.size(); i += 3) {
+        MeshVertex3D& a = expanded[i];
+        MeshVertex3D& b = expanded[i + 1];
+        MeshVertex3D& c = expanded[i + 2];
+        const Vec3 edge1 = b.position - a.position;
+        const Vec3 edge2 = c.position - a.position;
+        const Vec2 delta1 = b.uv - a.uv;
+        const Vec2 delta2 = c.uv - a.uv;
+        const float determinant = delta1.x * delta2.y - delta1.y * delta2.x;
+        if (std::abs(determinant) < 1.0e-8f) continue;
+        const float inverse = 1.0f / determinant;
+        const Vec3 tangent = (edge1 * delta2.y - edge2 * delta1.y) * inverse;
+        const Vec3 bitangent = (edge2 * delta1.x - edge1 * delta2.x) * inverse;
+        MeshVertex3D* vertices[] = {&a, &b, &c};
+        for (MeshVertex3D* vertex : vertices) {
+            if (vertex->tangent.lengthSquared() > 1.0e-8f) continue;
+            const Vec3 normal = vertex->normal.normalized();
+            Vec3 orthogonal = tangent - normal * dot(normal, tangent);
+            orthogonal = orthogonal.normalized();
+            if (orthogonal.lengthSquared() <= 1.0e-8f) continue;
+            vertex->tangent = orthogonal;
+            vertex->tangentSign =
+                dot(cross(normal, orthogonal), bitangent) < 0.0f ? -1.0f : 1.0f;
+        }
+    }
+
     // Upload model textures while the asset is created, not during the first
     // draw call. This keeps first-frame material binding from recording nested
     // GPU copy submissions in the middle of the scene render pass.
