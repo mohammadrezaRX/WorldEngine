@@ -1,0 +1,87 @@
+name: Your World Windows x64
+
+on:
+  push:
+    branches: [YourWorld]
+    paths:
+      - "CMakeLists.txt"
+      - "CMakePresets.json"
+      - "Engine/**"
+      - "Game/**"
+      - "Assets/**"
+      - "External/**"
+      - ".gitmodules"
+      - ".github/workflows/your-world-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source and LFS assets
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          lfs: true
+
+      - name: Initialize Jolt Physics
+        shell: pwsh
+        run: git submodule update --init --depth=1 External/JoltPhysics
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Vulkan SDK
+        shell: pwsh
+        run: |
+          choco install vulkan-sdk --version=1.4.363 --yes --no-progress
+          $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Vulkan SDK installation was not found.' }
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure Release build
+        run: cmake --preset windows-ci
+
+      - name: Build Your World
+        run: cmake --build --preset windows-ci --target YourWorldGame --parallel 2
+
+      - name: Assemble portable package
+        shell: pwsh
+        run: |
+          $source = Join-Path $PWD 'build/ci/bin/Release'
+          $package = Join-Path $PWD 'dist/YourWorld-Windows-x64'
+          if (-not (Test-Path (Join-Path $source 'YourWorldGame.exe'))) {
+            throw "YourWorldGame.exe was not produced at $source"
+          }
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item (Join-Path $source 'YourWorldGame.exe') $package
+          Copy-Item (Join-Path $source 'Assets') $package -Recurse
+          Copy-Item (Join-Path $source 'Shaders') $package -Recurse
+          @'
+          @echo off
+          cd /d "%~dp0"
+          start "" "YourWorldGame.exe"
+          '@ | Set-Content (Join-Path $package 'Run-Your-World.bat') -Encoding ASCII
+          @'
+          Your World - Windows x64
+          ========================
+          Run: Run-Your-World.bat
+
+          Requires a Vulkan-capable GPU and a current graphics driver.
+          Keep the Assets and Shaders folders beside YourWorldGame.exe.
+          '@ | Set-Content (Join-Path $package 'README.txt') -Encoding UTF8
+
+      - name: Upload Windows x64 package
+        uses: actions/upload-artifact@v4
+        with:
+          name: your-world-windows-x64
+          path: dist/YourWorld-Windows-x64/
+          if-no-files-found: error
+          retention-days: 14
