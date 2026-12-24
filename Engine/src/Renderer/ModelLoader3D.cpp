@@ -1,6 +1,7 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
 #include <SDL3/SDL.h>
+#include <meshoptimizer.h>
 
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 
@@ -47,6 +48,75 @@ void releaseSDLFile(
     const cgltf_file_options*,
     void* data) {
     SDL_free(data);
+}
+
+[[nodiscard]] bool decodeMeshoptViews(cgltf_data& data, std::string& error) {
+    for (cgltf_size i = 0; i < data.buffer_views_count; ++i) {
+        cgltf_buffer_view& view = data.buffer_views[i];
+        if (!view.has_meshopt_compression) continue;
+
+        const cgltf_meshopt_compression& source = view.meshopt_compression;
+        if (source.buffer == nullptr || source.buffer->data == nullptr ||
+            source.stride == 0 || source.count == 0 ||
+            source.count > std::numeric_limits<std::size_t>::max() / source.stride ||
+            source.offset > source.buffer->size ||
+            source.size > source.buffer->size - source.offset) {
+            error = "Invalid EXT_meshopt_compression buffer range.";
+            return false;
+        }
+
+        const std::size_t outputSize = source.count * source.stride;
+        void* decoded = data.memory.alloc_func(data.memory.user_data, outputSize);
+        if (decoded == nullptr) {
+            error = "Could not allocate a decompressed meshopt buffer.";
+            return false;
+        }
+        const auto* compressed =
+            static_cast<const unsigned char*>(source.buffer->data) + source.offset;
+        int result = -1;
+        switch (source.mode) {
+        case cgltf_meshopt_compression_mode_attributes:
+            result = meshopt_decodeVertexBuffer(
+                decoded, source.count, source.stride, compressed, source.size);
+            break;
+        case cgltf_meshopt_compression_mode_triangles:
+            result = meshopt_decodeIndexBuffer(
+                decoded, source.count, source.stride, compressed, source.size);
+            break;
+        case cgltf_meshopt_compression_mode_indices:
+            result = meshopt_decodeIndexSequence(
+                decoded, source.count, source.stride, compressed, source.size);
+            break;
+        default:
+            break;
+        }
+        if (result != 0) {
+            data.memory.free_func(data.memory.user_data, decoded);
+            error = "Could not decode an EXT_meshopt_compression buffer.";
+            return false;
+        }
+
+        switch (source.filter) {
+        case cgltf_meshopt_compression_filter_none:
+            break;
+        case cgltf_meshopt_compression_filter_octahedral:
+            meshopt_decodeFilterOct(decoded, source.count, source.stride);
+            break;
+        case cgltf_meshopt_compression_filter_quaternion:
+            meshopt_decodeFilterQuat(decoded, source.count, source.stride);
+            break;
+        case cgltf_meshopt_compression_filter_exponential:
+            meshopt_decodeFilterExp(decoded, source.count, source.stride);
+            break;
+        default:
+            data.memory.free_func(data.memory.user_data, decoded);
+            error = "Unsupported EXT_meshopt_compression filter.";
+            return false;
+        }
+        // cgltf_free owns buffer_view.data; use cgltf's allocator.
+        view.data = decoded;
+    }
+    return true;
 }
 
 Vec3 transformPoint(const float* m, const Vec3& p) noexcept {
@@ -141,8 +211,13 @@ std::shared_ptr<const std::vector<std::uint8_t>> decodeDataUri(const std::string
 TextureSource3D makeTextureSource(
     const cgltf_texture_view& view, const std::filesystem::path& directory) {
     TextureSource3D result;
-    if (!view.texture || !view.texture->image) return result;
-    const cgltf_image& image=*view.texture->image;
+    if (!view.texture) return result;
+    // Prefer the standard glTF fallback; use EXT_texture_webp only when no
+    // baseline image is supplied. BasisU/KTX2 remains an explicit unsupported format.
+    const cgltf_image* imageSource = view.texture->image != nullptr
+        ? view.texture->image : view.texture->webp_image;
+    if (imageSource == nullptr) return result;
+    const cgltf_image& image = *imageSource;
     if (image.buffer_view && image.buffer_view->buffer &&
         image.buffer_view->buffer->data) {
         const auto* begin=static_cast<const std::uint8_t*>(
@@ -194,16 +269,12 @@ TextureSource3D makeTextureSource(
 [[nodiscard]] bool supportsTextureView(const cgltf_texture_view& view) noexcept {
     const cgltf_int texcoord = view.has_transform && view.transform.has_texcoord
         ? view.transform.texcoord : view.texcoord;
-    // BasisU/WebP-only textures are not decoded by the current raster-image path.
-    return texcoord == 0 && (view.texture == nullptr || view.texture->image != nullptr);
+    const bool hasSupportedImage = view.texture == nullptr ||
+        view.texture->image != nullptr || view.texture->webp_image != nullptr;
+    return texcoord == 0 && hasSupportedImage;
 }
 
 [[nodiscard]] const char* unsupportedGLTFFeature(const cgltf_data* data) noexcept {
-    for (cgltf_size i = 0; i < data->buffer_views_count; ++i) {
-        if (data->buffer_views[i].has_meshopt_compression) {
-            return "EXT_meshopt_compression is not supported by the current glTF importer.";
-        }
-    }
     for (cgltf_size meshIndex = 0; meshIndex < data->meshes_count; ++meshIndex) {
         const cgltf_mesh& mesh = data->meshes[meshIndex];
         for (cgltf_size primitiveIndex = 0; primitiveIndex < mesh.primitives_count; ++primitiveIndex) {
@@ -250,7 +321,9 @@ TextureSource3D makeTextureSource(
              std::strcmp(extension, "KHR_materials_transmission") == 0 ||
              std::strcmp(extension, "KHR_materials_ior") == 0 ||
              std::strcmp(extension, "KHR_materials_emissive_strength") == 0 ||
-             std::strcmp(extension, "KHR_materials_unlit") == 0);
+             std::strcmp(extension, "KHR_materials_unlit") == 0 ||
+             std::strcmp(extension, "EXT_meshopt_compression") == 0 ||
+             std::strcmp(extension, "EXT_texture_webp") == 0);
     };
     for (cgltf_size i = 0; i < data->extensions_required_count; ++i) {
         if (!isSupportedRequiredExtension(data->extensions_required[i])) {
@@ -531,6 +604,8 @@ bool loadGLTF3D(const std::string& path,Mesh3D& output,std::string* errorMessage
         if (const char* unsupported = unsupportedGLTFFeature(data)) return fail(unsupported);
         if (cgltf_load_buffers(&options,data,path.c_str())!=cgltf_result_success)
             return fail("Could not load glTF buffer data.");
+        std::string meshoptError;
+        if (!decodeMeshoptViews(*data, meshoptError)) return fail(meshoptError.c_str());
         if (cgltf_validate(data)!=cgltf_result_success)
             return fail("glTF validation failed.");
 
