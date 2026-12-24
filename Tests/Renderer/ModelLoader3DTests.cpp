@@ -73,6 +73,7 @@ int main() {
     const std::string json =
         std::string("{")
         + "\"asset\":{\"version\":\"2.0\"},"
+        + "\"extensionsUsed\":[\"KHR_materials_transmission\",\"KHR_materials_ior\"],"
         + "\"buffers\":[{\"byteLength\":86,\"uri\":\"data:application/octet-stream;base64,"
         + base64Encode(binary) + "\"}],"
         + "\"bufferViews\":["
@@ -94,7 +95,9 @@ int main() {
         + "\"materials\":[{\"pbrMetallicRoughness\":{"
         + "\"baseColorFactor\":[0.8,0.2,0.1,0.65],"
         + "\"metallicFactor\":0.25,\"roughnessFactor\":0.5},"
-        + "\"emissiveFactor\":[0.1,0.2,0.3],\"alphaMode\":\"BLEND\","
+        + "\"emissiveFactor\":[0.1,0.2,0.3],\"alphaMode\":\"OPAQUE\","
+        + "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":0.8},"
+        + "\"KHR_materials_ior\":{\"ior\":1.33}},"
         + "\"doubleSided\":true}],"
         + "\"meshes\":[{\"primitives\":[{\"attributes\":{"
         + "\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},"
@@ -137,7 +140,9 @@ int main() {
         !near(material.baseColorAlpha, 0.65f) ||
         !near(material.metallic, 0.25f) ||
         !near(material.roughness, 0.5f) ||
-        !near(material.emissiveFactor.z, 0.3f)) {
+        !near(material.emissiveFactor.z, 0.3f) ||
+        !near(material.transmission, 0.8f) ||
+        !near(material.ior, 1.33f)) {
         std::cerr << "glTF material properties were not imported correctly.\n";
         return 1;
     }
