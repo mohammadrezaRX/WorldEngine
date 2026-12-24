@@ -39,7 +39,6 @@ constexpr Vec3 sceneSunDirection{0.12f, 0.22f, -0.968f};
 
 } // namespace
 
-class YourWorldApplication::Impl final {} // namespace
 
 class YourWorldApplication::Impl final {
 public:
