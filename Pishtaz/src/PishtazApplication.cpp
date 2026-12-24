@@ -787,14 +787,6 @@ void PishtazApplication::drawTouchButton(
         pressed ? yw::Vec3{1.0f, 1.0f, 1.0f} : yw::Vec3{0.88f, 0.93f, 1.0f},
         pressed ? 0.84f : 0.58f);
 
-    if (iconTexture != 0) {
-        yw::Transform3D icon;
-        icon.position = center - forward * 0.075f;
-        icon.rotation = {cameraPitch, cameraYaw, 0.0f};
-        icon.scale = {buttonWidth * 0.48f, buttonHeight * 0.48f, 0.035f};
-        renderer.drawTexturedMeshOverlay(
-            hudPanelMesh_, icon, iconTexture, {0.96f, 0.98f, 1.0f}, 0.98f);
-    }
     if (pedalControl) {
         // Original vector-style pedal: angled metal plate with anti-slip ribs.
         yw::Transform3D pedal;
@@ -826,6 +818,15 @@ void PishtazApplication::drawTouchButton(
         grip.scale = {buttonWidth * 0.25f, buttonHeight * 0.12f, 0.06f};
         renderer.drawMeshOverlay(
             cubeMesh_, grip, material({0.16f, 0.18f, 0.21f}, 0.34f, 0.18f));
+    }
+    if (iconTexture != 0) {
+        // Kenney directional glyphs sit above the pedal/lever geometry.
+        yw::Transform3D icon;
+        icon.position = center - forward * 0.12f;
+        icon.rotation = {cameraPitch, cameraYaw, 0.0f};
+        icon.scale = {buttonWidth * 0.48f, buttonHeight * 0.48f, 0.025f};
+        renderer.drawTexturedMeshOverlay(
+            hudPanelMesh_, icon, iconTexture, {0.96f, 0.98f, 1.0f}, 0.98f);
     }
 }
 
