@@ -890,7 +890,7 @@ public:
         return true;
     }
 
-    void updateSandDustRenderData() {    void updateSandDustRenderData() {
+    void updateSandDustRenderData() {
         // BPSNext has no fake dust inventory. Keep the existing renderer path
         // explicitly empty until a mass-conserving dust transfer model exists.
         dustRenderInstances.clear();
