@@ -60,42 +60,25 @@ jobs:
           if (-not (Test-Path (Join-Path $source 'YourWorldGame.exe'))) {
             throw "YourWorldGame.exe was not produced at $source"
           }
+          foreach ($requiredSource in @('Assets', 'Shaders')) {
+            if (-not (Test-Path (Join-Path $source $requiredSource))) {
+              throw "Build output is missing required runtime folder: $requiredSource"
+            }
+          }
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item (Join-Path $source 'YourWorldGame.exe') $package
           Copy-Item (Join-Path $source 'Assets') $package -Recurse
           Copy-Item (Join-Path $source 'Shaders') $package -Recurse
 
-          # Ship the Microsoft C/C++ runtime beside the executable so users
-          # do not need Visual Studio or the VC++ Redistributable installed.
+          # Include the app-local Microsoft C/C++ runtime.
           $redistRoot = $env:VCToolsRedistDir
           if (-not $redistRoot -or -not (Test-Path $redistRoot)) {
-            throw 'VCToolsRedistDir is unavailable; cannot assemble a self-contained VC runtime.'
+            throw 'VCToolsRedistDir is unavailable; cannot package the VC runtime.'
           }
-          $crtCandidates = Get-ChildItem $redistRoot -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
-            Where-Object { $_.FullName -match '[\\/]x64[\\/]Microsoft\.VC143\.CRT          @'
-          @echo off
-          cd /d "%~dp0"
-          start "" "YourWorldGame.exe"
-          '@ | Set-Content (Join-Path $package 'Run-Your-World.bat') -Encoding ASCII
-          @'
-          Your World - Windows x64
-          ========================
-          Run: Run-Your-World.bat
-
-          Requires a Vulkan-capable GPU and a current graphics driver.
-          Keep the Assets and Shaders folders beside YourWorldGame.exe.
-          '@ | Set-Content (Join-Path $package 'README.txt') -Encoding UTF8
-
-      - name: Upload Windows x64 package
-        uses: actions/upload-artifact@v4
-        with:
-          name: your-world-windows-x64
-          path: dist/YourWorld-Windows-x64/
-          if-no-files-found: error
-          retention-days: 14
- } |
-            Sort-Object FullName -Descending
-          $crt = $crtCandidates | Select-Object -First 1
+          $crt = Get-ChildItem $redistRoot -Directory -Recurse -Filter 'Microsoft.VC143.CRT' |
+            Where-Object { $_.FullName -like '*\x64\Microsoft.VC143.CRT' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
           if (-not $crt) { throw "x64 Microsoft.VC143.CRT was not found under $redistRoot" }
           $crtDlls = Get-ChildItem $crt.FullName -File -Filter '*.dll'
           if (-not $crtDlls) { throw "No VC runtime DLLs found in $($crt.FullName)" }
@@ -103,24 +86,26 @@ jobs:
             Copy-Item $dll.FullName $package -Force
           }
 
-          # Fail packaging if any expected portable runtime component is absent.
           foreach ($required in @('YourWorldGame.exe', 'Assets', 'Shaders', 'vcruntime140.dll', 'msvcp140.dll')) {
             if (-not (Test-Path (Join-Path $package $required))) {
               throw "Portable package is missing required component: $required"
             }
           }
+
           @'
           @echo off
           cd /d "%~dp0"
           start "" "YourWorldGame.exe"
           '@ | Set-Content (Join-Path $package 'Run-Your-World.bat') -Encoding ASCII
+
           @'
           Your World - Windows x64
           ========================
           Run: Run-Your-World.bat
 
+          The package includes game assets, compiled shaders, and the Microsoft VC++ runtime.
           Requires a Vulkan-capable GPU and a current graphics driver.
-          Keep the Assets and Shaders folders beside YourWorldGame.exe.
+          Keep all files and folders together.
           '@ | Set-Content (Join-Path $package 'README.txt') -Encoding UTF8
 
       - name: Upload Windows x64 package
