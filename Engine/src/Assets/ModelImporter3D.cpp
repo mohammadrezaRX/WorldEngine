@@ -357,6 +357,19 @@ void readTextureUvTransform(
             primitiveName.c_str());
         return true;
     }
+    if (positions->type != cgltf_type_vec3 ||
+        (normals != nullptr && normals->type != cgltf_type_vec3) ||
+        (texcoord0 != nullptr && texcoord0->type != cgltf_type_vec2) ||
+        (texcoord1 != nullptr && texcoord1->type != cgltf_type_vec2) ||
+        (tangents != nullptr && tangents->type != cgltf_type_vec4) ||
+        (colors != nullptr &&
+            colors->type != cgltf_type_vec3 && colors->type != cgltf_type_vec4) ||
+        (primitive.indices != nullptr &&
+            primitive.indices->type != cgltf_type_scalar)) {
+        error = "GLB primitive contains an attribute with an unsupported accessor type: " +
+            primitiveName;
+        return false;
+    }
     if (positions->count > std::numeric_limits<std::uint32_t>::max()) {
         error = "GLB primitive exceeds the supported vertex count.";
         return false;
@@ -421,11 +434,14 @@ void readTextureUvTransform(
         auto& vertex = imported.mesh.vertices[i];
         vertex.position = transformPosition(world, {position[0], position[1], position[2]});
 
-        if (normals != nullptr && i < normals->count) {
+        if (normals != nullptr) {
             cgltf_float normal[3]{};
-            if (cgltf_accessor_read_float(normals, i, normal, 3)) {
-                vertex.normal = transformNormal(world, {normal[0], normal[1], normal[2]});
+            if (!cgltf_accessor_read_float(normals, i, normal, 3)) {
+                error = "Could not read GLB NORMAL accessor.";
+                return false;
             }
+            vertex.normal = transformNormal(
+                world, {normal[0], normal[1], normal[2]});
         }
         if (texcoord0 != nullptr) {
             cgltf_float uv[2]{};
