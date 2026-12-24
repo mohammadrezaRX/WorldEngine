@@ -1090,22 +1090,6 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     GpuMesh gpu{};
     gpu.materials = mesh.materials;
 
-    // Upload model textures while the asset is created, not during the first
-    // draw call. This keeps first-frame material binding from recording nested
-    // GPU copy submissions in the middle of the scene render pass.
-    for (const Material3D& material : gpu.materials) {
-        (void)impl_->resolveMaterialTexture(
-            material.baseColorTexture, true, impl_->materialFallbackWhite);
-        (void)impl_->resolveMaterialTexture(
-            material.normalTexture, false, impl_->materialFallbackNormal, true);
-        (void)impl_->resolveMaterialTexture(
-            material.metallicRoughnessTexture, false, impl_->materialFallbackWhite);
-        (void)impl_->resolveMaterialTexture(
-            material.occlusionTexture, false, impl_->materialFallbackWhite);
-        (void)impl_->resolveMaterialTexture(
-            material.emissiveTexture, true, impl_->materialFallbackBlack);
-    }
-
     auto appendSubmesh = [&](std::uint32_t firstIndex, std::uint32_t indexCount,
                              std::uint32_t materialIndex) -> bool {
         const std::uint64_t end = static_cast<std::uint64_t>(firstIndex) + indexCount;
@@ -1136,6 +1120,22 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
         }
     }
     if (expanded.empty()) return 0;
+
+    // Upload model textures while the asset is created, not during the first
+    // draw call. This keeps first-frame material binding from recording nested
+    // GPU copy submissions in the middle of the scene render pass.
+    for (const Material3D& material : gpu.materials) {
+        (void)impl_->resolveMaterialTexture(
+            material.baseColorTexture, true, impl_->materialFallbackWhite);
+        (void)impl_->resolveMaterialTexture(
+            material.normalTexture, false, impl_->materialFallbackNormal, true);
+        (void)impl_->resolveMaterialTexture(
+            material.metallicRoughnessTexture, false, impl_->materialFallbackWhite);
+        (void)impl_->resolveMaterialTexture(
+            material.occlusionTexture, false, impl_->materialFallbackWhite);
+        (void)impl_->resolveMaterialTexture(
+            material.emissiveTexture, true, impl_->materialFallbackBlack);
+    }
 
     const std::size_t byteSize = expanded.size() * sizeof(MeshVertex3D);
     if (byteSize > std::numeric_limits<Uint32>::max()) return 0;
