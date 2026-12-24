@@ -600,15 +600,17 @@ void PishtazApplication::drawTouchButton(
     button.rotation = {cameraPitch, cameraYaw, 0.0f};
     button.scale = {buttonWidth, buttonHeight, 0.12f};
     const yw::Vec3 inactiveColor = color * 0.68f;
-    renderer.drawMeshOverlay(
-        hudPanelMesh_, button, material(pressed ? color : inactiveColor, 0.72f, 0.05f));
+    auto panelMaterial = material(pressed ? color : inactiveColor, 0.72f, 0.05f);
+    panelMaterial.opacity = pressed ? 0.78f : 0.42f;
+    renderer.drawMeshOverlay(hudPanelMesh_, button, panelMaterial);
 
     yw::Transform3D arrow;
     arrow.position = center - forward * 0.075f;
     arrow.rotation = {cameraPitch, cameraYaw, arrowRotation};
     arrow.scale = {buttonWidth * 0.48f, buttonHeight * 0.56f, 0.035f};
-    renderer.drawMeshOverlay(
-        arrowMesh_, arrow, material({0.94f, 0.96f, 1.0f}, 0.48f, 0.0f));
+    auto iconMaterial = material({0.94f, 0.96f, 1.0f}, 0.48f, 0.0f);
+    iconMaterial.opacity = 0.96f;
+    renderer.drawMeshOverlay(arrowMesh_, arrow, iconMaterial);
 }
 
 void PishtazApplication::drawTouchControls(
