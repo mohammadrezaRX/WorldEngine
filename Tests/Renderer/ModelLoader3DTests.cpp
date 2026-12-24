@@ -172,7 +172,7 @@ int main() {
     Mesh3D incompleteRanges = mesh;
     incompleteRanges.submeshes[0].firstIndex = 1;
     if (invalidMaterial.isValid() || incompleteRanges.isValid()) {
-        std::cerr << "Mesh3D accepted an invalid submesh or material range.\\n";
+        std::cerr << "Mesh3D accepted an invalid submesh or material range.\n";
         return 1;
     }
 
@@ -181,22 +181,22 @@ int main() {
     const std::string texCoordZero = "\"texCoord\":0";
     const std::size_t texCoordPosition = unsupportedUvJson.find(texCoordZero);
     if (texCoordPosition == std::string::npos) {
-        std::cerr << "Could not locate texture transform UV set in fixture.\\n";
+        std::cerr << "Could not locate texture transform UV set in fixture.\n";
         return 1;
     }
-    unsupportedUvJson.replace(texCoordPosition, texCoordZero.size(), "\\"texCoord\\":1");
+    unsupportedUvJson.replace(texCoordPosition, texCoordZero.size(), "\"texCoord\":1");
     {
         std::ofstream file(path, std::ios::binary);
         if (!file || !file.write(unsupportedUvJson.data(),
             static_cast<std::streamsize>(unsupportedUvJson.size()))) {
-            std::cerr << "Could not write unsupported UV fixture.\\n";
+            std::cerr << "Could not write unsupported UV fixture.\n";
             return 1;
         }
     }
     Mesh3D unsupportedUvMesh;
     if (loadGLTF3D(path.string(), unsupportedUvMesh, &error) ||
         error.find("TEXCOORD_0") == std::string::npos) {
-        std::cerr << "glTF importer accepted an unsupported texture UV set.\\n";
+        std::cerr << "glTF importer accepted an unsupported texture UV set.\n";
         return 1;
     }
     std::filesystem::remove(path, removeError);
@@ -227,6 +227,6 @@ int main() {
     }
     std::filesystem::remove(path, removeError);
 
-    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\\n";
+    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\n";
     return 0;
 }
