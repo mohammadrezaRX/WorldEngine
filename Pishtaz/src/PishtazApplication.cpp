@@ -250,7 +250,6 @@ PishtazApplication::~PishtazApplication() = default;
 bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
 
-#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
     roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
@@ -263,9 +262,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
         groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
         wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) return false;
-#endif
 
-#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
 #else
@@ -273,18 +270,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 #endif
     touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
     touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
-#endif
 
-#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
-    // Keep the diagnostic free of procedural geometry, but load real material maps.
-    sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
-    carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
-#else
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
     sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     carPaintTextures_ = loadPbrTextureSet(renderer, "PaintedMetal004", 512, false);
-#endif
 
     // GLB models commonly omit optional normal/roughness maps. Use neutral
     // 1x1 PPM maps instead of borrowing the concrete sidewalk normal map.
@@ -396,20 +386,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         return !destination.empty();
     };
 
-    // Diagnostic build deliberately has no fallback: only the requested GLB can appear.
-#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
-    if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][FATAL] Player GLB did not load; no procedural vehicle fallback exists.");
-        return false;
-    }
-#else
     if (!importModel("Vehicles/GenericCC0/beige-sedan.glb", vehicleModelParts_, true) &&
         !importModel("Vehicles/race-car-red.glb", vehicleModelParts_, true)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "[Pishtaz] No supported player vehicle model imported.");
         return false;
     }
-#endif
 
     const std::array<std::string, 5> parkedVehiclePaths{{
         "Vehicles/GenericCC0/white-sedan.glb",
@@ -496,16 +477,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
     }
 
-#if !defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
     if (!createPhysicsScene()) {
         physics_.shutdown();
         return false;
     }
-#else
-    SDL_Log("[Pishtaz][DIAGNOSTIC] Procedural meshes, terrain, wheels, springs, HUD and physics scene are disabled.");
-    SDL_Log("[Pishtaz][DIAGNOSTIC] Imported model parts: player=%zu, world instances=%zu",
-        vehicleModelParts_.size(), worldModelInstances_.size());
-#endif
 
     resetCar();
     int width = 0;
@@ -922,23 +897,7 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
             renderer.drawMesh(mesh, transform, modelMaterial);
         }
     };
-#if defined(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
-    // Render ONLY geometry parsed from imported GLB files. No generated meshes,
-    // ground planes, wheels, suspension, HUD overlays or primitive fallbacks.
-    for (const WorldModelInstance& instance : worldModelInstances_) {
-        drawImportedMesh(instance.mesh, instance.transform, instance.material,
-            instance.baseColorTexture, instance.paintedBody);
-    }
 
-    yw::Transform3D vehicleTransform;
-    vehicleTransform.position = carPosition_;
-    vehicleTransform.rotation = carRotation_;
-    for (const RuntimeModelPart& part : vehicleModelParts_) {
-        drawImportedMesh(part.mesh, vehicleTransform, part.material,
-            part.baseColorTexture, part.paintedBody);
-    }
-    return;
-#else
     // PBR road, grass and concrete surfaces replace flat world-color planes.
     // The 3D dressing and vehicles below are imported meshes, not box-built props.
     yw::Transform3D ground;
@@ -1014,7 +973,6 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     }
 
     drawTouchControls(renderer);
-#endif
 }
 
 void PishtazApplication::onShutdown(yw::ApplicationContext& context) {

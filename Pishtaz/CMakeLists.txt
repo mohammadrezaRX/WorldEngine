@@ -10,11 +10,6 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
-# Diagnostic rendering is opt-in. Normal builds must include the complete
-# playable scene: road, ground, sidewalks, simulated wheels and controls.
-option(PISHTAZ_MODEL_ONLY_DIAGNOSTIC
-    "Render only imported GLB models for visual importer diagnostics" OFF)
-
 set(WORLDENGINE_BUILD_TESTS OFF CACHE BOOL "Do not build engine tests with the game" FORCE)
 set(BUILD_TESTING OFF CACHE BOOL "Do not build engine tests with the game" FORCE)
 
@@ -43,13 +38,6 @@ target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
     PISHTAZ_UI_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/UI/Kenney"
     PISHTAZ_TEXTURE_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Textures"
     PISHTAZ_MODEL_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Models")
-
-if(PISHTAZ_MODEL_ONLY_DIAGNOSTIC)
-    target_compile_definitions(${PISHTAZ_TARGET} PRIVATE PISHTAZ_MODEL_ONLY_DIAGNOSTIC=1)
-    message(STATUS "Pishtaz: imported-model-only diagnostic mode enabled")
-else()
-    message(STATUS "Pishtaz: full playable scene enabled")
-endif()
 
 if(MSVC)
     target_compile_options(${PISHTAZ_TARGET} PRIVATE /W4 /permissive- /Zc:preprocessor)
