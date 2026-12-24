@@ -38,6 +38,7 @@ target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
     PISHTAZ_UI_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/UI/Kenney"
     PISHTAZ_TEXTURE_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Textures"
     PISHTAZ_MODEL_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Models"
+    # Keep this visual smoke test restricted to imported GLB models and their embedded materials.
     PISHTAZ_MODEL_ONLY_DIAGNOSTIC=1)
 
 if(MSVC)
