@@ -54,7 +54,7 @@ Material3D supports the glTF metallic-roughness material model:
 - Emissive factor, emissive texture and emissive strength.
 - Opaque, alpha-mask and alpha-blend modes with alpha cutoff.
 - Double-sided and unlit materials.
-- Imported transmission and IOR metadata.
+- Transmission and IOR-driven Fresnel transparency approximation for glTF glass materials.
 
 Texture slots can be set using a filesystem path or shared encoded image bytes. The
 glTF loader resolves external image paths relative to the model file and keeps embedded
@@ -74,7 +74,9 @@ need to perform texture upload work in the middle of a render pass.
 Opaque materials use the PBR pipeline. Alpha-mask materials discard fragments below
 their cutoff and write opaque depth. Alpha-blend materials use a blend pipeline, retain
 depth testing, disable depth writes and are sorted back-to-front by submesh object
-origin. Emissive values affect the surface's self-illumination.
+origin. Emissive values affect the surface's self-illumination. glTF transmission materials
+are routed through alpha blending and use IOR-based Fresnel opacity, providing a
+transparent/tinted glass approximation without refracted scene sampling.
 
 ## Local point and spot lights
 
