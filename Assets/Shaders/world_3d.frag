@@ -11,6 +11,7 @@ layout(set = 2, binding = 1) uniform sampler2D normalMap;
 layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap;
 layout(set = 2, binding = 3) uniform sampler2D occlusionMap;
 layout(set = 2, binding = 4) uniform sampler2D emissiveMap;
+layout(set = 2, binding = 5) uniform sampler2D roughnessMap;
 
 struct LocalLight {
     vec4 positionRange;
@@ -27,6 +28,7 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 emissive;            // RGB factor, emissive strength
     vec4 materialOptions;     // unlit, normal scale, alpha mode, double-sided
     vec4 opticalProperties;  // transmission, IOR
+    vec4 textureOptions;      // x: separate roughness texture active
     vec4 lightCounts;         // x: active local light count
     LocalLight localLights[8];
 } material;
@@ -84,7 +86,9 @@ void main() {
 
     vec3 albedo = max(baseSample.rgb, vec3(0.0));
     vec4 mr = texture(metallicRoughnessMap, uv);
-    float roughness = clamp(material.materialParameters.x * mr.g, 0.045, 1.0);
+    float roughnessSample = material.textureOptions.x > 0.5
+        ? texture(roughnessMap, uv).r : mr.g;
+    float roughness = clamp(material.materialParameters.x * roughnessSample, 0.045, 1.0);
     float metallic = clamp(material.materialParameters.y * mr.b, 0.0, 1.0);
     float ao = mix(1.0, texture(occlusionMap, uv).r,
                    clamp(material.materialParameters.z, 0.0, 1.0));

@@ -44,6 +44,8 @@ struct Material3D final {
     TextureSource3D metallicRoughnessTexture;
     TextureSource3D occlusionTexture;
     TextureSource3D emissiveTexture;
+    // Optional scalar roughness map; overrides the G channel of metallicRoughnessTexture.
+    TextureSource3D roughnessTexture;
 };
 
 } // namespace yw::renderer
