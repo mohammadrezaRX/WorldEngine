@@ -1020,7 +1020,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
         &width, &height, &channels, 4);
     if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
-        std::cerr << "[Renderer3D] Could not decode world texture " << path << '\n';
+        std::cerr << "[Renderer3D] Could not decode world texture " << "<embedded GLB>" << '\n';
         return 0;
     }
 
@@ -1148,7 +1148,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
 
     const TextureHandle handle = impl_->nextUiTextureHandle++;
     impl_->uiTextures.emplace(handle, texture);
-    std::cout << "[Renderer3D] Loaded PBR map " << path << " ("
+    std::cout << "[Renderer3D] Loaded PBR map " << "<embedded GLB>" << " ("
               << targetWidth << "x" << targetHeight << ", mipmaps).\n";
     return handle;
 }
