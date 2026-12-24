@@ -16,6 +16,7 @@ struct LocalLight {
     vec4 positionRange;
     vec4 colorIntensity;
     vec4 directionType; // xyz direction, w: 1 for spot, 0 for point
+    vec4 coneCosines;   // x: inner cosine, y: outer cosine
 };
 
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
@@ -132,15 +133,7 @@ void main() {
                 float coneCosine = dot(
                     lightToSurface, normalize(light.directionType.xyz));
                 float cone = smoothstep(
-                    light.directionType.w < 1.5 ? 0.0 : -1.0,
-                    1.0, coneCosine);
-                // Cone limits are carried separately in the light's unused
-                // position/direction W channels.
-                float outerCosine = light.positionRange.w < 0.0
-                    ? -light.positionRange.w : 0.80;
-                float innerCosine = light.colorIntensity.w < 0.0
-                    ? -light.colorIntensity.w : 0.90;
-                cone = smoothstep(outerCosine, innerCosine, coneCosine);
+                    light.coneCosines.y, light.coneCosines.x, coneCosine);
                 attenuation *= cone;
             }
 
