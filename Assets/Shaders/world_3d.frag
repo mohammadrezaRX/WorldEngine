@@ -3,12 +3,22 @@
 layout(location = 0) in vec3 worldPosition;
 layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 uv;
+layout(location = 3) in vec3 worldTangent;
+layout(location = 4) in float tangentSign;
+
+layout(set = 2, binding = 0) uniform sampler2D baseColorMap;
+layout(set = 2, binding = 1) uniform sampler2D normalMap;
+layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap;
+layout(set = 2, binding = 3) uniform sampler2D occlusionMap;
+layout(set = 2, binding = 4) uniform sampler2D emissiveMap;
 
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 baseColor;
     vec4 cameraPosition;
     vec4 lightDirection;
-    vec4 materialParameters;
+    vec4 materialParameters; // roughness, metallic, AO strength, alpha cutoff
+    vec4 emissive;            // RGB factor, emissive strength
+    vec4 materialOptions;     // x: unlit
 } material;
 
 layout(location = 0) out vec4 outColor;
@@ -40,35 +50,53 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0) {
 }
 
 void main() {
-    vec3 albedo = max(material.baseColor.rgb, vec3(0.0));
-    float roughness = clamp(material.materialParameters.x, 0.045, 1.0);
-    float metallic = clamp(material.materialParameters.y, 0.0, 1.0);
+    vec4 baseSample = texture(baseColorMap, uv) * material.baseColor;
+    if (baseSample.a < material.materialParameters.w) discard;
+
+    vec3 albedo = max(baseSample.rgb, vec3(0.0));
+    vec4 mr = texture(metallicRoughnessMap, uv);
+    float roughness = clamp(material.materialParameters.x * mr.g, 0.045, 1.0);
+    float metallic = clamp(material.materialParameters.y * mr.b, 0.0, 1.0);
+    float ao = mix(1.0, texture(occlusionMap, uv).r,
+                   clamp(material.materialParameters.z, 0.0, 1.0));
 
     vec3 N = normalize(worldNormal);
-    vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
-    vec3 L = normalize(-material.lightDirection.xyz);
-    vec3 H = normalize(V + L);
+    vec3 T = normalize(worldTangent - N * dot(N, worldTangent));
+    vec3 B = normalize(cross(N, T)) * sign(tangentSign);
+    vec3 tangentNormal = texture(normalMap, uv).xyz * 2.0 - 1.0;
+    tangentNormal.xy *= material.materialOptions.y;
+    N = normalize(mat3(T, B, N) * tangentNormal);
 
-    float NdotL = max(dot(N, L), 0.0);
-    float NdotV = max(dot(N, V), 0.0);
+    vec3 emission = texture(emissiveMap, uv).rgb *
+                    material.emissive.rgb * material.emissive.a;
+    vec3 color;
+    if (material.materialOptions.x > 0.5) {
+        color = albedo + emission;
+    } else {
+        vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
+        vec3 L = normalize(-material.lightDirection.xyz);
+        vec3 H = normalize(V + L);
+        float NdotL = max(dot(N, L), 0.0);
+        float NdotV = max(dot(N, V), 0.0);
 
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
-    float D = distributionGGX(N, H, roughness);
-    float G = geometrySmith(N, V, L, roughness);
+        vec3 F0 = mix(vec3(0.04), albedo, metallic);
+        vec3 F = fresnelSchlick(max(dot(H, V), 0.0), F0);
+        float D = distributionGGX(N, H, roughness);
+        float G = geometrySmith(N, V, L, roughness);
+        vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 0.001);
+        vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
+        vec3 radiance = vec3(3.2, 3.0, 2.75);
+        vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
 
-    vec3 numerator = D * G * F;
-    float denominator = max(4.0 * NdotV * NdotL, 0.001);
-    vec3 specular = numerator / denominator;
-    vec3 kS = F;
-    vec3 kD = (vec3(1.0) - kS) * (1.0 - metallic);
+        // A low-cost hemispherical ambient term keeps unlit-facing areas readable.
+        float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 ambientSky = mix(vec3(0.075, 0.085, 0.11),
+                              vec3(0.24, 0.27, 0.32), hemisphere);
+        vec3 ambient = albedo * ambientSky * ao;
+        color = ambient + direct + emission;
+    }
 
-    vec3 radiance = vec3(3.2, 3.0, 2.75);
-    vec3 direct = (kD * albedo / PI + specular) * radiance * NdotL;
-    vec3 ambient = albedo * material.materialParameters.z;
-
-    vec3 color = ambient + direct;
     color = color / (color + vec3(1.0));
     color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
-    outColor = vec4(color, material.baseColor.a);
+    outColor = vec4(color, baseSample.a);
 }
