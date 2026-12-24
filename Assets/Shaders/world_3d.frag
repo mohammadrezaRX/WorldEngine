@@ -18,7 +18,7 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 lightDirection;
     vec4 materialParameters; // roughness, metallic, AO strength, alpha cutoff
     vec4 emissive;            // RGB factor, emissive strength
-    vec4 materialOptions;     // x: unlit
+    vec4 materialOptions;     // x: unlit, y: normal scale, z: alpha mode (0/1/2), w: double-sided
 } material;
 
 layout(location = 0) out vec4 outColor;
