@@ -1,5 +1,6 @@
 #define CGLTF_IMPLEMENTATION
 #include <cgltf.h>
+#include <SDL3/SDL.h>
 
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 
@@ -16,6 +17,36 @@
 
 namespace yw::renderer {
 namespace {
+
+[[nodiscard]] cgltf_result readSDLFile(
+    const cgltf_memory_options*,
+    const cgltf_file_options*,
+    const char* path,
+    cgltf_size* size,
+    void** data) {
+    if (path == nullptr || size == nullptr || data == nullptr) {
+        return cgltf_result_invalid_options;
+    }
+    *size = 0;
+    *data = nullptr;
+    std::size_t byteCount = 0;
+    void* fileData = SDL_LoadFile(path, &byteCount);
+    if (fileData == nullptr) return cgltf_result_file_not_found;
+    if (byteCount > std::numeric_limits<cgltf_size>::max()) {
+        SDL_free(fileData);
+        return cgltf_result_io_error;
+    }
+    *size = static_cast<cgltf_size>(byteCount);
+    *data = fileData;
+    return cgltf_result_success;
+}
+
+void releaseSDLFile(
+    const cgltf_memory_options*,
+    const cgltf_file_options*,
+    void* data) {
+    SDL_free(data);
+}
 
 Vec3 transformPoint(const float* m, const Vec3& p) noexcept {
     return {m[0]*p.x + m[4]*p.y + m[8]*p.z + m[12],
@@ -313,7 +344,12 @@ bool loadGLTF3D(const std::string& path,Mesh3D& output,std::string* errorMessage
         output={}; return false;
     };
     try {
-        cgltf_options options{}; cgltf_data* data=nullptr;
+        cgltf_options options{};
+        // SDL_LoadFile uses SDL's platform asset I/O, including Android APK assets.
+        // cgltf reuses these callbacks for the source document and external buffers.
+        options.file.read = &readSDLFile;
+        options.file.release = &releaseSDLFile;
+        cgltf_data* data=nullptr;
         if (cgltf_parse_file(&options,path.c_str(),&data)!=cgltf_result_success || !data) {
             if (data) cgltf_free(data);
             return fail("Could not parse glTF/GLB file.");
