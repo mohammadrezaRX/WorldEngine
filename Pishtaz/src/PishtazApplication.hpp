@@ -59,6 +59,8 @@ private:
     yw::renderer::MeshHandle suspensionSpringMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
+    yw::renderer::TextureHandle touchPedalNormalTexture_ = 0;
+    yw::renderer::TextureHandle touchPedalPressedTexture_ = 0;
     yw::renderer::TextureHandle touchSteerLeftTexture_ = 0;
     yw::renderer::TextureHandle touchSteerRightTexture_ = 0;
     yw::renderer::TextureHandle touchBrakeTexture_ = 0;
