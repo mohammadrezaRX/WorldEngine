@@ -854,7 +854,7 @@ public:
         if (source.empty()) return fallback;
         std::string key;
         if (source.path.empty()) {
-            std::uint64_t hash = 1469598103934665603ULL;
+            std::uint64_t hash = 14695981039346656037ULL;
             for (const std::uint8_t byte : *source.encodedBytes) {
                 hash ^= byte;
                 hash *= 1099511628211ULL;
