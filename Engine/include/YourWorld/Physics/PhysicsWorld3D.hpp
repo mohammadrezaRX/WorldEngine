@@ -34,6 +34,10 @@ struct VehiclePhysicsSettings3D final {
     float maxPitchRollAngle = 0.70f;
     float longitudinalGripScale = 1.0f;
     float lateralGripScale = 1.0f;
+    float frontLongitudinalGripScale = 1.0f;
+    float frontLateralGripScale = 1.0f;
+    float rearLongitudinalGripScale = 1.0f;
+    float rearLateralGripScale = 1.0f;
     VehicleDriveMode3D driveMode = VehicleDriveMode3D::FrontWheelDrive;
     bool enableSuspensionForcePoint = false;
     bool enableAntiRollBars = true;

@@ -23,7 +23,7 @@ slip response, differential and transmission.
 - Front/rear axle positions, track width, tire radius and width describe the
   wheel layout in chassis-local coordinates.
 - Suspension frequency, damping and travel define the spring response.
-- Longitudinal and lateral grip scales adjust Jolt's separate tire slip curves.
+- Global longitudinal and lateral grip scales adjust both axles; front/rear longitudinal and lateral scales multiply those global values independently.
 - Chassis friction is combined with tire friction and the contacted surface.
 - `enableSuspensionForcePoint=false` keeps forces at the real contact point,
   improving interaction with dynamic objects; enabling a fixed force point can

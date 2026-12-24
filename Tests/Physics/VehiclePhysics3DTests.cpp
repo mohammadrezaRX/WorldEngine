@@ -62,6 +62,10 @@ int main() {
     settings.driveMode = VehicleDriveMode3D::FrontWheelDrive;
     settings.longitudinalGripScale = 1.0f;
     settings.lateralGripScale = 1.0f;
+    settings.frontLongitudinalGripScale = 1.05f;
+    settings.frontLateralGripScale = 0.98f;
+    settings.rearLongitudinalGripScale = 0.94f;
+    settings.rearLateralGripScale = 1.03f;
     if (!physics.createVehicle(chassisId, settings)) {
         std::cerr << "Could not create four-wheel vehicle constraint.\n";
         physics.shutdown();
