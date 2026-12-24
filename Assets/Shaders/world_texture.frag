@@ -120,7 +120,7 @@ void main() {
         vec3 tangentNormal = texture(normalMap, normalUv).xyz * 2.0 - 1.0;
         tangentNormal.xy *= clamp(material.textureScale.z, 0.0, 2.0);
         tangentNormal = normalize(tangentNormal);
-        if (abs(worldTangent.w) > 0.5) {
+        if (abs(worldTangent.w) > 0.5 && material.textureUv[3].w > 0.5) {
             vec3 T = normalize(worldTangent.xyz -
                 geometricNormal * dot(geometricNormal, worldTangent.xyz));
             vec3 B = normalize(cross(geometricNormal, T)) * sign(worldTangent.w);
@@ -143,7 +143,7 @@ void main() {
         vec2 clearcoatNormalUv = textureCoordinates(8);
         vec3 coatNormal = texture(clearcoatNormalMap, clearcoatNormalUv).xyz * 2.0 - 1.0;
         coatNormal.xy *= clamp(material.clearcoatParameters.z, 0.0, 2.0);
-        if (abs(worldTangent.w) > 0.5) {
+        if (abs(worldTangent.w) > 0.5 && material.textureUv[17].w > 0.5) {
             vec3 T = normalize(worldTangent.xyz -
                 geometricNormal * dot(geometricNormal, worldTangent.xyz));
             vec3 B = normalize(cross(geometricNormal, T)) * sign(worldTangent.w);
