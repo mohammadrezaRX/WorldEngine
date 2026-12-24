@@ -39,6 +39,19 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(SDL3)
 
+# cgltf is a lightweight, single-header glTF 2.0 parser. Keep it pinned so
+# model-import behavior is deterministic across Windows and Android builds.
+FetchContent_Declare(
+    cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG v1.15
+    GIT_SHALLOW TRUE
+)
+FetchContent_GetProperties(cgltf)
+if(NOT cgltf_POPULATED)
+    FetchContent_Populate(cgltf)
+endif()
+
 # Legacy 2D physics remains available for compatibility.
 set(BOX2D_SAMPLES OFF CACHE BOOL "Do not build Box2D samples" FORCE)
 set(BOX2D_BENCHMARKS OFF CACHE BOOL "Do not build Box2D benchmarks" FORCE)
@@ -188,6 +201,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+        "${cgltf_SOURCE_DIR}"
 )
 target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
