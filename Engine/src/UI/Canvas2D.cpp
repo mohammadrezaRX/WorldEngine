@@ -417,12 +417,24 @@ Vec2 Canvas2D::eventPosition(const InputEvent& event) const noexcept {
     return {event.mouseX, event.mouseY};
 }
 CanvasWidgetId Canvas2D::hitTest(Vec2 point) const noexcept {
-    for (auto it = widgets_.rbegin(); it != widgets_.rend(); ++it) {
-        if (!effectivelyEnabled(*it)) continue;
-        const Rect2D bounds = resolvedBounds(*it);
-        if (bounds.width <= 0.0f || bounds.height <= 0.0f) continue;
-        if ((it->type == CanvasWidgetType::Button || it->onEvent) &&
-            bounds.contains(point)) return it->id;
+    const auto visit = [this, point](auto&& self, const Widget& widget) -> CanvasWidgetId {
+        if (!effectivelyEnabled(widget)) return 0;
+        // Descendants are above their container regardless of creation order.
+        for (auto child = widgets_.rbegin(); child != widgets_.rend(); ++child) {
+            if (child->parent != widget.id) continue;
+            const CanvasWidgetId target = self(self, *child);
+            if (target != 0) return target;
+        }
+        const Rect2D bounds = resolvedBounds(widget);
+        if (bounds.width <= 0.0f || bounds.height <= 0.0f) return 0;
+        if ((widget.type == CanvasWidgetType::Button || widget.onEvent) &&
+            bounds.contains(point)) return widget.id;
+        return 0;
+    };
+    for (auto root = widgets_.rbegin(); root != widgets_.rend(); ++root) {
+        if (root->parent != 0) continue;
+        const CanvasWidgetId target = visit(visit, *root);
+        if (target != 0) return target;
     }
     return 0;
 }
@@ -590,8 +602,8 @@ void Canvas2D::render(renderer::Renderer3D& renderer,
     camera.orthographicProjection = true;
     camera.orthographicHeight = height;
     renderer.setCamera(camera);
-    for (const Widget& widget : widgets_) {
-        if (!effectivelyEnabled(widget)) continue;
+    const auto drawWidget = [this, &renderer](auto&& self, const Widget& widget) -> void {
+        if (!effectivelyEnabled(widget)) return;
         const Rect2D bounds = resolvedBounds(widget);
         if (widget.type == CanvasWidgetType::Image || widget.type == CanvasWidgetType::Text) {
             const Rect2D imageBounds = widget.type == CanvasWidgetType::Text
@@ -606,26 +618,33 @@ void Canvas2D::render(renderer::Renderer3D& renderer,
                  static_cast<float>(widget.color.g) / 255.0f,
                  static_cast<float>(widget.color.b) / 255.0f},
                 static_cast<float>(widget.color.a) / 255.0f);
-            continue;
+        } else {
+            renderer::Color color = widget.color;
+            if (widget.type == CanvasWidgetType::Button) {
+                color = widget.buttonStyle.normal;
+                if (isPressed(widget.id)) color = widget.buttonStyle.pressed;
+                else if (hovered_ == widget.id) color = widget.buttonStyle.hover;
+            }
+            drawRect(renderer, bounds, color);
+            const float border = std::min(widget.borderWidth,
+                std::min(bounds.width, bounds.height) * 0.5f);
+            if (border > 0.0f && widget.border.a != 0) {
+                drawRect(renderer, {bounds.x, bounds.y, bounds.width, border}, widget.border);
+                drawRect(renderer, {bounds.x, bounds.y + bounds.height - border,
+                    bounds.width, border}, widget.border);
+                drawRect(renderer, {bounds.x, bounds.y + border, border,
+                    std::max(0.0f, bounds.height - 2.0f * border)}, widget.border);
+                drawRect(renderer, {bounds.x + bounds.width - border, bounds.y + border,
+                    border, std::max(0.0f, bounds.height - 2.0f * border)}, widget.border);
+            }
         }
-        renderer::Color color = widget.color;
-        if (widget.type == CanvasWidgetType::Button) {
-            color = widget.buttonStyle.normal;
-            if (isPressed(widget.id)) color = widget.buttonStyle.pressed;
-            else if (hovered_ == widget.id) color = widget.buttonStyle.hover;
+        // Render descendants after their parent so the parent background stays behind.
+        for (const Widget& child : widgets_) {
+            if (child.parent == widget.id) self(self, child);
         }
-        drawRect(renderer, bounds, color);
-        const float border = std::min(widget.borderWidth,
-            std::min(bounds.width, bounds.height) * 0.5f);
-        if (border > 0.0f && widget.border.a != 0) {
-            drawRect(renderer, {bounds.x, bounds.y, bounds.width, border}, widget.border);
-            drawRect(renderer, {bounds.x, bounds.y + bounds.height - border,
-                bounds.width, border}, widget.border);
-            drawRect(renderer, {bounds.x, bounds.y + border, border,
-                std::max(0.0f, bounds.height - 2.0f * border)}, widget.border);
-            drawRect(renderer, {bounds.x + bounds.width - border, bounds.y + border,
-                border, std::max(0.0f, bounds.height - 2.0f * border)}, widget.border);
-        }
+    };
+    for (const Widget& widget : widgets_) {
+        if (widget.parent == 0) drawWidget(drawWidget, widget);
     }
     renderer.setCamera(sceneCamera);
 }

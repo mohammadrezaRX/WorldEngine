@@ -234,6 +234,31 @@ int main() {
     if (!eventCanvas.handleEvent(event) || childEvents != 1 || parentEvents != 1)
         return fail("Bubbling event routing failed.");
 
+    // A child created before its parent must still render/hit-test above the parent.
+    Canvas2D hierarchyCanvas;
+    int hierarchyChildClicks = 0;
+    int hierarchyParentClicks = 0;
+    const auto earlyChild = hierarchyCanvas.addButton(
+        {5, 5, 20, 20}, style, [&] { ++hierarchyChildClicks; });
+    const auto lateParent = hierarchyCanvas.addContainer(
+        {0, 0, 60, 60}, {10, 10, 10, 255});
+    if (!hierarchyCanvas.setParent(earlyChild, lateParent))
+        return fail("Late-parent hierarchy setup failed.");
+    if (!hierarchyCanvas.setEventHandler(lateParent, [&](const CanvasEvent& e) {
+        if (e.type == CanvasEventType::Click) ++hierarchyParentClicks;
+        return false;
+    })) return fail("Late-parent event handler setup failed.");
+    event = {};
+    event.type = InputEventType::MouseButtonDown;
+    event.leftMouseButton = true;
+    event.mouseX = 10;
+    event.mouseY = 10;
+    if (!hierarchyCanvas.handleEvent(event)) return fail("Late-parent child press failed.");
+    event.type = InputEventType::MouseButtonUp;
+    if (!hierarchyCanvas.handleEvent(event) ||
+        hierarchyChildClicks != 1 || hierarchyParentClicks != 1)
+        return fail("Child z-order or parent event bubbling failed.");
+
     // Tab focuses buttons in insertion order; Space activates the focused button.
     Canvas2D keyboardCanvas;
     int keyboardClicks = 0;
