@@ -44,8 +44,8 @@ private:
         yw::renderer::Renderer3D& renderer,
         float centerX, float centerY,
         float radiusX, float radiusY,
-        float arrowRotation,
-        bool pressed) const noexcept;
+        yw::renderer::TextureHandle iconTexture,
+        bool pedalControl, bool handbrakeControl, bool pressed) const noexcept;
     void resetCar() noexcept;
     [[nodiscard]] bool createPhysicsScene() noexcept;
 
@@ -60,6 +60,10 @@ private:
     yw::renderer::MeshHandle arrowMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
+    yw::renderer::TextureHandle touchSteerLeftTexture_ = 0;
+    yw::renderer::TextureHandle touchSteerRightTexture_ = 0;
+    yw::renderer::TextureHandle touchBrakeTexture_ = 0;
+    yw::renderer::TextureHandle touchGasTexture_ = 0;
     yw::renderer::PbrTextureSet3D roadTextures_{};
     yw::renderer::PbrTextureSet3D groundTextures_{};
 
@@ -90,6 +94,7 @@ private:
     bool rightTouchPressed_ = false;
     bool gasTouchPressed_ = false;
     bool brakeTouchPressed_ = false;
+    bool handbrakeTouchPressed_ = false;
     bool cameraInitialized_ = false;
     float skyTime_ = 0.0f;
     float titleAccumulator_ = 0.0f;
