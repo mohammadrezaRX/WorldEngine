@@ -522,11 +522,11 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
     if (touchMotion) {
         const auto touchCapture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
             [&event](const PointerCapture& capture) {
-                return capture.kind == PointerKind::Touch && capture.id == event.touchId;
+                return capture.kind == PointerKind::Touch && capture.id == event.fingerId;
             });
         if (touchCapture == pointerCaptures_.end()) return false;
         dispatch({CanvasEventType::PointerMove, touchCapture->widget, 0,
-            eventPosition(event), event.touchId});
+            eventPosition(event), event.fingerId});
         return true;
     }
 
@@ -534,7 +534,7 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
     const bool touchDown = event.type == InputEventType::TouchDown;
     if (mouseDown || touchDown) {
         const PointerKind kind = touchDown ? PointerKind::Touch : PointerKind::Mouse;
-        const std::int64_t pointerId = touchDown ? event.touchId : 0;
+        const std::int64_t pointerId = touchDown ? event.fingerId : 0;
         const bool alreadyCaptured = std::any_of(pointerCaptures_.begin(), pointerCaptures_.end(),
             [kind, pointerId](const PointerCapture& capture) {
                 return capture.kind == kind && capture.id == pointerId;
@@ -558,7 +558,7 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
     const bool touchUp = event.type == InputEventType::TouchUp;
     if (!mouseUp && !touchUp) return false;
     const PointerKind kind = touchUp ? PointerKind::Touch : PointerKind::Mouse;
-    const std::int64_t pointerId = touchUp ? event.touchId : 0;
+    const std::int64_t pointerId = touchUp ? event.fingerId : 0;
     const auto capture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
         [kind, pointerId](const PointerCapture& item) {
             return item.kind == kind && item.id == pointerId;

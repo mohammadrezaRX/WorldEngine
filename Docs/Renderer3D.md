@@ -112,14 +112,16 @@ KHR_materials_ior, KHR_materials_emissive_strength, KHR_materials_unlit and
 KHR_texture_transform for TEXCOORD_0. Texture transforms are applied independently to
 base-color, normal, metallic-roughness, occlusion and emissive map sampling.
 
-The current importer explicitly rejects Draco-compressed geometry, EXT_meshopt_compression,
-KHR_materials_variants, unsupported KHR_materials extensions (clearcoat, sheen, specular,
-volume, iridescence, anisotropy, diffuse transmission and dispersion), and BasisU/WebP-only
-texture sources. It also rejects skinning, morph targets, animations, EXT_mesh_gpu_instancing, unknown
-required extensions and additional texture-coordinate sets. A texture transform that selects
-TEXCOORD_1 or another channel is rejected with a clear import error rather than silently
-sampling the wrong UVs. Such assets need to be exported with supported features or converted
-before import.
+The importer supports EXT_meshopt_compression for attribute, triangle-index and index
+sequence buffer views, including the extension's octahedral, quaternion and exponential
+filters. It also supports WebP raster images supplied through EXT_texture_webp; standard
+glTF fallback images remain preferred when both are present. BasisU/KTX2-only images,
+Draco-compressed geometry, KHR_materials_variants, unsupported KHR_materials extensions
+(clearcoat, sheen, specular, volume, iridescence, anisotropy, diffuse transmission and
+dispersion) are not supported. The importer also rejects skinning, morph targets, animations,
+EXT_mesh_gpu_instancing, unknown required extensions and additional texture-coordinate sets.
+A texture transform that selects TEXCOORD_1 or another channel is rejected with a clear
+import error rather than silently sampling the wrong UVs.
 
 Transmission and IOR are preserved as material metadata; screen-space refraction and
 volumetric glass are not implemented. Emissive surfaces are self-lit, but do not yet

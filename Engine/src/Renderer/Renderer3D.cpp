@@ -3,6 +3,8 @@
 
 #include "Simulation/stb_image.h"
 
+#include <webp/decode.h>
+
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_gpu.h>
 
@@ -623,27 +625,43 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     bool srgb, bool normalMap, Uint32 maxDimension = 4096U) {
     int width = 0, height = 0, channels = 0;
     unsigned char* decoded = nullptr;
-    if (source.encodedBytes && !source.encodedBytes->empty() &&
-        source.encodedBytes->size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        decoded = stbi_load_from_memory(
-            source.encodedBytes->data(), static_cast<int>(source.encodedBytes->size()),
-            &width, &height, &channels, 4);
+    void (*freeDecoded)(void*) = stbi_image_free;
+    const auto decodeWebP = [&](const std::uint8_t* bytes, std::size_t size) {
+        if (bytes == nullptr || size == 0) return;
+        decoded = WebPDecodeRGBA(bytes, size, &width, &height);
+        if (decoded != nullptr) {
+            channels = 4;
+            freeDecoded = WebPFree;
+        }
+    };
+    if (source.encodedBytes && !source.encodedBytes->empty()) {
+        const auto& bytes = *source.encodedBytes;
+        if (bytes.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            decoded = stbi_load_from_memory(
+                bytes.data(), static_cast<int>(bytes.size()),
+                &width, &height, &channels, 4);
+        }
+        if (decoded == nullptr) decodeWebP(bytes.data(), bytes.size());
     } else if (!source.path.empty()) {
         // SDL_LoadFile resolves packaged Android assets as well as desktop files.
         // Decode from memory so texture loading uses the same asset I/O path as glTF.
         std::size_t encodedSize = 0;
         void* encoded = SDL_LoadFile(source.path.c_str(), &encodedSize);
-        if (encoded != nullptr &&
-            encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-            decoded = stbi_load_from_memory(
-                static_cast<const stbi_uc*>(encoded),
-                static_cast<int>(encodedSize),
-                &width, &height, &channels, 4);
+        if (encoded != nullptr) {
+            if (encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+                decoded = stbi_load_from_memory(
+                    static_cast<const stbi_uc*>(encoded),
+                    static_cast<int>(encodedSize),
+                    &width, &height, &channels, 4);
+            }
+            if (decoded == nullptr) {
+                decodeWebP(static_cast<const std::uint8_t*>(encoded), encodedSize);
+            }
         }
         if (encoded != nullptr) SDL_free(encoded);
     }
     if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
+        if (decoded != nullptr) freeDecoded(decoded);
         std::cerr << "[Renderer3D] Material image decode failed: "
                   << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
         return nullptr;
@@ -659,7 +677,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     const std::uint64_t outBytes64 =
         static_cast<std::uint64_t>(outWidth) * outHeight * 4ULL;
     if (outBytes64 > std::numeric_limits<Uint32>::max()) {
-        stbi_image_free(decoded);
+        freeDecoded(decoded);
         return nullptr;
     }
 
@@ -749,7 +767,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     }
 
     SDL_GPUTexture* texture = uploadMaterialPixels(device, pixels, outWidth, outHeight, srgb);
-    stbi_image_free(decoded);
+    freeDecoded(decoded);
     return texture;
 }
 

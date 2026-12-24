@@ -1,5 +1,7 @@
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 
+#include <meshoptimizer.h>
+
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -227,6 +229,100 @@ int main() {
     }
     std::filesystem::remove(path, removeError);
 
-    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\n";
+
+    // WebP-only textures selected through EXT_texture_webp must remain usable
+    // by the renderer's WebP fallback decoder.
+    std::string webpJson = json;
+    const auto replaceOnce = [](std::string& value, const std::string& from,
+        const std::string& to) {
+        const std::size_t position = value.find(from);
+        if (position == std::string::npos) return false;
+        value.replace(position, from.size(), to);
+        return true;
+    };
+    if (!replaceOnce(webpJson, "\"test-texture.png\"", "\"test-texture.webp\"") ||
+        !replaceOnce(webpJson, "\"textures\":[{\"source\":0}]",
+            "\"textures\":[{\"extensions\":{\"EXT_texture_webp\":{\"source\":0}}}]") ||
+        !replaceOnce(webpJson, "\"KHR_texture_transform\"],",
+            "\"KHR_texture_transform\",\"EXT_texture_webp\"],") ||
+        !replaceOnce(webpJson, "\"extensionsUsed\":[",
+            "\"extensionsRequired\":[\"EXT_texture_webp\"],\"extensionsUsed\":[") ) {
+        std::cerr << "Could not create WebP texture fixture.\\n";
+        return 1;
+    }
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(webpJson.data(),
+            static_cast<std::streamsize>(webpJson.size()))) {
+            std::cerr << "Could not write WebP texture fixture.\\n";
+            return 1;
+        }
+    }
+    Mesh3D webpMesh;
+    if (!loadGLTF3D(path.string(), webpMesh, &error) ||
+        webpMesh.materials.size() != 2 ||
+        webpMesh.materials[1].baseColorTexture.path.find("test-texture.webp") == std::string::npos) {
+        std::cerr << "EXT_texture_webp texture source was not imported. "
+                  << error << '\\n';
+        return 1;
+    }
+
+    // Encode a minimal vertex buffer and verify EXT_meshopt_compression is
+    // decoded before the ordinary cgltf accessor unpacking stage.
+    const std::array<float, 9> meshoptPositions{
+        0.0f, 0.0f, 0.0f,
+        1.0f, 0.0f, 0.0f,
+        0.0f, 1.0f, 0.0f
+    };
+    const std::size_t meshoptBound = meshopt_encodeVertexBufferBound(3, 12);
+    std::vector<std::uint8_t> meshoptBuffer(meshoptBound);
+    const std::size_t meshoptSize = meshopt_encodeVertexBuffer(
+        meshoptBuffer.data(), meshoptBuffer.size(),
+        meshoptPositions.data(), 3, 12);
+    if (meshoptSize == 0) {
+        std::cerr << "Could not encode meshopt regression fixture.\\n";
+        return 1;
+    }
+    meshoptBuffer.resize(meshoptSize);
+    const std::size_t compressedOffset = meshoptBuffer.size();
+    appendBytes(meshoptBuffer, meshoptPositions);
+    const std::string meshoptJson =
+        std::string("{")
+        + "\"asset\":{\"version\":\"2.0\"},"
+        + "\"extensionsUsed\":[\"EXT_meshopt_compression\"],"
+        + "\"extensionsRequired\":[\"EXT_meshopt_compression\"],"
+        + "\"buffers\":[{\"byteLength\":" + std::to_string(meshoptBuffer.size())
+        + ",\"uri\":\"data:application/octet-stream;base64,"
+        + base64Encode(meshoptBuffer) + "\"}],"
+        + "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":"
+        + std::to_string(compressedOffset) + ",\"byteLength\":36,"
+        + "\"extensions\":{\"EXT_meshopt_compression\":{\"buffer\":0,"
+        + "\"byteOffset\":0,\"byteLength\":" + std::to_string(meshoptSize)
+        + ",\"byteStride\":12,\"count\":3,\"mode\":\"ATTRIBUTES\"}}}],"
+        + "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,"
+        + "\"count\":3,\"type\":\"VEC3\"}],"
+        + "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+        + "\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0"
+        + "}";
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(meshoptJson.data(),
+            static_cast<std::streamsize>(meshoptJson.size()))) {
+            std::cerr << "Could not write meshopt regression fixture.\\n";
+            return 1;
+        }
+    }
+    Mesh3D meshoptMesh;
+    if (!loadGLTF3D(path.string(), meshoptMesh, &error) ||
+        meshoptMesh.vertices.size() != 3 ||
+        !near(meshoptMesh.vertices[1].position.x, 1.0f) ||
+        !near(meshoptMesh.vertices[2].position.y, 1.0f)) {
+        std::cerr << "EXT_meshopt_compression vertex data was not decoded. "
+                  << error << '\\n';
+        return 1;
+    }
+    std::filesystem::remove(path, removeError);
+
+    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed, including WebP and meshopt asset paths.\n";
     return 0;
 }
