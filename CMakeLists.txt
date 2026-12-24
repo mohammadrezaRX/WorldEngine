@@ -311,6 +311,18 @@ if(ANDROID)
     else()
         set(WORLDENGINE_ANDROID_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/AndroidTemplate/app/src/main/assets")
     endif()
+    set(WORLDENGINE_ANDROID_ASSET_COMMANDS)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported")
+        list(APPEND WORLDENGINE_ANDROID_ASSET_COMMANDS
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/Font" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
+            COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
+            COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Models" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazModels" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-model-assets.cmake"
+        )
+    endif()
+
     add_custom_target(WorldEngineAndroidAssets
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/world_3d.vert.spv"
@@ -322,18 +334,7 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/ui_sprite.frag.spv"
-        # Game-specific assets are optional: standalone Engine builds must
-        # remain independent of the Pishtaz project.
-        if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported")
-    # Package Pishtaz-owned content through the Engine's Android asset stage.
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/PNG" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/PNG"
-            COMMAND "${CMAKE_COMMAND}" -E make_directory "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
-            COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/UI/Kenney/Font" "${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazUI/Font"
-            COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Textures" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazTextures" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-pbr-assets.cmake"
-            COMMAND "${CMAKE_COMMAND}" "-DASSET_SOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Assets/Imported/Models" "-DASSET_DESTINATION_DIR=${WORLDENGINE_ANDROID_ASSET_DIR}/PishtazModels" -P "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz/Tools/copy-model-assets.cmake"
-    
-        endif()
+        ${WORLDENGINE_ANDROID_ASSET_COMMANDS}
         DEPENDS WorldEngineShaders
         VERBATIM
     )
