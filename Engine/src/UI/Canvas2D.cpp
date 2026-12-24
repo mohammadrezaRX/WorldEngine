@@ -496,13 +496,13 @@ bool Canvas2D::handleEvent(const InputEvent& event) {
         }
         const auto mouseCapture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
             [](const PointerCapture& capture) { return capture.kind == PointerKind::Mouse; });
-        const CanvasWidgetId moveTarget = mouseCapture != pointerCaptures_.end()
-            ? mouseCapture->widget : target;
+        const bool mouseCaptured = mouseCapture != pointerCaptures_.end();
+        const CanvasWidgetId moveTarget = mouseCaptured ? mouseCapture->widget : target;
         if (moveTarget != 0) {
             dispatch({CanvasEventType::PointerMove, moveTarget, 0,
                 eventPosition(event), 0});
         }
-        return target != 0 || mouseCapture != pointerCaptures_.end();
+        return target != 0 || mouseCaptured;
     }
     if (touchMotion) {
         const auto touchCapture = std::find_if(pointerCaptures_.begin(), pointerCaptures_.end(),
