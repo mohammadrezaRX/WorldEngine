@@ -2,7 +2,7 @@ name: Your World Android APK
 
 on:
   push:
-    branches: [YourWorld]
+    branches: [YourWorld, 'fix/**']
     paths:
       - "Android/**"
       - "Game/**"
@@ -14,7 +14,7 @@ on:
       - ".gitmodules"
       - ".github/workflows/android-apk.yml"
   pull_request:
-    branches: [YourWorld]
+    branches: [YourWorld, 'fix/**']
     paths:
       - "Android/**"
       - "Game/**"

@@ -135,7 +135,14 @@ int validateGranularPile(const ParticleGeometry& grain) {
 
     auto settings = validationSettings();
     settings.gravity = {0.0f, -9.81f, 0.0f};
-    settings.solver.velocityIterations = 48U;
+    // A granular pile is dissipative, unlike the free-flight conservation
+    // fixture. Apply mild bulk damping while retaining the validated normal
+    // contact-correction settings. This box-pile regression intentionally keeps
+    // rolling/torsional resistance disabled so it isolates the base contact
+    // solver's settling response rather than mixing in a second resistance model.
+    settings.linearDampingPerSecond = 0.28f;
+    settings.angularDampingPerSecond = 0.36f;
+    settings.solver.velocityIterations = 64U;
     SimulationWorld world(settings);
 
     if (!world.addStaticBody(1U, floor, {0.0f,-0.5f,0.0f},

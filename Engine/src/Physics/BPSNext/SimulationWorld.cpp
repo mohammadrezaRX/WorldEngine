@@ -561,7 +561,16 @@ bool SimulationWorld::removeBody(std::uint64_t id) noexcept {
         return false;
     }
     const std::size_t index = indexed->second;
+    // Removing any body can remove a support from a resting pile. We do not
+    // maintain a separate contact-dependency graph, so conservatively wake all
+    // sleeping dynamics before the next step rather than letting an unsupported
+    // body remain frozen forever.
     bodies_.erase(bodies_.begin() + static_cast<std::ptrdiff_t>(index));
+    for (SimulationBody& body : bodies_) {
+        if (body.isStatic) continue;
+        body.isSleeping = false;
+        body.sleepTimerSeconds = 0.0f;
+    }
     bodyIndexById_.erase(indexed);
     for (std::size_t i = index; i < bodies_.size(); ++i) {
         bodyIndexById_[bodies_[i].id] = i;

@@ -382,6 +382,16 @@ if(WORLDENGINE_BUILD_TESTS)
         COMMAND WorldEngineBPSNextGrainPopulationTests
     )
 
+
+    add_executable(WorldEngineBPSProbeSystemTests
+        Tests/Physics/BPSProbeSystemTests.cpp
+    )
+    target_link_libraries(WorldEngineBPSProbeSystemTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineBPSProbeSystem
+        COMMAND WorldEngineBPSProbeSystemTests
+    )
+
     add_executable(WorldEngineBPSNextAdaptiveResolutionTests
         Tests/Physics/BPSNextAdaptiveResolutionTests.cpp
     )
@@ -474,6 +484,7 @@ if(MSVC)
                    WorldEngineBPSNextBranchingEngineTests
                    WorldEngineBPSNextDemBridgeTests
                    WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSProbeSystemTests
                    WorldEngineBPSNextAdaptiveResolutionTests
                    WorldEngineBPSNextMergingEngineTests
                    WorldEngineBPSNextGranularContactTests
@@ -504,6 +515,7 @@ else()
                    WorldEngineBPSNextBranchingEngineTests
                    WorldEngineBPSNextDemBridgeTests
                    WorldEngineBPSNextGrainPopulationTests
+                   WorldEngineBPSProbeSystemTests
                    WorldEngineBPSNextAdaptiveResolutionTests
                    WorldEngineBPSNextMergingEngineTests
                    WorldEngineBPSNextGranularContactTests

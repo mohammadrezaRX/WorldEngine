@@ -1,7 +1,7 @@
 name: WorldEngine CI
 on:
   push:
-    branches: [main, YourWorld, Pishtaz]
+    branches: [main, YourWorld, Pishtaz, 'fix/**']
   pull_request:
     branches: [main, YourWorld, Pishtaz]
   workflow_dispatch:
