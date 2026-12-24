@@ -267,13 +267,12 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
     roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
     groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
-    sidewalkSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(1.6f, 354.0f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     arrowMesh_ = renderer.createMesh(makeArrowMesh());
     if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
-        groundSurfaceMesh_ == 0 || sidewalkSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
+        groundSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
         wheelMesh_ == 0 || suspensionSpringMesh_ == 0 || arrowMesh_ == 0) return false;
 
 #if defined(__ANDROID__)
@@ -286,16 +285,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     roadTextures_ = loadPbrTextureSet(renderer, "Asphalt033", 1024, true);
     groundTextures_ = loadPbrTextureSet(renderer, "Grass001", 512, true);
-    sidewalkTextures_ = loadPbrTextureSet(renderer, "Concrete034", 512, false);
     if (!hasPbrTextureSet(roadTextures_, true) ||
         !hasPbrTextureSet(groundTextures_, true)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET FAILED] Required road or ground PBR texture is missing.");
         return false;
-    }
-    if (!hasPbrTextureSet(sidewalkTextures_)) {
-        SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET OMITTED] Sidewalk mesh will not be drawn because its own PBR texture failed to load.");
     }
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
@@ -333,7 +327,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     std::cout << "[Pishtaz] PBR texture sets: road=" << hasPbrTextureSet(roadTextures_)
               << ", ground=" << hasPbrTextureSet(groundTextures_)
-              << ", sidewalks=" << hasPbrTextureSet(sidewalkTextures_) << '\n';
+              << '\n';
 
 
     if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModel_, true)) {
@@ -844,16 +838,6 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
         material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
-    if (hasPbrTextureSet(sidewalkTextures_)) {
-        for (const float side : {-1.0f, 1.0f}) {
-            yw::Transform3D sidewalk;
-            sidewalk.position = {side * 6.875f, -0.012f, 165.0f};
-            sidewalk.scale = {1.75f, 0.035f, 390.0f};
-            renderer.drawPbrTexturedMesh(sidewalkSurfaceMesh_, sidewalk,
-                material({1.0f, 1.0f, 1.0f}, 0.92f), sidewalkTextures_);
-        }
-    }
-
     for (const WorldModelInstance& instance : worldModelInstances_)
         renderer.drawModel(instance.model, instance.transform);
 
@@ -879,7 +863,6 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
     if (roadSurfaceMesh_ != 0) renderer.destroyMesh(roadSurfaceMesh_);
     if (groundSurfaceMesh_ != 0) renderer.destroyMesh(groundSurfaceMesh_);
-    if (sidewalkSurfaceMesh_ != 0) renderer.destroyMesh(sidewalkSurfaceMesh_);
     if (hudPanelMesh_ != 0) renderer.destroyMesh(hudPanelMesh_);
     if (wheelMesh_ != 0) renderer.destroyMesh(wheelMesh_);
     if (suspensionSpringMesh_ != 0) renderer.destroyMesh(suspensionSpringMesh_);
@@ -891,15 +874,12 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
         roadTextures_.roughness, roadTextures_.ambientOcclusion,
         groundTextures_.baseColor, groundTextures_.normal,
         groundTextures_.roughness, groundTextures_.ambientOcclusion,
-        sidewalkTextures_.baseColor, sidewalkTextures_.normal,
-        sidewalkTextures_.roughness, sidewalkTextures_.ambientOcclusion,
     };
     for (const auto texture : worldTextures) {
         if (texture != 0) renderer.destroyUiTexture(texture);
     }
     roadTextures_ = {};
     groundTextures_ = {};
-    sidewalkTextures_ = {};
     touchButtonNormalTexture_ = touchButtonPressedTexture_ = 0;
 
 
@@ -917,7 +897,7 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     destroyModel(garageModel_);
     worldModelInstances_.clear();
     cubeMesh_ = planeMesh_ = roadSurfaceMesh_ = groundSurfaceMesh_ =
-        sidewalkSurfaceMesh_ = hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
+        hudPanelMesh_ = wheelMesh_ = suspensionSpringMesh_ =
         arrowMesh_ = 0;
     carBodyId_ = 0;
 }
