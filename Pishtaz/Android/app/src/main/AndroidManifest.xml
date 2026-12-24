@@ -4,7 +4,7 @@
     <uses-feature
         android:name="android.hardware.vulkan.version"
         android:required="true"
-        android:version="4202496" />
+        android:version="4198400" />
 
     <application
         android:allowBackup="false"

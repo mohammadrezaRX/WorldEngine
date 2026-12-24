@@ -20,3 +20,14 @@ License for all Mint models: CC0 1.0 Universal; commercial use, modification and
 License text: https://creativecommons.org/publicdomain/zero/1.0/
 
 Note: the Mint vehicles are static single-mesh GLBs with embedded textures. Their wheels are not separate animated nodes; separate wheel visuals/rigging are still required for the game's independently simulated wheel physics.
+- Environment/banner-tower-green.glb — Banner Tower Green (Kenney Racing Kit)
+- Environment/banner-tower-red.glb — Banner Tower Red (Kenney Racing Kit)
+- Environment/barrier-wall.glb — Barrier Wall (Kenney Racing Kit)
+- Environment/fence-straight.glb — Fence Straight (Kenney Racing Kit)
+- Environment/grand-stand-awning.glb — Grand Stand Awning (Kenney Racing Kit)
+- Environment/grand-stand-covered.glb — Grand Stand Covered (Kenney Racing Kit)
+- Environment/pits-office-roof.glb — Pits Office Roof (Kenney Racing Kit)
+- Environment/tent-long.glb — Tent Long (Kenney Racing Kit)
+- Environment/tent.glb — Tent (Kenney Racing Kit)
+- Environment/tree-pine.glb — Tree Pine (Kenney Toy Car Kit)
+- Environment/tree-small.glb — Tree Small (Kenney Racing Kit)

@@ -6,6 +6,32 @@ if(NOT EXISTS "${ASSET_SOURCE_DIR}")
     message(FATAL_ERROR "Required GLB model directory is missing: ${ASSET_SOURCE_DIR}")
 endif()
 
+
+set(REQUIRED_MODELS
+    "Vehicles/race-car-red.glb"
+    "Environment/tree-large.glb"
+    "Environment/light-post-modern.glb"
+    "Environment/billboard-low.glb"
+    "Environment/grand-stand.glb"
+    "Environment/pits-garage.glb"
+    "Environment/banner-tower-green.glb"
+    "Environment/banner-tower-red.glb"
+    "Environment/barrier-wall.glb"
+    "Environment/fence-straight.glb"
+    "Environment/grand-stand-awning.glb"
+    "Environment/grand-stand-covered.glb"
+    "Environment/pits-office-roof.glb"
+    "Environment/tent-long.glb"
+    "Environment/tent.glb"
+    "Environment/tree-pine.glb"
+    "Environment/tree-small.glb"
+)
+foreach(MODEL IN LISTS REQUIRED_MODELS)
+    if(NOT EXISTS "${ASSET_SOURCE_DIR}/${MODEL}")
+        message(FATAL_ERROR "Required imported model is missing: ${ASSET_SOURCE_DIR}/${MODEL}")
+    endif()
+endforeach()
+
 file(GLOB_RECURSE GLB_FILES "${ASSET_SOURCE_DIR}/*.glb")
 if(NOT GLB_FILES)
     message(FATAL_ERROR "No GLB model files found in: ${ASSET_SOURCE_DIR}")
