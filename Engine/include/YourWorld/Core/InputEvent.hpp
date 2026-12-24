@@ -28,7 +28,9 @@ struct InputEvent final {
     float touchX = 0.0f;
     float touchY = 0.0f;
     float touchPressure = 0.0f;
+    // SDL touch device id; may be shared by multiple simultaneous fingers.
     std::int64_t touchId = 0;
+    // Unique active contact id used for per-pointer capture and multi-touch routing.
     std::int64_t fingerId = 0;
 };
 } // namespace yw

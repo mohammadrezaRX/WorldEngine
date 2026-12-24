@@ -1,0 +1,23 @@
+name: Runner dispatch diagnostic
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/runner-probe.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  runner-probe:
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    steps:
+      - name: Confirm hosted runner was allocated
+        run: |
+          echo "RUNNER_PROBE_STARTED"
+          echo "Runner: $RUNNER_NAME"
+          echo "OS: $RUNNER_OS"
+          echo "Architecture: $RUNNER_ARCH"

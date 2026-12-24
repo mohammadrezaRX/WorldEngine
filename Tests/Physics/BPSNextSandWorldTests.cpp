@@ -161,8 +161,8 @@ int main(){
   return fail("bridge clear releases all static and dynamic geometry ownership");
 
  std::cout<<"SAND_WORLD arenaBodies=5 settlingY="<<heightBeforeRemoval
-  <<" wasSleepingBeforeFloorRemoval="<<wasSleepingBeforeRemoval
-  <<" staticRemaining="<<bridge.staticBodyCount()<<'\n';
+  <<" staticRemaining="<<bridge.staticBodyCount()
+  <<" wasSleepingBeforeFloorRemoval="<<wasSleepingBeforeRemoval<<'\n';
  std::cout<<"PASS: BPSNext sand-world environment integration tests.\n";
  return 0;
 }

@@ -31,8 +31,16 @@ bool Window::create(
     if (impl_ == nullptr) impl_ = new Impl{};
     impl_->ownsSdlVideo = true;
 
-    const SDL_WindowFlags flags = static_cast<SDL_WindowFlags>(
-        SDL_WINDOW_RESIZABLE | (useVulkanGPU ? SDL_WINDOW_VULKAN : 0));
+    SDL_WindowFlags flags = static_cast<SDL_WindowFlags>(
+        useVulkanGPU ? SDL_WINDOW_VULKAN : 0);
+#if defined(__ANDROID__)
+    // Android uses the physical display surface rather than a desktop-sized
+    // resizable window, preserving the device's display density.
+    flags = static_cast<SDL_WindowFlags>(
+        flags | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+#else
+    flags = static_cast<SDL_WindowFlags>(flags | SDL_WINDOW_RESIZABLE);
+#endif
     impl_->handle = SDL_CreateWindow(title.c_str(), width, height, flags);
     if (impl_->handle == nullptr) {
         std::cerr << "[Platform] SDL_CreateWindow failed: " << SDL_GetError() << '\n';

@@ -2,7 +2,7 @@ name: Your World Android APK
 
 on:
   push:
-    branches: [YourWorld, 'fix/**']
+    branches: [main, YourWorld]
     paths:
       - "Android/**"
       - "Game/**"
@@ -12,9 +12,9 @@ on:
       - "External/**"
       - "CMakeLists.txt"
       - ".gitmodules"
-      - ".github/workflows/android-apk.yml"
+      - ".github/workflows/your-world-android.yml"
   pull_request:
-    branches: [YourWorld, 'fix/**']
+    branches: [main, YourWorld]
     paths:
       - "Android/**"
       - "Game/**"
@@ -24,6 +24,7 @@ on:
       - "External/**"
       - "CMakeLists.txt"
       - ".gitmodules"
+      - ".github/workflows/your-world-android.yml"
   workflow_dispatch:
 
 permissions:
