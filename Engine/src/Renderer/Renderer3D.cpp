@@ -1707,9 +1707,9 @@ void Renderer3D::drawSandSurface() noexcept {
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
-    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
-    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
-    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lightDirection[0] = -impl_->sunDirection.x;
+    fragmentUniforms.lightDirection[1] = -impl_->sunDirection.y;
+    fragmentUniforms.lightDirection[2] = -impl_->sunDirection.z;
     // Soft ambient fill keeps the shaded face of the dune sand-readable.
     fragmentUniforms.lighting[0] = 0.50f;
     fragmentUniforms.lighting[1] = 3.50f;
@@ -1743,9 +1743,9 @@ void Renderer3D::drawSandParticles() noexcept {
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
-    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
-    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
-    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lightDirection[0] = -impl_->sunDirection.x;
+    fragmentUniforms.lightDirection[1] = -impl_->sunDirection.y;
+    fragmentUniforms.lightDirection[2] = -impl_->sunDirection.z;
     fragmentUniforms.lighting[0] = 0.26f;
     fragmentUniforms.lighting[1] = 3.50f;
     fragmentUniforms.lighting[2] = 3.32f;
@@ -2069,9 +2069,9 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
     fragmentUniforms.cameraPosition[3] = 1.0f;
-    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
-    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
-    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lightDirection[0] = -impl_->sunDirection.x;
+    fragmentUniforms.lightDirection[1] = -impl_->sunDirection.y;
+    fragmentUniforms.lightDirection[2] = -impl_->sunDirection.z;
     fragmentUniforms.lightDirection[3] = 0.0f;
     fragmentUniforms.materialParameters[0] = std::clamp(material.roughness, 0.045f, 1.0f);
     fragmentUniforms.materialParameters[1] = std::clamp(material.metallic, 0.0f, 1.0f);
