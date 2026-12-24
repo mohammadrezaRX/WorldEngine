@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <iostream>
 #include <string>
+#include <utility>
 
 namespace pishtaz {
 namespace {
@@ -372,6 +373,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
         std::vector<RuntimeModelPart> pendingParts;
         pendingParts.reserve(imported.size());
+        bool vehicleHasBaseColorTexture = false;
         for (const ImportedGlbPrimitive& primitive : imported) {
             RuntimeModelPart part;
             if (!resolveImage(primitive.baseColorImage, part.textures.baseColor) ||
@@ -389,17 +391,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 return false;
             }
 
-            // The selected player/parked vehicle must provide its own base-color
-            // image. No painted-metal pack or other model is allowed to replace it.
-            if (vehicleModel && part.textures.baseColor == 0) {
-                for (const RuntimeModelPart& created : pendingParts)
-                    if (created.mesh != 0) renderer.destroyMesh(created.mesh);
-                releasePendingTextures();
-                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                    "[Pishtaz][GLB MATERIAL FAILED] Vehicle %s contains a primitive without its own base-color texture.",
-                    relativePath.c_str());
-                return false;
-            }
+            // A vehicle must contain its own painted/base-color map, but
+            // textureless glass, chrome or trim primitives keep their authored
+            // glTF material factors instead of borrowing another texture.
+            vehicleHasBaseColorTexture = vehicleHasBaseColorTexture ||
+                part.textures.baseColor != 0;
 
             part.mesh = renderer.createMesh(primitive.mesh);
             if (part.mesh == 0) {
@@ -413,6 +409,15 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             }
             part.material = primitive.material;
             pendingParts.push_back(part);
+        }
+        if (vehicleModel && !vehicleHasBaseColorTexture) {
+            for (const RuntimeModelPart& created : pendingParts)
+                if (created.mesh != 0) renderer.destroyMesh(created.mesh);
+            releasePendingTextures();
+            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
+                "[Pishtaz][GLB MATERIAL FAILED] Vehicle %s has no base-color image.",
+                relativePath.c_str());
+            return false;
         }
 
         destination = std::move(pendingParts);
