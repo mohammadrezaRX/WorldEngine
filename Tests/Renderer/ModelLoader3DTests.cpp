@@ -44,42 +44,53 @@ void appendBytes(std::vector<std::uint8_t>& output, const T& values) {
 int main() {
     using namespace yw::renderer;
 
-    // Three positions, three normals, UV0 and three 16-bit triangle indices.
+    // Exercise sparse POSITION and sparse index accessors alongside regular
+    // normal/UV buffers. Sparse values are embedded in the same data URI.
     std::vector<std::uint8_t> binary;
-    const std::array<float, 9> positions{
-        0.0f, 0.0f, 0.0f,
-        1.0f, 0.0f, 0.0f,
-        0.0f, 1.0f, 0.0f
-    };
+    const std::array<std::uint8_t, 1> sparsePositionIndex{1};
+    const std::array<std::uint8_t, 3> paddingA{0, 0, 0};
+    const std::array<float, 3> sparsePositionValue{1.0f, 0.0f, 0.0f};
     const std::array<float, 9> normals{
         0.0f, 0.0f, 1.0f,
         0.0f, 0.0f, 1.0f,
         0.0f, 0.0f, 1.0f
     };
     const std::array<float, 6> uvs{0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f};
-    const std::array<std::uint16_t, 3> indices{0, 1, 2};
-    appendBytes(binary, positions);
+    const std::array<std::uint8_t, 3> sparseIndexOffsets{0, 1, 2};
+    const std::array<std::uint8_t, 1> paddingB{0};
+    const std::array<std::uint16_t, 3> sparseTriangleValues{0, 1, 2};
+    appendBytes(binary, sparsePositionIndex);
+    appendBytes(binary, paddingA);
+    appendBytes(binary, sparsePositionValue);
     appendBytes(binary, normals);
     appendBytes(binary, uvs);
-    appendBytes(binary, indices);
+    appendBytes(binary, sparseIndexOffsets);
+    appendBytes(binary, paddingB);
+    appendBytes(binary, sparseTriangleValues);
 
     const std::filesystem::path path =
         std::filesystem::temp_directory_path() / "WorldEngineModelLoader3DTest.gltf";
     const std::string json =
         std::string("{")
         + "\"asset\":{\"version\":\"2.0\"},"
-        + "\"buffers\":[{\"byteLength\":102,\"uri\":\"data:application/octet-stream;base64,"
+        + "\"buffers\":[{\"byteLength\":86,\"uri\":\"data:application/octet-stream;base64,"
         + base64Encode(binary) + "\"}],"
         + "\"bufferViews\":["
-        + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},"
-        + "{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
-        + "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":24},"
-        + "{\"buffer\":0,\"byteOffset\":96,\"byteLength\":6}],"
+        + "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":1},"
+        + "{\"buffer\":0,\"byteOffset\":4,\"byteLength\":12},"
+        + "{\"buffer\":0,\"byteOffset\":16,\"byteLength\":36},"
+        + "{\"buffer\":0,\"byteOffset\":52,\"byteLength\":24},"
+        + "{\"buffer\":0,\"byteOffset\":76,\"byteLength\":3},"
+        + "{\"buffer\":0,\"byteOffset\":80,\"byteLength\":6}],"
         + "\"accessors\":["
-        + "{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
-        + "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
-        + "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
-        + "{\"bufferView\":3,\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\"}],"
+        + "{\"componentType\":5126,\"count\":3,\"type\":\"VEC3\","
+        + "\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":0,\"componentType\":5121},"
+        + "\"values\":{\"bufferView\":1}}},"
+        + "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+        + "{\"bufferView\":3,\"componentType\":5126,\"count\":3,\"type\":\"VEC2\"},"
+        + "{\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\","
+        + "\"sparse\":{\"count\":3,\"indices\":{\"bufferView\":4,\"componentType\":5121},"
+        + "\"values\":{\"bufferView\":5}}}],"
         + "\"materials\":[{\"pbrMetallicRoughness\":{"
         + "\"baseColorFactor\":[0.8,0.2,0.1,0.65],"
         + "\"metallicFactor\":0.25,\"roughnessFactor\":0.5},"
@@ -135,7 +146,8 @@ int main() {
     if (!near(first.position.x, 2.0f) ||
         !near(first.position.y, 3.0f) ||
         !near(first.position.z, 4.0f) ||
-        !near(first.normal.z, 1.0f)) {
+        !near(first.normal.z, 1.0f) ||
+        !near(mesh.vertices[1].position.x, 3.0f)) {
         std::cerr << "glTF node transform or normal import failed.\n";
         return 1;
     }
