@@ -68,7 +68,7 @@ their GPU textures. Texture handles supplied to addImage are never destroyed by 
 ## Input and event routing
 
 Pass Engine InputEvent values to handleEvent before updating/rendering the scene.
-Mouse and normalized touch coordinates are converted to Canvas pixel coordinates. The
+Mouse and normalized touch coordinates are converted to Canvas pixel coordinates. Multiple independent touch IDs can hold different widgets simultaneously. The
 active pointer captures a pressed button until its matching release or focus loss; another
 touch ID cannot release that press. Disabling/removing a parent cancels descendant focus
 and pointer capture.

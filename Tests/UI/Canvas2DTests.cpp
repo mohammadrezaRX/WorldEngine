@@ -66,6 +66,8 @@ int main() {
     event.touchId = 202;
     event.touchX = 0.4f;
     if (!multiTouchCanvas.handleEvent(event)) return fail("Second concurrent touch was not captured.");
+    if (leftTouchButton == 0 || rightTouchButton == 0)
+        return fail("Concurrent touch widgets were not created.");
     event.type = InputEventType::TouchUp;
     event.touchId = 101;
     if (!multiTouchCanvas.handleEvent(event) || leftClicks != 1 || rightClicks != 0)

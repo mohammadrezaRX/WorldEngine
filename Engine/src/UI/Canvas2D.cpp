@@ -446,11 +446,12 @@ bool Canvas2D::dispatch(CanvasEvent event) {
 bool Canvas2D::handleEvent(const InputEvent& event) {
     if (event.type == InputEventType::FocusLost) {
         const bool captured = !pointerCaptures_.empty() || focused_ != 0;
-        for (const PointerCapture& capture : pointerCaptures_) {
+        const auto cancelledPointers = pointerCaptures_;
+        pointerCaptures_.clear();
+        for (const PointerCapture& capture : cancelledPointers) {
             dispatch({CanvasEventType::PointerCancel, capture.widget, 0, {},
                 capture.id});
         }
-        pointerCaptures_.clear();
         if (focused_ != 0) dispatch({CanvasEventType::FocusLost, focused_});
         hovered_ = focused_ = 0;
         return captured;
