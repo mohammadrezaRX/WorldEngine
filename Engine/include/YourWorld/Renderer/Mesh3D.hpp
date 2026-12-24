@@ -3,6 +3,7 @@
 #include "YourWorld/Math/Vec2.hpp"
 #include "YourWorld/Math/Vec3.hpp"
 
+#include <array>
 #include <cstdint>
 #include <vector>
 
@@ -12,6 +13,10 @@ struct MeshVertex3D final {
     Vec3 position{};
     Vec3 normal{0.0f, 1.0f, 0.0f};
     Vec2 uv{};
+    Vec2 uv1{};
+    // xyz = tangent direction, w = handedness; w=0 requests derivative TBN.
+    std::array<float, 4> tangent{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 4> color{1.0f, 1.0f, 1.0f, 1.0f};
 };
 
 struct Mesh3D final {
