@@ -289,14 +289,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     // GLB models commonly omit optional normal/roughness maps. Use neutral
     // 1x1 PPM maps instead of borrowing the concrete sidewalk normal map.
     // The neutral tangent normal (0.5, 0.5, 1.0) preserves the mesh normals.
-    constexpr char neutralNormalPpm[] = "P3\n1 1\n255\n128 128 255\n";
-    constexpr char neutralRoughnessPpm[] = "P3\n1 1\n255\n255 255 255\n";
+    constexpr std::array<std::uint8_t, 14> neutralNormalPpm{{
+        'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 128, 128, 255
+    }};
+    constexpr std::array<std::uint8_t, 14> neutralRoughnessPpm{{
+        'P', '6', '\n', '1', ' ', '1', '\n', '2', '5', '5', '\n', 255, 255, 255
+    }};
     neutralNormalTexture_ = renderer.createWorldTextureFromMemory(
-        reinterpret_cast<const std::uint8_t*>(neutralNormalPpm),
-        sizeof(neutralNormalPpm) - 1U, 1);
+        neutralNormalPpm.data(), neutralNormalPpm.size(), 1);
     neutralRoughnessTexture_ = renderer.createWorldTextureFromMemory(
-        reinterpret_cast<const std::uint8_t*>(neutralRoughnessPpm),
-        sizeof(neutralRoughnessPpm) - 1U, 1);
+        neutralRoughnessPpm.data(), neutralRoughnessPpm.size(), 1);
     if (neutralNormalTexture_ == 0 || neutralRoughnessTexture_ == 0) {
         SDL_LogWarn(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][PBR] Could not create neutral fallback maps; GLB textures will use material colors.");
