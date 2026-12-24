@@ -73,6 +73,8 @@ active pointer captures a pressed button until its matching release or focus los
 touch ID cannot release that press. Disabling/removing a parent cancels descendant focus
 and pointer capture.
 
-CanvasEvent handlers can be attached to any widget. Events bubble from the target through
-its parent chain; returning true marks the event handled and stops bubbling. Keyboard
-navigation supports Tab focus traversal and Space activation for focusable buttons.
+CanvasEvent handlers can be attached to any widget. Pointer enter/leave/move/down/up/cancel
+and click events bubble from the target through its parent chain; captured pointer movement
+continues to route to the pressed widget even when the pointer leaves its bounds. Returning
+true marks the event handled and stops bubbling. Keyboard navigation supports Tab focus
+traversal and Space activation for focusable buttons.
