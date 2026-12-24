@@ -35,9 +35,9 @@ target_link_libraries(${PISHTAZ_TARGET} PRIVATE WorldEngine::Engine SDL3::SDL3 m
 target_include_directories(${PISHTAZ_TARGET} PRIVATE
     "${WORLDENGINE_ROOT}/Engine/ThirdParty/cgltf")
 target_compile_definitions(${PISHTAZ_TARGET} PRIVATE
-    PISHTAZ_UI_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/UI/Kenney"
-    PISHTAZ_TEXTURE_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Textures"
-    PISHTAZ_MODEL_ASSET_DIR="${CMAKE_CURRENT_LIST_DIR}/Assets/Imported/Models")
+    PISHTAZ_UI_ASSET_DIR="Assets/Imported/UI/Kenney"
+    PISHTAZ_TEXTURE_ASSET_DIR="Assets/Imported/Textures"
+    PISHTAZ_MODEL_ASSET_DIR="Assets/Imported/Models")
 
 if(MSVC)
     target_compile_options(${PISHTAZ_TARGET} PRIVATE /W4 /permissive- /Zc:preprocessor)
@@ -49,3 +49,15 @@ set_target_properties(${PISHTAZ_TARGET} PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin"
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib"
 )
+
+if(NOT ANDROID)
+    # Copy imported runtime assets beside the executable. Desktop code resolves
+    # these paths from SDL_GetBasePath(), not from the temporary CI checkout.
+    add_custom_command(TARGET ${PISHTAZ_TARGET} POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_LIST_DIR}/Assets/Imported"
+            "$<TARGET_FILE_DIR:${PISHTAZ_TARGET}>/Assets/Imported"
+        COMMENT "Copying Pishtaz runtime assets beside the executable"
+        VERBATIM
+    )
+endif()

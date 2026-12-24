@@ -53,21 +53,27 @@ jobs:
       - name: Build Pishtaz
         run: cmake --build Build/Pishtaz --config Release --target PishtazGame --parallel 2
 
-      - name: Locate Windows executable
-        id: locate-exe
+      - name: Locate Windows release folder
+        id: locate-release
         shell: pwsh
         run: |
           $exe = Get-ChildItem -Path 'Build/Pishtaz/bin' -Filter 'PishtazGame.exe' -File -Recurse |
             Select-Object -First 1
           if (-not $exe) { throw 'PishtazGame.exe was not produced by the build.' }
-          $relativePath = [System.IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $exe.FullName)
+          $releaseDirectory = $exe.Directory.FullName
+          if (-not (Test-Path (Join-Path $releaseDirectory 'Assets/Imported/Models'))) {
+            throw 'Runtime model assets were not copied beside PishtazGame.exe.'
+          }
+          $relativePath = [System.IO.Path]::GetRelativePath($env:GITHUB_WORKSPACE, $releaseDirectory)
           "path=$relativePath" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
-          Get-Item $exe.FullName | Select-Object FullName, Length | Format-Table -AutoSize
+          Get-ChildItem $releaseDirectory -Recurse -File |
+            Measure-Object -Property Length -Sum |
+            Select-Object Count, Sum | Format-Table -AutoSize
 
-      - name: Upload Windows executable
+      - name: Upload Windows release package
         uses: actions/upload-artifact@v4
         with:
           name: pishtaz-windows-x64-release
-          path: ${{ steps.locate-exe.outputs.path }}
+          path: ${{ steps.locate-release.outputs.path }}/
           if-no-files-found: error
           retention-days: 14

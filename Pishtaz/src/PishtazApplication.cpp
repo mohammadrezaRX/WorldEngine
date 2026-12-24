@@ -60,11 +60,22 @@ yw::renderer::Mesh3D makeTiledPlaneMesh(float tilingU, float tilingV) {
     return mesh;
 }
 
+#if !defined(__ANDROID__)
+std::string desktopAssetRoot(const char* relativeRoot) {
+    const char* basePath = SDL_GetBasePath();
+    std::string root = basePath != nullptr ? basePath : "";
+    if (!root.empty() && root.back() != '/' && root.back() != '\\')
+        root.push_back('/');
+    root += relativeRoot;
+    return root;
+}
+#endif
+
 std::string textureAssetPath(const std::string& pack, const std::string& fileName) {
 #if defined(__ANDROID__)
     return "PishtazTextures/" + pack + "/" + fileName;
 #else
-    return std::string(PISHTAZ_TEXTURE_ASSET_DIR) + "/" + pack + "/" + fileName;
+    return desktopAssetRoot(PISHTAZ_TEXTURE_ASSET_DIR) + "/" + pack + "/" + fileName;
 #endif
 }
 
@@ -72,7 +83,7 @@ std::string modelAssetPath(const std::string& relativePath) {
 #if defined(__ANDROID__)
     return "PishtazModels/" + relativePath;
 #else
-    return std::string(PISHTAZ_MODEL_ASSET_DIR) + "/" + relativePath;
+    return desktopAssetRoot(PISHTAZ_MODEL_ASSET_DIR) + "/" + relativePath;
 #endif
 }
 
@@ -269,7 +280,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
 #else
-    const std::string uiRoot = std::string(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
+    const std::string uiRoot = desktopAssetRoot(PISHTAZ_UI_ASSET_DIR) + "/PNG/Blue/Default/";
 #endif
     touchButtonNormalTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_flat.png");
     touchButtonPressedTexture_ = renderer.createUiTexture(uiRoot + "button_rectangle_depth_gloss.png");
