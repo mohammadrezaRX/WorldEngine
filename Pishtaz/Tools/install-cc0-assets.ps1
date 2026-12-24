@@ -64,7 +64,8 @@ $requiredUiFiles = @(
     'PNG/Extra/Default/icon_arrow_down_light.png',
     'PNG/Extra/Default/icon_arrow_up_light.png'
 )
-$uiAlreadyInstalled = Test-Path -LiteralPath (Join-Path $uiDestination 'LICENSES.txt')
+$uiAlreadyInstalled = (Test-Path -LiteralPath (Join-Path $uiDestination 'License.txt')) -or
+    (Test-Path -LiteralPath (Join-Path $uiDestination 'LICENSES.txt'))
 foreach ($relativePath in $requiredUiFiles) {
     $requiredPath = Join-Path $uiDestination $relativePath
     if (-not (Test-Path -LiteralPath $requiredPath) -or
