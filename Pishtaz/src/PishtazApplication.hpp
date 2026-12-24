@@ -31,20 +31,6 @@ private:
         float y = 0.0f;
     };
 
-    struct Part final {
-        yw::Vec3 offset{};
-        yw::Vec3 scale{1.0f, 1.0f, 1.0f};
-        yw::renderer::Material3D material{};
-        yw::Vec3 rotation{};
-    };
-
-    struct SceneProp final {
-        yw::Transform3D transform{};
-        yw::renderer::Material3D material{};
-        bool sphere = false;
-        bool texturedBuilding = false;
-    };
-
     struct RuntimeModelPart final {
         yw::renderer::MeshHandle mesh = 0;
         yw::renderer::Material3D material{};
@@ -55,6 +41,7 @@ private:
         yw::renderer::MeshHandle mesh = 0;
         yw::Transform3D transform{};
         yw::renderer::Material3D material{};
+        bool paintedBody = false;
     };
 
     void updateTouchControls() noexcept;
@@ -68,11 +55,6 @@ private:
         float arrowRotation,
         const yw::Vec3& color,
         bool pressed) const noexcept;
-    void drawPart(
-        yw::renderer::Renderer3D& renderer,
-        const Part& part,
-        const yw::Vec3& position,
-        const yw::Vec3& rotation) const noexcept;
     void resetCar() noexcept;
     [[nodiscard]] bool createPhysicsScene() noexcept;
 
@@ -86,16 +68,15 @@ private:
     yw::renderer::MeshHandle wheelMesh_ = 0;
     yw::renderer::MeshHandle suspensionSpringMesh_ = 0;
     yw::renderer::MeshHandle arrowMesh_ = 0;
-    yw::renderer::MeshHandle sphereMesh_ = 0;
     yw::renderer::TextureHandle touchButtonNormalTexture_ = 0;
     yw::renderer::TextureHandle touchButtonPressedTexture_ = 0;
     yw::renderer::PbrTextureSet3D roadTextures_{};
     yw::renderer::PbrTextureSet3D groundTextures_{};
-    yw::renderer::PbrTextureSet3D buildingTextures_{};
     yw::renderer::PbrTextureSet3D sidewalkTextures_{};
     yw::renderer::PbrTextureSet3D carPaintTextures_{};
 
     std::vector<RuntimeModelPart> vehicleModelParts_;
+    std::vector<std::vector<RuntimeModelPart>> parkedVehicleModelParts_;
     std::vector<RuntimeModelPart> treeModelParts_;
     std::vector<RuntimeModelPart> lightPostModelParts_;
     std::vector<RuntimeModelPart> billboardModelParts_;
@@ -107,10 +88,6 @@ private:
     yw::PhysicsWorld3D physics_{};
     yw::ObjectId3D carBodyId_ = 0;
 
-    std::vector<Part> carParts_;
-    std::vector<yw::Transform3D> roadMarkings_;
-    std::vector<yw::Transform3D> barriers_;
-    std::vector<SceneProp> cityProps_;
 
     yw::Vec3 carPosition_{0.0f, 0.74f, 0.0f};
     yw::Vec3 carRotation_{};
