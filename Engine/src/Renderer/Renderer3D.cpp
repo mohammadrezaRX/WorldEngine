@@ -603,7 +603,18 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
             source.encodedBytes->data(), static_cast<int>(source.encodedBytes->size()),
             &width, &height, &channels, 4);
     } else if (!source.path.empty()) {
-        decoded = stbi_load(source.path.c_str(), &width, &height, &channels, 4);
+        // SDL_LoadFile resolves packaged Android assets as well as desktop files.
+        // Decode from memory so texture loading uses the same asset I/O path as glTF.
+        std::size_t encodedSize = 0;
+        void* encoded = SDL_LoadFile(source.path.c_str(), &encodedSize);
+        if (encoded != nullptr &&
+            encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            decoded = stbi_load_from_memory(
+                static_cast<const stbi_uc*>(encoded),
+                static_cast<int>(encodedSize),
+                &width, &height, &channels, 4);
+        }
+        if (encoded != nullptr) SDL_free(encoded);
     }
     if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
