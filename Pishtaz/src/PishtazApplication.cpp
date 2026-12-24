@@ -365,8 +365,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
         const auto resolveImage = [&](std::int32_t imageIndex,
             yw::renderer::TextureHandle& handle) {
-            if (imageIndex < 0) return true;
-            if (static_cast<std::size_t>(imageIndex) >= imageHandles.size()) return false;
+            if (imageIndex == -1) return true;
+            if (imageIndex < 0 ||
+                static_cast<std::size_t>(imageIndex) >= imageHandles.size()) return false;
             handle = imageHandles[static_cast<std::size_t>(imageIndex)];
             return handle != 0;
         };
@@ -381,7 +382,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 !resolveImage(primitive.metallicRoughnessImage,
                     part.textures.metallicRoughness) ||
                 !resolveImage(primitive.occlusionImage,
-                    part.textures.ambientOcclusion)) {
+                    part.textures.ambientOcclusion) ||
+                !resolveImage(primitive.emissiveImage,
+                    part.textures.emissive)) {
                 for (const RuntimeModelPart& created : pendingParts)
                     if (created.mesh != 0) renderer.destroyMesh(created.mesh);
                 releasePendingTextures();
@@ -932,7 +935,8 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
         const bool hasAnyTexture = modelTextures.baseColor != 0 ||
             modelTextures.normal != 0 || modelTextures.roughness != 0 ||
             modelTextures.ambientOcclusion != 0 ||
-            modelTextures.metallicRoughness != 0;
+            modelTextures.metallicRoughness != 0 ||
+            modelTextures.emissive != 0;
         if (hasAnyTexture) {
             renderer.drawPbrTexturedMesh(mesh, transform, modelMaterial, modelTextures);
         } else {
