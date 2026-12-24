@@ -24,17 +24,6 @@ on:
       - "External/**"
       - "CMakeLists.txt"
       - ".gitmodules"
-  pull_request:
-    branches: [main]
-    paths:
-      - "Android/**"
-      - "Game/**"
-      - "AndroidTemplate/**"
-      - "Engine/**"
-      - "Assets/**"
-      - "External/**"
-      - "CMakeLists.txt"
-      - ".gitmodules"
       - ".github/workflows/your-world-android.yml"
   workflow_dispatch:
 
