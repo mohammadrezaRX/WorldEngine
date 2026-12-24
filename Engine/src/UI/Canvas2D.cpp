@@ -351,7 +351,6 @@ bool Canvas2D::setBounds(CanvasWidgetId id, Rect2D bounds) noexcept {
     Widget* widget = findWidget(id);
     if (widget == nullptr) return false;
     widget->bounds = bounds;
-    if (widget->type == CanvasWidgetType::Text) widget->wrapWidth = bounds.width;
     return true;
 }
 bool Canvas2D::setEventHandler(CanvasWidgetId id, CanvasEventHandler handler) {
