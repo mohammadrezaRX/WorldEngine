@@ -1826,9 +1826,15 @@ void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
             !std::isfinite(light.position.z)) {
             light.position = {};
         }
-        light.direction = light.direction.normalized();
-        if (light.direction.lengthSquared() < 1.0e-8f) {
+        if (!std::isfinite(light.direction.x) ||
+            !std::isfinite(light.direction.y) ||
+            !std::isfinite(light.direction.z)) {
             light.direction = {0.0f, -1.0f, 0.0f};
+        } else {
+            light.direction = light.direction.normalized();
+            if (light.direction.lengthSquared() < 1.0e-8f) {
+                light.direction = {0.0f, -1.0f, 0.0f};
+            }
         }
         light.innerConeCos = std::isfinite(light.innerConeCos)
             ? std::clamp(light.innerConeCos, -1.0f, 1.0f) : 0.90f;
