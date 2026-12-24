@@ -734,7 +734,7 @@ bool Renderer3D::create(void* nativeWindow) {
         shaderRoot + "/world_texture.frag.spv");
     SDL_GPUShader* worldTextureFragmentShader = createSandShader(
         impl_->device, worldTextureFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
-        4, "PBR world texture fragment");
+        5, "PBR world texture fragment");
     if (worldTextureFragmentShader != nullptr) {
         SDL_GPUGraphicsPipelineCreateInfo worldTextureInfo = pipelineInfo;
         worldTextureInfo.vertex_shader = vertexShader;
@@ -1938,17 +1938,39 @@ void Renderer3D::drawPbrTexturedMesh(
         impl_->worldSampler == nullptr) return;
 
     const auto meshIt = impl_->meshes.find(mesh);
-    const auto baseColorIt = impl_->uiTextures.find(textures.baseColor);
-    const auto normalIt = impl_->uiTextures.find(textures.normal);
-    const auto roughnessIt = impl_->uiTextures.find(textures.roughness);
-    const auto aoIt = impl_->uiTextures.find(
-        textures.ambientOcclusion != 0 ? textures.ambientOcclusion : textures.roughness);
-    const bool hasAmbientOcclusion = textures.ambientOcclusion != 0;
-    if (meshIt == impl_->meshes.end() || baseColorIt == impl_->uiTextures.end() ||
-        normalIt == impl_->uiTextures.end() || roughnessIt == impl_->uiTextures.end() ||
-        aoIt == impl_->uiTextures.end() || meshIt->second.vertexBuffer == nullptr ||
-        baseColorIt->second == nullptr || normalIt->second == nullptr ||
-        roughnessIt->second == nullptr || aoIt->second == nullptr) return;
+    if (meshIt == impl_->meshes.end() || meshIt->second.vertexBuffer == nullptr) return;
+
+    const auto resolveTexture = [&](TextureHandle handle) -> SDL_GPUTexture* {
+        if (handle == 0) return nullptr;
+        const auto found = impl_->uiTextures.find(handle);
+        return found == impl_->uiTextures.end() ? nullptr : found->second;
+    };
+    SDL_GPUTexture* baseColor = resolveTexture(textures.baseColor);
+    SDL_GPUTexture* normal = resolveTexture(textures.normal);
+    SDL_GPUTexture* roughness = resolveTexture(textures.roughness);
+    SDL_GPUTexture* ao = resolveTexture(textures.ambientOcclusion);
+    SDL_GPUTexture* metallicRoughness = resolveTexture(textures.metallicRoughness);
+
+    if ((textures.baseColor != 0 && baseColor == nullptr) ||
+        (textures.normal != 0 && normal == nullptr) ||
+        (textures.roughness != 0 && roughness == nullptr) ||
+        (textures.ambientOcclusion != 0 && ao == nullptr) ||
+        (textures.metallicRoughness != 0 && metallicRoughness == nullptr)) return;
+
+    // The descriptor layout is fixed. Missing optional glTF maps are disabled
+    // by flags in the shader; the already-loaded material texture only fills
+    // the unused descriptor slot and is never sampled for that map.
+    SDL_GPUTexture* descriptorTexture = baseColor != nullptr ? baseColor :
+        (normal != nullptr ? normal : (roughness != nullptr ? roughness :
+        (ao != nullptr ? ao : metallicRoughness)));
+    if (descriptorTexture == nullptr) return;
+
+    int textureFlags = 0;
+    if (baseColor != nullptr) textureFlags |= 1;
+    if (normal != nullptr) textureFlags |= 2;
+    if (roughness != nullptr) textureFlags |= 4;
+    if (ao != nullptr) textureFlags |= 8;
+    if (metallicRoughness != nullptr) textureFlags |= 16;
 
     SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->worldTexturePipeline);
     const Mat4 model = transform.matrix();
@@ -1975,7 +1997,7 @@ void Renderer3D::drawPbrTexturedMesh(
     fragmentUniforms.materialParameters[1] =
         std::clamp(material.metallic, 0.0f, 1.0f);
     fragmentUniforms.materialParameters[2] = 0.16f;
-    fragmentUniforms.materialParameters[3] = hasAmbientOcclusion ? 1.0f : 0.0f;
+    fragmentUniforms.materialParameters[3] = static_cast<float>(textureFlags);
     fragmentUniforms.textureScale[0] = std::max(tilingU, 0.001f);
     fragmentUniforms.textureScale[1] = std::max(tilingV, 0.001f);
 
@@ -1991,16 +2013,16 @@ void Renderer3D::drawPbrTexturedMesh(
     vertexBinding.offset = 0;
     SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &vertexBinding, 1);
 
-    SDL_GPUTextureSamplerBinding textureBindings[4]{};
-    textureBindings[0].texture = baseColorIt->second;
-    textureBindings[0].sampler = impl_->worldSampler;
-    textureBindings[1].texture = normalIt->second;
-    textureBindings[1].sampler = impl_->worldSampler;
-    textureBindings[2].texture = roughnessIt->second;
-    textureBindings[2].sampler = impl_->worldSampler;
-    textureBindings[3].texture = aoIt->second;
-    textureBindings[3].sampler = impl_->worldSampler;
-    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 4);
+    SDL_GPUTextureSamplerBinding textureBindings[5]{};
+    textureBindings[0].texture = baseColor != nullptr ? baseColor : descriptorTexture;
+    textureBindings[1].texture = normal != nullptr ? normal : descriptorTexture;
+    textureBindings[2].texture = roughness != nullptr ? roughness : descriptorTexture;
+    textureBindings[3].texture = ao != nullptr ? ao : descriptorTexture;
+    textureBindings[4].texture =
+        metallicRoughness != nullptr ? metallicRoughness : descriptorTexture;
+    for (SDL_GPUTextureSamplerBinding& binding : textureBindings)
+        binding.sampler = impl_->worldSampler;
+    SDL_BindGPUFragmentSamplers(impl_->renderPass, 0, textureBindings, 5);
     SDL_DrawGPUPrimitives(impl_->renderPass, meshIt->second.vertexCount, 1, 0, 0);
 }
 
