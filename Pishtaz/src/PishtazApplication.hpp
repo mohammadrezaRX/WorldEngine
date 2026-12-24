@@ -93,6 +93,7 @@ private:
     bool rightTouchPressed_ = false;
     bool gasTouchPressed_ = false;
     bool brakeTouchPressed_ = false;
+    bool handbrakeTouchPressed_ = false;
     float skyTime_ = 0.0f;
     float titleAccumulator_ = 0.0f;
     std::unordered_map<std::int64_t, TouchState> activeTouches_;
