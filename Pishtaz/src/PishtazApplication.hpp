@@ -53,7 +53,6 @@ private:
         float centerX, float centerY,
         float radiusX, float radiusY,
         float arrowRotation,
-        const yw::Vec3& color,
         bool pressed) const noexcept;
     void resetCar() noexcept;
     [[nodiscard]] bool createPhysicsScene() noexcept;
