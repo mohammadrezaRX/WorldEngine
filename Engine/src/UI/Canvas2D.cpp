@@ -27,6 +27,8 @@ namespace {
         static_cast<float>(color.b)/255.0f
     };
     material.baseColorAlpha = static_cast<float>(color.a)/255.0f;
+    material.alphaMode = color.a < 255 ? renderer::MaterialAlphaMode3D::Blend
+                                        : renderer::MaterialAlphaMode3D::Opaque;
     material.unlit = true;
     return material;
 }
@@ -76,21 +78,35 @@ CanvasWidgetId Canvas2D::addImage(Rect2D bounds,renderer::TextureHandle texture,
     w.texture=texture; w.color=tint; widgets_.push_back(std::move(w)); return id;
 }
 bool Canvas2D::remove(CanvasWidgetId id) noexcept {
-    const auto it=std::find_if(widgets_.begin(),widgets_.end(),
-        [id](const Widget& w){return w.id==id;});
-    if(it==widgets_.end()) return false;
-    if(hovered_==id) hovered_=0;
-    if(pressed_==id) pressed_=0;
-    widgets_.erase(it); return true;
+    const auto it = std::find_if(widgets_.begin(), widgets_.end(),
+        [id](const Widget& w) { return w.id == id; });
+    if (it == widgets_.end()) return false;
+    if (hovered_ == id) hovered_ = 0;
+    if (pressed_ == id) {
+        pressed_ = 0;
+        activePointer_ = PointerKind::None;
+        activeTouchId_ = 0;
+    }
+    widgets_.erase(it);
+    return true;
 }
-void Canvas2D::clear() noexcept { widgets_.clear(); hovered_=pressed_=0; }
+void Canvas2D::clear() noexcept {
+    widgets_.clear();
+    hovered_ = pressed_ = 0;
+    activePointer_ = PointerKind::None;
+    activeTouchId_ = 0;
+}
 bool Canvas2D::setEnabled(CanvasWidgetId id,bool enabled) noexcept {
     const auto it=std::find_if(widgets_.begin(),widgets_.end(),
         [id](const Widget& w){return w.id==id;});
     if(it==widgets_.end()) return false;
-    it->enabled=enabled;
-    if(!enabled && hovered_==id) hovered_=0;
-    if(!enabled && pressed_==id) pressed_=0;
+    it->enabled = enabled;
+    if (!enabled && hovered_ == id) hovered_ = 0;
+    if (!enabled && pressed_ == id) {
+        pressed_ = 0;
+        activePointer_ = PointerKind::None;
+        activeTouchId_ = 0;
+    }
     return true;
 }
 void Canvas2D::setViewport(float width,float height) noexcept {
@@ -110,26 +126,65 @@ CanvasWidgetId Canvas2D::hitTest(Vec2 point) const noexcept {
     return 0;
 }
 bool Canvas2D::handleEvent(const InputEvent& e) {
-    if(e.type==InputEventType::FocusLost) {
-        const bool captured=pressed_!=0; hovered_=pressed_=0; return captured;
+    if (e.type == InputEventType::FocusLost) {
+        const bool captured = activePointer_ != PointerKind::None;
+        hovered_ = pressed_ = 0;
+        activePointer_ = PointerKind::None;
+        activeTouchId_ = 0;
+        return captured;
     }
-    const bool move=e.type==InputEventType::MouseMotion || e.type==InputEventType::TouchMotion;
-    const bool down=(e.type==InputEventType::MouseButtonDown && e.leftMouseButton) ||
-        e.type==InputEventType::TouchDown;
-    const bool up=(e.type==InputEventType::MouseButtonUp && e.leftMouseButton) ||
-        e.type==InputEventType::TouchUp;
-    if(!move && !down && !up) return false;
-    const CanvasWidgetId target=hitTest(eventPosition(e));
-    if(move) { hovered_=target; return target!=0 || pressed_!=0; }
-    if(down) { hovered_=target; pressed_=target; return target!=0; }
-    const CanvasWidgetId activated=(pressed_!=0 && pressed_==target)?pressed_:0;
-    pressed_=0; hovered_=target;
-    if(activated==0) return target!=0;
-    const auto it=std::find_if(widgets_.begin(),widgets_.end(),
-        [activated](const Widget& w){return w.id==activated;});
-    if(it!=widgets_.end() && it->enabled && it->onClick) {
-        auto callback=it->onClick; // callback may mutate the widget list.
-        callback();
+
+    const bool mouseMotion = e.type == InputEventType::MouseMotion;
+    const bool touchMotion = e.type == InputEventType::TouchMotion;
+    if (mouseMotion || touchMotion) {
+        if (activePointer_ == PointerKind::Mouse && touchMotion) return false;
+        if (activePointer_ == PointerKind::Touch &&
+            (!touchMotion || e.touchId != activeTouchId_)) return false;
+        const CanvasWidgetId target = hitTest(eventPosition(e));
+        hovered_ = target;
+        return target != 0 || pressed_ != 0;
+    }
+
+    const bool mouseDown =
+        e.type == InputEventType::MouseButtonDown && e.leftMouseButton;
+    const bool touchDown = e.type == InputEventType::TouchDown;
+    if (mouseDown || touchDown) {
+        // A second pointer must not steal an active button press.
+        if (activePointer_ != PointerKind::None) return false;
+        const CanvasWidgetId target = hitTest(eventPosition(e));
+        hovered_ = target;
+        if (target == 0) return false;
+        pressed_ = target;
+        activePointer_ = touchDown ? PointerKind::Touch : PointerKind::Mouse;
+        activeTouchId_ = touchDown ? e.touchId : 0;
+        return true;
+    }
+
+    const bool mouseUp =
+        e.type == InputEventType::MouseButtonUp && e.leftMouseButton;
+    const bool touchUp = e.type == InputEventType::TouchUp;
+    if (!mouseUp && !touchUp) return false;
+
+    const bool matchingMouse = mouseUp && activePointer_ == PointerKind::Mouse;
+    const bool matchingTouch = touchUp && activePointer_ == PointerKind::Touch &&
+                               e.touchId == activeTouchId_;
+    if (!matchingMouse && !matchingTouch) return false;
+
+    const CanvasWidgetId target = hitTest(eventPosition(e));
+    const CanvasWidgetId activated =
+        (pressed_ != 0 && pressed_ == target) ? pressed_ : 0;
+    pressed_ = 0;
+    activePointer_ = PointerKind::None;
+    activeTouchId_ = 0;
+    hovered_ = target;
+
+    if (activated != 0) {
+        const auto it = std::find_if(widgets_.begin(), widgets_.end(),
+            [activated](const Widget& w) { return w.id == activated; });
+        if (it != widgets_.end() && it->enabled && it->onClick) {
+            auto callback = it->onClick; // The callback may mutate the widget list.
+            callback();
+        }
     }
     return true;
 }

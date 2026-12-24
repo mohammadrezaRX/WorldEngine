@@ -93,6 +93,9 @@ private:
     CanvasWidgetId nextId_ = 1;
     CanvasWidgetId hovered_ = 0;
     CanvasWidgetId pressed_ = 0;
+    enum class PointerKind : std::uint8_t { None, Mouse, Touch };
+    PointerKind activePointer_ = PointerKind::None;
+    std::int64_t activeTouchId_ = 0;
     renderer::MeshHandle quadMesh_ = 0;
     float viewportWidth_ = 1.0f;
     float viewportHeight_ = 1.0f;
