@@ -69,6 +69,8 @@ jobs:
             -DANDROID_PLATFORM=android-26 \
             -DANDROID_STL=c++_static \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_SCAN_FOR_MODULES=OFF \
+            -DCMAKE_C_SCAN_FOR_MODULES=OFF \
             -DWORLDENGINE_BUILD_TESTS=OFF \
             -DBUILD_TESTING=OFF
       - name: Build Android arm64 engine
