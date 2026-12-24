@@ -8,6 +8,7 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <limits>
 #include <memory>
@@ -222,6 +223,38 @@ TextureSource3D makeTextureSource(
             material.has_iridescence || material.has_diffuse_transmission ||
             material.has_anisotropy || material.has_dispersion) {
             return "The glTF material uses a KHR_materials extension not supported by the current PBR renderer.";
+        }
+    }
+    for (cgltf_size i = 0; i < data->nodes_count; ++i) {
+        if (data->nodes[i].skin != nullptr) {
+            return "glTF skinning is not supported by the current model renderer.";
+        }
+        if (data->nodes[i].has_mesh_gpu_instancing) {
+            return "EXT_mesh_gpu_instancing is not supported by the current model renderer.";
+        }
+    }
+    for (cgltf_size meshIndex = 0; meshIndex < data->meshes_count; ++meshIndex) {
+        const cgltf_mesh& mesh = data->meshes[meshIndex];
+        for (cgltf_size primitiveIndex = 0; primitiveIndex < mesh.primitives_count; ++primitiveIndex) {
+            if (mesh.primitives[primitiveIndex].targets_count != 0) {
+                return "glTF morph targets are not supported by the current model renderer.";
+            }
+        }
+    }
+    if (data->animations_count != 0) {
+        return "glTF animations are not supported by the current model renderer.";
+    }
+    const auto isSupportedRequiredExtension = [](const char* extension) {
+        return extension != nullptr &&
+            (std::strcmp(extension, "KHR_texture_transform") == 0 ||
+             std::strcmp(extension, "KHR_materials_transmission") == 0 ||
+             std::strcmp(extension, "KHR_materials_ior") == 0 ||
+             std::strcmp(extension, "KHR_materials_emissive_strength") == 0 ||
+             std::strcmp(extension, "KHR_materials_unlit") == 0);
+    };
+    for (cgltf_size i = 0; i < data->extensions_required_count; ++i) {
+        if (!isSupportedRequiredExtension(data->extensions_required[i])) {
+            return "The glTF file requires an extension not supported by the current importer.";
         }
     }
     return nullptr;

@@ -115,10 +115,11 @@ base-color, normal, metallic-roughness, occlusion and emissive map sampling.
 The current importer explicitly rejects Draco-compressed geometry, EXT_meshopt_compression,
 KHR_materials_variants, unsupported KHR_materials extensions (clearcoat, sheen, specular,
 volume, iridescence, anisotropy, diffuse transmission and dispersion), and BasisU/WebP-only
-texture sources. It also does not implement skinning, morph-target animation, or additional
-texture-coordinate sets. A texture transform that selects TEXCOORD_1 or another channel is
-rejected with a clear import error rather than silently sampling the wrong UVs. Such assets
-need to be exported with supported features or converted before import.
+texture sources. It also rejects skinning, morph targets, animations, EXT_mesh_gpu_instancing, unknown
+required extensions and additional texture-coordinate sets. A texture transform that selects
+TEXCOORD_1 or another channel is rejected with a clear import error rather than silently
+sampling the wrong UVs. Such assets need to be exported with supported features or converted
+before import.
 
 Transmission and IOR are preserved as material metadata; screen-space refraction and
 volumetric glass are not implemented. Emissive surfaces are self-lit, but do not yet
