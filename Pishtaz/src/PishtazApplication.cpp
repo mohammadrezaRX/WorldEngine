@@ -256,13 +256,13 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     std::string roadTextureError;
     std::string groundTextureError;
     if (!renderer.loadPbrTextureSet(
-            pbrTexturePaths("Asphalt033"), roadTextures_, 1024, &roadTextureError)) {
+            pbrTexturePaths("Asphalt033"), roadTextures_, &roadTextureError)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET FAILED] Asphalt033: %s", roadTextureError.c_str());
         return false;
     }
     if (!renderer.loadPbrTextureSet(
-            pbrTexturePaths("Grass001"), groundTextures_, 512, &groundTextureError)) {
+            pbrTexturePaths("Grass001"), groundTextures_, &groundTextureError)) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
             "[Pishtaz][ASSET FAILED] Grass001: %s", groundTextureError.c_str());
         renderer.destroyPbrTextureSet(roadTextures_);
