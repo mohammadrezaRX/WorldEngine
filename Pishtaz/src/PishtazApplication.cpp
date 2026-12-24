@@ -497,7 +497,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
                 {0.0f, 0.0f, 1.0f, 1.0f}, controlIcons[i]);
         } else {
             touchControlIconWidgets_[i] = canvas_.addText(renderer,
-                {0.0f, 0.0f, 1.0f, 1.0f}, uiFontPath, "HB", 17.0f,
+                {0.0f, 0.0f, 120.0f, 40.0f}, uiFontPath, "HB", 17.0f,
                 {250, 252, 255, 255});
         }
         yw::ui::CanvasButtonStyle hitStyle;
@@ -659,11 +659,19 @@ void PishtazApplication::updateCanvasUiLayout(
         if (touchControlIconWidgets_[i] != 0) {
             const float iconWidth = buttonWidth * 0.48f;
             const float iconHeight = buttonHeight * 0.48f;
-            (void)canvas_.setBounds(touchControlIconWidgets_[i], {
-                centerX[i] * width - iconWidth * 0.5f,
-                0.84f * height - iconHeight * 0.5f,
-                iconWidth, iconHeight
-            });
+            if (i == 2) {
+                (void)canvas_.setBounds(touchControlIconWidgets_[i], {
+                    centerX[i] * width - 14.0f,
+                    0.84f * height - 11.0f,
+                    120.0f, 40.0f
+                });
+            } else {
+                (void)canvas_.setBounds(touchControlIconWidgets_[i], {
+                    centerX[i] * width - iconWidth * 0.5f,
+                    0.84f * height - iconHeight * 0.5f,
+                    iconWidth, iconHeight
+                });
+            }
         }
     }
 #endif
