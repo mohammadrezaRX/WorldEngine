@@ -13,6 +13,9 @@ struct ImportedGlbPrimitive final {
     yw::renderer::Mesh3D mesh;
     yw::renderer::Material3D material;
     std::int32_t baseColorImage = -1;
+    std::int32_t normalImage = -1;
+    std::int32_t metallicRoughnessImage = -1;
+    std::int32_t occlusionImage = -1;
 };
 
 struct ImportedGlbImage final {
