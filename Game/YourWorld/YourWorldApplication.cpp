@@ -1335,7 +1335,7 @@ public:
                 }
             }
         }
-        renderer.drawDustParticles();        renderer.drawDustParticles();
+        renderer.drawDustParticles();
 
         // Render ordinary world objects above the ground. The invisible collider
         // is deliberately excluded; it exists only for physical contact.
