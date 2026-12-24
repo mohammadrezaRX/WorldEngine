@@ -176,6 +176,31 @@ int main() {
         return 1;
     }
 
-    std::cout << "glTF 2.0 import, KHR_texture_transform, embedded buffer, node transform, submesh and material tests passed.\n";
+    // Selecting a UV channel not stored in MeshVertex3D must fail explicitly.
+    std::string unsupportedUvJson = json;
+    const std::string texCoordZero = "\\"texCoord\\":0";
+    const std::size_t texCoordPosition = unsupportedUvJson.find(texCoordZero);
+    if (texCoordPosition == std::string::npos) {
+        std::cerr << "Could not locate texture transform UV set in fixture.\\n";
+        return 1;
+    }
+    unsupportedUvJson.replace(texCoordPosition, texCoordZero.size(), "\\"texCoord\\":1");
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(unsupportedUvJson.data(),
+            static_cast<std::streamsize>(unsupportedUvJson.size()))) {
+            std::cerr << "Could not write unsupported UV fixture.\\n";
+            return 1;
+        }
+    }
+    Mesh3D unsupportedUvMesh;
+    if (loadGLTF3D(path.string(), unsupportedUvMesh, &error) ||
+        error.find("TEXCOORD_0") == std::string::npos) {
+        std::cerr << "glTF importer accepted an unsupported texture UV set.\\n";
+        return 1;
+    }
+    std::filesystem::remove(path, removeError);
+
+    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed.\\n";
     return 0;
 }
