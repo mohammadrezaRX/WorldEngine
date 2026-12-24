@@ -672,3 +672,48 @@ else()
         endif()
     endforeach()
 endif()
+
+
+# Your World is a separate application consuming the same finalized Engine.
+# Do not add it when WorldEngine is embedded by another game (for example Pishtaz).
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR AND
+   EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/Game/YourWorld/YourWorldApplication.cpp")
+    set(YOURWORLD_SOURCES
+        Game/Sandbox/main.cpp
+        Game/YourWorld/YourWorldApplication.cpp
+    )
+    if(ANDROID)
+        add_library(main SHARED EXCLUDE_FROM_ALL ${YOURWORLD_SOURCES})
+        set(YOURWORLD_TARGET main)
+    else()
+        add_executable(YourWorldGame EXCLUDE_FROM_ALL ${YOURWORLD_SOURCES})
+        set(YOURWORLD_TARGET YourWorldGame)
+    endif()
+
+    target_link_libraries(${YOURWORLD_TARGET} PRIVATE WorldEngine::Engine SDL3::SDL3)
+    target_compile_features(${YOURWORLD_TARGET} PRIVATE cxx_std_20)
+    if(MSVC)
+        target_compile_options(${YOURWORLD_TARGET} PRIVATE /W4 /permissive- /Zc:preprocessor)
+    else()
+        target_compile_options(${YOURWORLD_TARGET} PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
+    set_target_properties(${YOURWORLD_TARGET} PROPERTIES
+        RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin"
+        LIBRARY_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/lib"
+    )
+
+    if(NOT ANDROID)
+        # Keep the full game asset tree beside the executable for portable builds.
+        add_custom_command(TARGET ${YOURWORLD_TARGET} POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                    "${CMAKE_CURRENT_SOURCE_DIR}/Assets"
+                    "$<TARGET_FILE_DIR:${YOURWORLD_TARGET}>/Assets"
+            COMMAND "${CMAKE_COMMAND}" -E copy_directory
+                    "${YW_SHADER_BINARY_DIR}"
+                    "$<TARGET_FILE_DIR:${YOURWORLD_TARGET}>/Shaders"
+            COMMENT "Staging Your World runtime assets and Engine shaders"
+            VERBATIM
+        )
+    endif()
+endif()
