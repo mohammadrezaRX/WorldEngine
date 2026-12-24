@@ -371,7 +371,7 @@ if(WORLDENGINE_BUILD_TESTS)
     add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
 
     add_executable(WorldEngineModelLoader3DTests Tests/Renderer/ModelLoader3DTests.cpp)
-    target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine)
+    target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine meshoptimizer)
     add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
 
     add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
