@@ -96,6 +96,23 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     };
 }
 
+[[nodiscard]] yw::Vec3 transformDirection(
+    const cgltf_float matrix[16], const yw::Vec3& direction) {
+    return yw::Vec3{
+        matrix[0] * direction.x + matrix[4] * direction.y + matrix[8] * direction.z,
+        matrix[1] * direction.x + matrix[5] * direction.y + matrix[9] * direction.z,
+        matrix[2] * direction.x + matrix[6] * direction.y + matrix[10] * direction.z
+    }.normalized();
+}
+
+[[nodiscard]] float linearDeterminant(const cgltf_float matrix[16]) {
+    const float a00=matrix[0], a01=matrix[4], a02=matrix[8];
+    const float a10=matrix[1], a11=matrix[5], a12=matrix[9];
+    const float a20=matrix[2], a21=matrix[6], a22=matrix[10];
+    return a00*(a11*a22-a12*a21)-a01*(a10*a22-a12*a20)+
+        a02*(a10*a21-a11*a20);
+}
+
 [[nodiscard]] yw::Vec3 transformNormal(const cgltf_float matrix[16], const yw::Vec3& n) {
     // Normals use the inverse-transpose of the node's linear transform.
     // Multiplying by the position matrix directly distorts lighting whenever
@@ -136,21 +153,36 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     return static_cast<std::int32_t>(image - data.images);
 }
 
+template <typename TextureView>
+void readTextureUvTransform(
+    const TextureView& view, yw::renderer::TextureUvTransform3D& output) {
+    output.texCoord = static_cast<std::uint32_t>(std::max(view.texcoord, 0));
+    if (!view.has_transform) return;
+    output.offset = {view.transform.offset[0], view.transform.offset[1]};
+    output.scale = {view.transform.scale[0], view.transform.scale[1]};
+    output.rotation = view.transform.rotation;
+    if (view.transform.has_texcoord)
+        output.texCoord = static_cast<std::uint32_t>(
+            std::max(view.transform.texcoord, 0));
+}
+
 [[nodiscard]] yw::renderer::Material3D readMaterial(
     const cgltf_material* source, const cgltf_data& data,
     ModelPrimitive3D& imported) {
     yw::renderer::Material3D material;
-    imported.baseColorImage = -1;
-    imported.normalImage = -1;
-    imported.metallicRoughnessImage = -1;
-    imported.occlusionImage = -1;
-    imported.emissiveImage = -1;
-    imported.clearcoatImage = -1;
-    imported.clearcoatRoughnessImage = -1;
-    imported.clearcoatNormalImage = -1;
+    // glTF metallic-roughness defaults.
+    material.baseColor = {1.0f, 1.0f, 1.0f};
+    material.roughness = 1.0f;
+    material.metallic = 1.0f;
+    material.normalScale = 1.0f;
+    material.occlusionStrength = 1.0f;
+    imported.baseColorImage = imported.normalImage = imported.metallicRoughnessImage = -1;
+    imported.occlusionImage = imported.emissiveImage = -1;
+    imported.clearcoatImage = imported.clearcoatRoughnessImage =
+        imported.clearcoatNormalImage = -1;
     if (source == nullptr) return material;
 
-    material.normalScale = std::clamp(source->normal_texture.scale, 0.0f, 2.0f);
+    material.normalScale = std::max(source->normal_texture.scale, 0.0f);
     material.occlusionStrength = std::clamp(source->occlusion_texture.scale, 0.0f, 1.0f);
     material.emissive = {
         source->emissive_factor[0],
@@ -158,33 +190,40 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         source->emissive_factor[2]
     };
     imported.emissiveImage = textureImageIndex(source->emissive_texture, data);
+    readTextureUvTransform(source->emissive_texture, material.textureUvTransforms[5]);
+    readTextureUvTransform(source->normal_texture, material.textureUvTransforms[1]);
+    readTextureUvTransform(source->occlusion_texture, material.textureUvTransforms[3]);
 
     if (source->has_pbr_metallic_roughness) {
         const auto& pbr = source->pbr_metallic_roughness;
         material.baseColor = {
-            pbr.base_color_factor[0],
-            pbr.base_color_factor[1],
-            pbr.base_color_factor[2]
-        };
+            pbr.base_color_factor[0], pbr.base_color_factor[1], pbr.base_color_factor[2]};
         material.roughness = std::clamp(pbr.roughness_factor, 0.04f, 1.0f);
         material.metallic = std::clamp(pbr.metallic_factor, 0.0f, 1.0f);
         imported.baseColorImage = textureImageIndex(pbr.base_color_texture, data);
         imported.metallicRoughnessImage =
             textureImageIndex(pbr.metallic_roughness_texture, data);
+        readTextureUvTransform(pbr.base_color_texture, material.textureUvTransforms[0]);
+        readTextureUvTransform(
+            pbr.metallic_roughness_texture, material.textureUvTransforms[4]);
     }
-    imported.normalImage = textureImageIndex(source->normal_texture, data);
-    imported.occlusionImage = textureImageIndex(source->occlusion_texture, data);
     if (source->has_clearcoat) {
         material.clearcoat = std::clamp(source->clearcoat.clearcoat_factor, 0.0f, 1.0f);
         material.clearcoatRoughness = std::clamp(
-            source->clearcoat.clearcoat_roughness_factor, 0.04f, 1.0f);
-        material.clearcoatNormalScale = std::clamp(
-            source->clearcoat.clearcoat_normal_texture.scale, 0.0f, 2.0f);
+            source->clearcoat.clearcoat_roughness_factor, 0.0f, 1.0f);
+        material.clearcoatNormalScale = std::max(
+            source->clearcoat.clearcoat_normal_texture.scale, 0.0f);
         imported.clearcoatImage = textureImageIndex(source->clearcoat.clearcoat_texture, data);
         imported.clearcoatRoughnessImage = textureImageIndex(
             source->clearcoat.clearcoat_roughness_texture, data);
         imported.clearcoatNormalImage = textureImageIndex(
             source->clearcoat.clearcoat_normal_texture, data);
+        readTextureUvTransform(source->clearcoat.clearcoat_texture,
+            material.textureUvTransforms[6]);
+        readTextureUvTransform(source->clearcoat.clearcoat_roughness_texture,
+            material.textureUvTransforms[7]);
+        readTextureUvTransform(source->clearcoat.clearcoat_normal_texture,
+            material.textureUvTransforms[8]);
     }
     return material;
 }
@@ -290,24 +329,21 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
 
     const cgltf_accessor* positions = nullptr;
     const cgltf_accessor* normals = nullptr;
-    const cgltf_accessor* texcoords = nullptr;
-    cgltf_int texcoordSet = 0;
-    const cgltf_texture_view* baseColorView = nullptr;
-    if (primitive.material != nullptr &&
-        primitive.material->has_pbr_metallic_roughness) {
-        baseColorView = &primitive.material->pbr_metallic_roughness.base_color_texture;
-        texcoordSet = baseColorView->texcoord;
-        if (baseColorView->has_transform && baseColorView->transform.has_texcoord)
-            texcoordSet = baseColorView->transform.texcoord;
-    }
+    const cgltf_accessor* texcoord0 = nullptr;
+    const cgltf_accessor* texcoord1 = nullptr;
+    const cgltf_accessor* tangents = nullptr;
+    const cgltf_accessor* colors = nullptr;
     for (cgltf_size i = 0; i < primitive.attributes_count; ++i) {
         const cgltf_attribute& attribute = primitive.attributes[i];
         if (attribute.type == cgltf_attribute_type_position) positions = attribute.data;
         else if (attribute.type == cgltf_attribute_type_normal) normals = attribute.data;
-        else if (attribute.type == cgltf_attribute_type_texcoord &&
-            attribute.index == static_cast<cgltf_size>(std::max(texcoordSet, 0))) {
-            texcoords = attribute.data;
+        else if (attribute.type == cgltf_attribute_type_texcoord) {
+            if (attribute.index == 0) texcoord0 = attribute.data;
+            else if (attribute.index == 1) texcoord1 = attribute.data;
         }
+        else if (attribute.type == cgltf_attribute_type_tangent) tangents = attribute.data;
+        else if (attribute.type == cgltf_attribute_type_color && attribute.index == 0)
+            colors = attribute.data;
     }
 
     if (positions == nullptr || positions->count < 3) return true;
@@ -321,7 +357,50 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
     if (primitive.material != nullptr && primitive.material->name != nullptr)
         imported.materialName = primitive.material->name;
     imported.material = readMaterial(primitive.material, data, imported);
+    const std::array<std::int32_t, 9> textureImages{{
+        imported.baseColorImage, imported.normalImage, -1,
+        imported.occlusionImage, imported.metallicRoughnessImage,
+        imported.emissiveImage, imported.clearcoatImage,
+        imported.clearcoatRoughnessImage, imported.clearcoatNormalImage
+    }};
+    for (std::size_t slot = 0; slot < textureImages.size(); ++slot) {
+        if (textureImages[slot] == -1) continue;
+        const std::uint32_t uvSet =
+            imported.material.textureUvTransforms[slot].texCoord;
+        if (uvSet > 1) {
+            error = "GLB material requests TEXCOORD_" + std::to_string(uvSet) +
+                "; supported sets are TEXCOORD_0 and TEXCOORD_1.";
+            return false;
+        }
+        if ((uvSet == 0 && texcoord0 == nullptr) ||
+            (uvSet == 1 && texcoord1 == nullptr)) {
+            error = "GLB material references missing TEXCOORD_" +
+                std::to_string(uvSet) + " on primitive " + primitiveName + ".";
+            return false;
+        }
+    }
+    if (normals && normals->count != positions->count) {
+        error = "GLB NORMAL accessor count does not match POSITION.";
+        return false;
+    }
+    if (texcoord0 && texcoord0->count != positions->count) {
+        error = "GLB TEXCOORD_0 accessor count does not match POSITION.";
+        return false;
+    }
+    if (texcoord1 && texcoord1->count != positions->count) {
+        error = "GLB TEXCOORD_1 accessor count does not match POSITION.";
+        return false;
+    }
+    if (tangents && tangents->count != positions->count) {
+        error = "GLB TANGENT accessor count does not match POSITION.";
+        return false;
+    }
+    if (colors && colors->count != positions->count) {
+        error = "GLB COLOR_0 accessor count does not match POSITION.";
+        return false;
+    }
     imported.mesh.vertices.resize(positions->count);
+    const float tangentHandedness = linearDeterminant(world) < 0.0f ? -1.0f : 1.0f;
 
     for (cgltf_size i = 0; i < positions->count; ++i) {
         cgltf_float position[3]{};
@@ -338,23 +417,44 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
                 vertex.normal = transformNormal(world, {normal[0], normal[1], normal[2]});
             }
         }
-        if (texcoords != nullptr && i < texcoords->count) {
+        if (texcoord0 != nullptr) {
             cgltf_float uv[2]{};
-            if (cgltf_accessor_read_float(texcoords, i, uv, 2)) {
-                if (baseColorView != nullptr && baseColorView->has_transform) {
-                    const auto& transform = baseColorView->transform;
-                    const float scaledU = uv[0] * transform.scale[0];
-                    const float scaledV = uv[1] * transform.scale[1];
-                    const float cosine = std::cos(transform.rotation);
-                    const float sine = std::sin(transform.rotation);
-                    vertex.uv = {
-                        cosine * scaledU - sine * scaledV + transform.offset[0],
-                        sine * scaledU + cosine * scaledV + transform.offset[1]
-                    };
-                } else {
-                    vertex.uv = {uv[0], uv[1]};
-                }
+            if (!cgltf_accessor_read_float(texcoord0, i, uv, 2)) {
+                error = "Could not read GLB TEXCOORD_0 accessor.";
+                return false;
             }
+            vertex.uv = {uv[0], uv[1]};
+        }
+        if (texcoord1 != nullptr) {
+            cgltf_float uv[2]{};
+            if (!cgltf_accessor_read_float(texcoord1, i, uv, 2)) {
+                error = "Could not read GLB TEXCOORD_1 accessor.";
+                return false;
+            }
+            vertex.uv1 = {uv[0], uv[1]};
+        }
+        if (tangents != nullptr) {
+            cgltf_float tangent[4]{};
+            if (!cgltf_accessor_read_float(tangents, i, tangent, 4)) {
+                error = "Could not read GLB TANGENT accessor.";
+                return false;
+            }
+            const yw::Vec3 direction = transformDirection(
+                world, {tangent[0], tangent[1], tangent[2]});
+            vertex.tangent = {
+                direction.x, direction.y, direction.z,
+                tangent[3] * tangentHandedness
+            };
+        }
+        if (colors != nullptr) {
+            cgltf_float color[4]{1.0f, 1.0f, 1.0f, 1.0f};
+            const cgltf_size components = cgltf_num_components(colors->type);
+            if ((components != 3 && components != 4) ||
+                !cgltf_accessor_read_float(colors, i, color, components)) {
+                error = "GLB COLOR_0 must be a readable VEC3 or VEC4 accessor.";
+                return false;
+            }
+            vertex.color = {color[0], color[1], color[2], color[3]};
         }
     }
 
@@ -401,6 +501,22 @@ using CgltfPtr = std::unique_ptr<cgltf_data, CgltfDeleter>;
         }
         for (std::size_t i = 0; i < accumulated.size(); ++i)
             imported.mesh.vertices[i].normal = accumulated[i].normalized();
+    }
+
+    for (auto& vertex : imported.mesh.vertices) {
+        if (std::abs(vertex.tangent[3]) < 0.5f) continue;
+        const yw::Vec3 tangentDirection{
+            vertex.tangent[0], vertex.tangent[1], vertex.tangent[2]};
+        const yw::Vec3 orthogonal = (
+            tangentDirection - vertex.normal * yw::dot(vertex.normal, tangentDirection)
+        ).normalized();
+        if (orthogonal.length() <= 1.0e-6f) {
+            vertex.tangent = {0.0f, 0.0f, 0.0f, 0.0f};
+            continue;
+        }
+        vertex.tangent[0] = orthogonal.x;
+        vertex.tangent[1] = orthogonal.y;
+        vertex.tangent[2] = orthogonal.z;
     }
 
     if (!imported.mesh.isValid()) return true;
