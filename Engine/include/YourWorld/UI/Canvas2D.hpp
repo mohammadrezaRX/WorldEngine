@@ -129,6 +129,9 @@ private:
         std::string fontPath;
         std::string text;
         float pointSize = 16.0f;
+        float wrapWidth = 0.0f;
+        float textWidth = 0.0f;
+        float textHeight = 0.0f;
         CanvasTextDirection textDirection = CanvasTextDirection::Auto;
         bool enabled = true;
         bool focusable = false;

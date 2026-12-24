@@ -31,7 +31,7 @@ The font file must be included in the game's runtime assets and readable through
 - addPanel: non-interactive visual panel.
 - addButton: interactive button with normal, hover and pressed styles.
 - addImage: displays a caller-owned UI TextureHandle.
-- addText: rasterizes shaped UTF-8 text into a Canvas-owned GPU texture.
+- addText: rasterizes shaped UTF-8 text into a Canvas-owned GPU texture. The supplied bounds are the layout box; its width is the wrapping limit, while glyphs render at their natural font size.
 - addContainer: creates a parent for child widgets.
 
 Container children are positioned relative to their parent. Absolute layout uses each

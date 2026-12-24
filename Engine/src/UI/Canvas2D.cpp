@@ -216,9 +216,10 @@ CanvasWidgetId Canvas2D::addText(renderer::Renderer3D& renderer, Rect2D bounds,
     Widget widget;
     widget.id = id;
     widget.type = CanvasWidgetType::Text;
-    widget.bounds = bounds;
-    if (widget.bounds.width <= 0.0f) widget.bounds.width = static_cast<float>(textureWidth);
-    if (widget.bounds.height <= 0.0f) widget.bounds.height = static_cast<float>(textureHeight);
+    widget.bounds = bounds; // Layout box; width is also the text wrap limit.
+    widget.wrapWidth = bounds.width;
+    widget.textWidth = static_cast<float>(textureWidth);
+    widget.textHeight = static_cast<float>(textureHeight);
     widget.texture = texture;
     widget.ownsTexture = true;
     widget.fontPath = fontPath;
@@ -242,15 +243,15 @@ bool Canvas2D::setText(renderer::Renderer3D& renderer, CanvasWidgetId id,
     int textureWidth = 0;
     int textureHeight = 0;
     const auto texture = makeTextTexture(renderer, widget->fontPath, text,
-        widget->pointSize, widget->textColor, widget->textDirection, widget->bounds.width,
+        widget->pointSize, widget->textColor, widget->textDirection, widget->wrapWidth,
         textureWidth, textureHeight);
     if (texture == 0) return false;
     if (widget->ownsTexture && widget->texture != 0) renderer.destroyUiTexture(widget->texture);
     widget->texture = texture;
     widget->ownsTexture = true;
     widget->text = text;
-    if (widget->bounds.width <= 0.0f) widget->bounds.width = static_cast<float>(textureWidth);
-    if (widget->bounds.height <= 0.0f) widget->bounds.height = static_cast<float>(textureHeight);
+    widget->textWidth = static_cast<float>(textureWidth);
+    widget->textHeight = static_cast<float>(textureHeight);
     renderer_ = &renderer;
     return true;
 }
@@ -350,6 +351,7 @@ bool Canvas2D::setBounds(CanvasWidgetId id, Rect2D bounds) noexcept {
     Widget* widget = findWidget(id);
     if (widget == nullptr) return false;
     widget->bounds = bounds;
+    if (widget->type == CanvasWidgetType::Text) widget->wrapWidth = bounds.width;
     return true;
 }
 bool Canvas2D::setEventHandler(CanvasWidgetId id, CanvasEventHandler handler) {
@@ -573,10 +575,13 @@ void Canvas2D::render(renderer::Renderer3D& renderer,
         if (!effectivelyEnabled(widget)) continue;
         const Rect2D bounds = resolvedBounds(widget);
         if (widget.type == CanvasWidgetType::Image || widget.type == CanvasWidgetType::Text) {
+            const Rect2D imageBounds = widget.type == CanvasWidgetType::Text
+                ? Rect2D{bounds.x, bounds.y, widget.textWidth, widget.textHeight}
+                : bounds;
             Transform3D transform;
-            transform.position = {bounds.x + bounds.width * 0.5f,
-                bounds.y + bounds.height * 0.5f, 0.0f};
-            transform.scale = {bounds.width, bounds.height, 1.0f};
+            transform.position = {imageBounds.x + imageBounds.width * 0.5f,
+                imageBounds.y + imageBounds.height * 0.5f, 0.0f};
+            transform.scale = {imageBounds.width, imageBounds.height, 1.0f};
             renderer.drawTexturedMeshOverlay(quadMesh_, transform, widget.texture,
                 {static_cast<float>(widget.color.r) / 255.0f,
                  static_cast<float>(widget.color.g) / 255.0f,
