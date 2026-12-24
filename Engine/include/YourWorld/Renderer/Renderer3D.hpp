@@ -6,6 +6,7 @@
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -31,6 +32,24 @@ struct DustRenderInstance final {
     float textureFrame = 0.0f;
 };
 
+enum class LocalLightType3D : std::uint8_t {
+    Point,
+    Spot
+};
+
+struct LocalLight3D final {
+    Vec3 position{};
+    Vec3 direction{0.0f, -1.0f, 0.0f};
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    float intensity = 1.0f;
+    float range = 10.0f;
+    float innerConeCos = 0.90f;
+    float outerConeCos = 0.80f;
+    LocalLightType3D type = LocalLightType3D::Point;
+};
+
+inline constexpr std::size_t MaxLocalLights3D = 8;
+
 class Renderer3D final {
 public:
     Renderer3D() = default;
@@ -53,10 +72,14 @@ public:
     void drawDustParticles() noexcept;
 
     void setCamera(const Camera3D& camera) noexcept;
+    // Up to MaxLocalLights3D point/spot lights are evaluated by the PBR shader.
+    void setLights(const std::vector<LocalLight3D>& lights) noexcept;
     void drawSky(float elapsedSeconds, const Vec3& sunDirection) noexcept;
     void beginFrame(Color clearColor = {17, 22, 31, 255}) noexcept;
+    // Legacy single-material draw and material-per-submesh draw.
     void drawMesh(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
+    void drawMesh(MeshHandle mesh, const Transform3D& transform) noexcept;
     void drawMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
     void endFrame() noexcept;
@@ -66,6 +89,10 @@ public:
     [[nodiscard]] bool isVSyncEnabled() const noexcept;
 
 private:
+    void drawMeshRange(MeshHandle mesh, const Transform3D& transform,
+        const Material3D& material, std::uint32_t firstVertex,
+        std::uint32_t vertexCount, bool overlay) noexcept;
+
     class Impl;
     Impl* impl_ = nullptr;
 };

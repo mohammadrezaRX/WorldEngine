@@ -39,6 +39,16 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(SDL3)
 
+# cgltf is a lightweight, single-header glTF 2.0 parser. Keep it pinned so
+# model-import behavior is deterministic across Windows and Android builds.
+FetchContent_Declare(
+    cgltf
+    GIT_REPOSITORY https://github.com/jkuhlmann/cgltf.git
+    GIT_TAG v1.15
+    GIT_SHALLOW TRUE
+)
+FetchContent_MakeAvailable(cgltf)
+
 # Legacy 2D physics remains available for compatibility.
 set(BOX2D_SAMPLES OFF CACHE BOOL "Do not build Box2D samples" FORCE)
 set(BOX2D_BENCHMARKS OFF CACHE BOOL "Do not build Box2D benchmarks" FORCE)
@@ -188,6 +198,7 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/include"
     PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+        "${cgltf_SOURCE_DIR}"
 )
 target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 box2d::box2d Jolt)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
@@ -242,6 +253,10 @@ if(WORLDENGINE_BUILD_TESTS)
     add_executable(WorldEngineMath3DTests Tests/Renderer/Math3DTests.cpp)
     target_link_libraries(WorldEngineMath3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
+
+    add_executable(WorldEngineModelLoader3DTests Tests/Renderer/ModelLoader3DTests.cpp)
+    target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
 
     add_executable(WorldEngineVehiclePhysics3DTests Tests/Physics/VehiclePhysics3DTests.cpp)
     target_link_libraries(WorldEngineVehiclePhysics3DTests PRIVATE WorldEngine::Engine)
@@ -467,7 +482,7 @@ endif()
 if(MSVC)
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
-                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineModelLoader3DTests WorldEnginePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests
