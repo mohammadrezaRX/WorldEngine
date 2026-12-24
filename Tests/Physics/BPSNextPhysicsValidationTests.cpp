@@ -135,7 +135,10 @@ int validateGranularPile(const ParticleGeometry& grain) {
 
     auto settings = validationSettings();
     settings.gravity = {0.0f, -9.81f, 0.0f};
-    settings.solver.velocityIterations = 48U;
+    // Granular piles dissipate energy, unlike the free-flight conservation fixture.
+    settings.linearDampingPerSecond = 0.28f;
+    settings.angularDampingPerSecond = 0.36f;
+    settings.solver.velocityIterations = 64U;
     SimulationWorld world(settings);
 
     if (!world.addStaticBody(1U, floor, {0.0f,-0.5f,0.0f},
