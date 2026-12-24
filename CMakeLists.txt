@@ -254,6 +254,10 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineMath3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineMath3D COMMAND WorldEngineMath3DTests)
 
+    add_executable(WorldEngineModelLoader3DTests Tests/Renderer/ModelLoader3DTests.cpp)
+    target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
+
     add_executable(WorldEngineVehiclePhysics3DTests Tests/Physics/VehiclePhysics3DTests.cpp)
     target_link_libraries(WorldEngineVehiclePhysics3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineVehiclePhysics3D COMMAND WorldEngineVehiclePhysics3DTests)
@@ -478,7 +482,7 @@ endif()
 if(MSVC)
     foreach(target WorldEnginePhysicsTests WorldEngineWorldPhysicsIntegrationTests
                    WorldEngineMaterialSimulationTests WorldEngineMath3DTests
-                   WorldEnginePhysics3DTests WorldEngineBPSTests
+                   WorldEngineModelLoader3DTests WorldEnginePhysics3DTests WorldEngineBPSTests
                    WorldEngineBPSClumpQuickTest WorldEngineBPSNextMassPropertiesTests
                    WorldEngineBPSNextParticleGeometryTests
                    WorldEngineBPSNextConvexCollisionTests
