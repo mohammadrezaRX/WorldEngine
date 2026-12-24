@@ -26,7 +26,15 @@ struct Rect2D final {
     }
 };
 
-enum class CanvasWidgetType : std::uint8_t { Panel, Button, Image };
+enum class CanvasWidgetType : std::uint8_t { Panel, Button, Image, Container };
+enum class CanvasLayoutDirection : std::uint8_t { Absolute, Horizontal, Vertical };
+
+struct CanvasLayout final {
+    CanvasLayoutDirection direction = CanvasLayoutDirection::Absolute;
+    float padding = 0.0f;
+    float spacing = 0.0f;
+    bool fillCrossAxis = false;
+};
 
 struct CanvasButtonStyle final {
     renderer::Color normal{44, 52, 66, 255};
@@ -36,8 +44,24 @@ struct CanvasButtonStyle final {
     float borderWidth = 1.0f;
 };
 
-// Screen-space canvas for reusable HUD/menu controls. Coordinates are pixels
-// from the top-left corner. Text is supplied by a separate text-rendering layer.
+enum class CanvasEventType : std::uint8_t {
+    PointerEnter, PointerLeave, PointerDown, PointerUp, Click, PointerCancel,
+    FocusGained, FocusLost, KeyDown
+};
+
+struct CanvasEvent final {
+    CanvasEventType type = CanvasEventType::PointerEnter;
+    CanvasWidgetId target = 0;
+    CanvasWidgetId currentTarget = 0;
+    Vec2 position{};
+    std::int64_t pointerId = 0;
+    KeyCode key = KeyCode::Unknown;
+};
+
+using CanvasEventHandler = std::function<bool(const CanvasEvent&)>;
+
+// Coordinates are pixels from the top-left corner. Child bounds are local to
+// their parent; horizontal/vertical containers position children automatically.
 class Canvas2D final {
 public:
     Canvas2D() = default;
@@ -50,6 +74,9 @@ public:
     [[nodiscard]] CanvasWidgetId addPanel(
         Rect2D bounds, renderer::Color fill,
         renderer::Color border = {0, 0, 0, 0}, float borderWidth = 0.0f);
+    [[nodiscard]] CanvasWidgetId addContainer(
+        Rect2D bounds, renderer::Color fill, const CanvasLayout& layout = {},
+        renderer::Color border = {0, 0, 0, 0}, float borderWidth = 0.0f);
     [[nodiscard]] CanvasWidgetId addButton(
         Rect2D bounds, const CanvasButtonStyle& style,
         std::function<void()> onClick);
@@ -60,6 +87,13 @@ public:
     [[nodiscard]] bool remove(CanvasWidgetId id) noexcept;
     void clear() noexcept;
     [[nodiscard]] bool setEnabled(CanvasWidgetId id, bool enabled) noexcept;
+    [[nodiscard]] bool setParent(CanvasWidgetId child, CanvasWidgetId parent) noexcept;
+    [[nodiscard]] bool setLayout(CanvasWidgetId container, const CanvasLayout& layout) noexcept;
+    [[nodiscard]] bool setBounds(CanvasWidgetId id, Rect2D bounds) noexcept;
+    [[nodiscard]] bool setEventHandler(CanvasWidgetId id, CanvasEventHandler handler);
+    [[nodiscard]] bool setFocusable(CanvasWidgetId id, bool focusable) noexcept;
+    [[nodiscard]] Rect2D getBounds(CanvasWidgetId id) const noexcept;
+    [[nodiscard]] CanvasWidgetId focusedWidget() const noexcept { return focused_; }
     void setViewport(float width, float height) noexcept;
 
     [[nodiscard]] bool handleEvent(const InputEvent& event);
@@ -72,20 +106,29 @@ public:
 private:
     struct Widget final {
         CanvasWidgetId id = 0;
+        CanvasWidgetId parent = 0;
         CanvasWidgetType type = CanvasWidgetType::Panel;
         Rect2D bounds{};
         renderer::Color color{};
         renderer::Color border{};
         float borderWidth = 0.0f;
         CanvasButtonStyle buttonStyle{};
+        CanvasLayout layout{};
         renderer::TextureHandle texture = 0;
         bool enabled = true;
+        bool focusable = false;
         std::function<void()> onClick;
+        CanvasEventHandler onEvent;
     };
 
     [[nodiscard]] Vec2 eventPosition(const InputEvent& event) const noexcept;
     [[nodiscard]] CanvasWidgetId hitTest(Vec2 point) const noexcept;
     [[nodiscard]] CanvasWidgetId allocateId() noexcept;
+    [[nodiscard]] const Widget* findWidget(CanvasWidgetId id) const noexcept;
+    [[nodiscard]] Widget* findWidget(CanvasWidgetId id) noexcept;
+    [[nodiscard]] Rect2D resolvedBounds(const Widget& widget) const noexcept;
+    [[nodiscard]] bool effectivelyEnabled(const Widget& widget) const noexcept;
+    [[nodiscard]] bool dispatch(CanvasEvent event);
     void drawRect(renderer::Renderer3D& renderer, Rect2D rect,
         renderer::Color color) const noexcept;
 
@@ -93,6 +136,7 @@ private:
     CanvasWidgetId nextId_ = 1;
     CanvasWidgetId hovered_ = 0;
     CanvasWidgetId pressed_ = 0;
+    CanvasWidgetId focused_ = 0;
     enum class PointerKind : std::uint8_t { None, Mouse, Touch };
     PointerKind activePointer_ = PointerKind::None;
     std::int64_t activeTouchId_ = 0;

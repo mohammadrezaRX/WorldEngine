@@ -40,7 +40,7 @@ int main() {
     if (!canvas.handleEvent(event)) return fail("Touch press was not captured.");
 
     event.type = InputEventType::TouchUp;
-    event.touchId = 8; // Another finger must not release the active pointer.
+    event.touchId = 8;
     if (canvas.handleEvent(event) || clicks != 1)
         return fail("A different touch pointer incorrectly activated a button.");
 
@@ -90,9 +90,74 @@ int main() {
     if (!selfRemovingCanvas.handleEvent(event) || selfRemovingCanvas.size() != 0)
         return fail("Callback mutation invalidated Canvas event routing.");
 
+    // Horizontal layout uses child dimensions and preserves insertion order.
+    Canvas2D layoutCanvas;
+    const auto row = layoutCanvas.addContainer(
+        {10.0f, 20.0f, 100.0f, 40.0f}, {20, 20, 20, 255},
+        {CanvasLayoutDirection::Horizontal, 5.0f, 3.0f, true});
+    const auto first = layoutCanvas.addButton({0.0f, 0.0f, 20.0f, 10.0f}, style, [] {});
+    const auto second = layoutCanvas.addButton({0.0f, 0.0f, 30.0f, 10.0f}, style, [] {});
+    if (!layoutCanvas.setParent(first, row) || !layoutCanvas.setParent(second, row))
+        return fail("Container parenting failed.");
+    const Rect2D firstBounds = layoutCanvas.getBounds(first);
+    const Rect2D secondBounds = layoutCanvas.getBounds(second);
+    if (firstBounds.x != 15.0f || firstBounds.y != 25.0f ||
+        firstBounds.height != 30.0f || secondBounds.x != 38.0f)
+        return fail("Horizontal layout produced incorrect child bounds.");
+
+    // Nested containers reject cycles and removing a container removes descendants.
+    const auto nested = layoutCanvas.addContainer({0, 0, 50, 30}, {0, 0, 0, 0});
+    if (!layoutCanvas.setParent(nested, row) || layoutCanvas.setParent(row, nested))
+        return fail("Container hierarchy accepted a cycle.");
+    const auto nestedButton = layoutCanvas.addButton({0, 0, 10, 10}, style, [] {});
+    if (!layoutCanvas.setParent(nestedButton, nested))
+        return fail("Nested container parenting failed.");
+    if (!layoutCanvas.remove(row) || layoutCanvas.size() != 0)
+        return fail("Removing a container did not remove its descendants.");
+
+    // Event handlers bubble from the target to its parent, with currentTarget updated.
+    Canvas2D eventCanvas;
+    const auto eventContainer = eventCanvas.addContainer({0, 0, 80, 80}, {0, 0, 0, 0});
+    const auto eventButton = eventCanvas.addButton({5, 5, 20, 20}, style, [] {});
+    if (!eventCanvas.setParent(eventButton, eventContainer))
+        return fail("Event routing hierarchy setup failed.");
+    int childEvents = 0;
+    int parentEvents = 0;
+    if (!eventCanvas.setEventHandler(eventButton, [&](const CanvasEvent& e) {
+        if (e.type == CanvasEventType::Click && e.currentTarget == eventButton) ++childEvents;
+        return false;
+    })) return fail("Child event handler setup failed.");
+    if (!eventCanvas.setEventHandler(eventContainer, [&](const CanvasEvent& e) {
+        if (e.type == CanvasEventType::Click && e.currentTarget == eventContainer) ++parentEvents;
+        return false;
+    })) return fail("Parent event handler setup failed.");
+    event = {};
+    event.type = InputEventType::MouseButtonDown;
+    event.leftMouseButton = true;
+    event.mouseX = 10;
+    event.mouseY = 10;
+    if (!eventCanvas.handleEvent(event)) return fail("Nested button press was not captured.");
+    event.type = InputEventType::MouseButtonUp;
+    if (!eventCanvas.handleEvent(event) || childEvents != 1 || parentEvents != 1)
+        return fail("Bubbling event routing failed.");
+
+    // Tab focuses buttons in insertion order; Space activates the focused button.
+    Canvas2D keyboardCanvas;
+    int keyboardClicks = 0;
+    const auto keyButton = keyboardCanvas.addButton(
+        {0, 0, 20, 20}, style, [&] { ++keyboardClicks; });
+    event = {};
+    event.type = InputEventType::KeyDown;
+    event.key = KeyCode::Tab;
+    if (!keyboardCanvas.handleEvent(event) || keyboardCanvas.focusedWidget() != keyButton)
+        return fail("Tab focus navigation failed.");
+    event.key = KeyCode::Space;
+    if (!keyboardCanvas.handleEvent(event) || keyboardClicks != 1)
+        return fail("Keyboard button activation failed.");
+
     if (!canvas.remove(button) || canvas.remove(button) || canvas.size() != 0)
         return fail("Canvas widget removal/lifecycle test failed.");
 
-    std::cout << "Canvas2D pointer capture, focus loss, enable/disable, mutation and lifecycle tests passed.\n";
+    std::cout << "Canvas2D layout, nested routing, keyboard focus, pointer capture and lifecycle tests passed.\n";
     return 0;
 }
