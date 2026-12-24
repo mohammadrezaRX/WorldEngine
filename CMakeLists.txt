@@ -15,6 +15,40 @@ include(CTest)
 
 include(FetchContent)
 
+# Runtime glTF assets may use EXT_meshopt_compression. Decode those
+# buffer views in the shared Engine importer on desktop and Android.
+set(MESHOPT_BUILD_DEMO OFF CACHE BOOL "Do not build meshoptimizer demos" FORCE)
+set(MESHOPT_BUILD_GLTFPACK OFF CACHE BOOL "Do not build gltfpack" FORCE)
+set(MESHOPT_BUILD_SHARED_LIBS OFF CACHE BOOL "Build meshoptimizer as a static library" FORCE)
+FetchContent_Declare(
+    meshoptimizer
+    GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+    GIT_TAG v0.25
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(meshoptimizer)
+
+# Some embedded glTF images use the WebP format via EXT_texture_webp.
+set(WEBP_BUILD_ANIM_UTILS OFF CACHE BOOL "Do not build WebP animation tools" FORCE)
+set(WEBP_BUILD_CWEBP OFF CACHE BOOL "Do not build cwebp" FORCE)
+set(WEBP_BUILD_DWEBP OFF CACHE BOOL "Do not build dwebp" FORCE)
+set(WEBP_BUILD_GIF2WEBP OFF CACHE BOOL "Do not build gif2webp" FORCE)
+set(WEBP_BUILD_IMG2WEBP OFF CACHE BOOL "Do not build img2webp" FORCE)
+set(WEBP_BUILD_VWEBP OFF CACHE BOOL "Do not build vwebp" FORCE)
+set(WEBP_BUILD_WEBPMUX OFF CACHE BOOL "Do not build webpmux" FORCE)
+set(WEBP_BUILD_EXTRAS OFF CACHE BOOL "Do not build WebP extras" FORCE)
+set(WEBP_BUILD_LIBWEBPMUX OFF CACHE BOOL "Do not build WebP mux library" FORCE)
+set(WEBP_BUILD_LIBWEBPDEMUX OFF CACHE BOOL "Do not build WebP demux library" FORCE)
+FetchContent_Declare(
+    libwebp
+    GIT_REPOSITORY https://github.com/webmproject/libwebp.git
+    GIT_TAG v1.5.0
+    GIT_SHALLOW TRUE
+    GIT_PROGRESS TRUE
+)
+FetchContent_MakeAvailable(libwebp)
+
 # SDL3 owns the window/event layer and its GPU API uses the Vulkan backend.
 # Public engine interfaces do not expose SDL, Vulkan or Jolt types.
 if(ANDROID)
@@ -259,7 +293,10 @@ target_include_directories(WorldEngine
         "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
         "${cgltf_SOURCE_DIR}"
 )
-target_link_libraries(WorldEngine PRIVATE SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt)
+target_link_libraries(WorldEngine PRIVATE
+    SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt
+    meshoptimizer webp
+)
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
     # Copy compiled SPIR-V into the Gradle project APK assets before packaging.
