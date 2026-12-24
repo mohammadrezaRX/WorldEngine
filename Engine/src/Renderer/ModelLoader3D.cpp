@@ -224,6 +224,11 @@ void appendMaterials(const cgltf_data* data,const std::filesystem::path& directo
         if (src.has_ior) dst.ior=src.ior.ior;
         if (src.alpha_mode==cgltf_alpha_mode_mask) dst.alphaMode=MaterialAlphaMode3D::Mask;
         else if (src.alpha_mode==cgltf_alpha_mode_blend) dst.alphaMode=MaterialAlphaMode3D::Blend;
+        // KHR_materials_transmission uses an opaque alpha mode by default.
+        // Route transmitted surfaces through the transparent PBR pipeline.
+        if (dst.transmission > 0.0f && dst.alphaMode == MaterialAlphaMode3D::Opaque) {
+            dst.alphaMode = MaterialAlphaMode3D::Blend;
+        }
         mesh.materials.push_back(std::move(dst));
     }
 }
