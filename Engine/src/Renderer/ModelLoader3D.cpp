@@ -393,11 +393,28 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
 
 bool appendNode(const cgltf_data* data,const cgltf_node* node,Mesh3D& output) {
     if (!node) return true;
-    float world[16]{}; cgltf_node_transform_world(node,world);
-    if (node->mesh) for (cgltf_size i=0;i<node->mesh->primitives_count;++i)
-        if (!appendPrimitive(data,node->mesh->primitives[i],world,output)) return false;
-    for (cgltf_size i=0;i<node->children_count;++i)
-        if (!appendNode(data,node->children[i],output)) return false;
+    float world[16]{};
+    cgltf_node_transform_world(node, world);
+    if (node->mesh) {
+        const std::string partName = node->name != nullptr && node->name[0] != '\0'
+            ? node->name
+            : (node->mesh->name != nullptr ? node->mesh->name : "");
+        for (cgltf_size i = 0; i < node->mesh->primitives_count; ++i) {
+            const cgltf_primitive& primitive = node->mesh->primitives[i];
+            const std::size_t previousSubmeshCount = output.submeshes.size();
+            if (!appendPrimitive(data, primitive, world, output)) return false;
+            if (output.submeshes.size() > previousSubmeshCount) {
+                MeshSubmesh3D& submesh = output.submeshes.back();
+                submesh.name = partName;
+                if (primitive.material != nullptr && primitive.material->name != nullptr) {
+                    submesh.materialName = primitive.material->name;
+                }
+            }
+        }
+    }
+    for (cgltf_size i = 0; i < node->children_count; ++i) {
+        if (!appendNode(data, node->children[i], output)) return false;
+    }
     return true;
 }
 

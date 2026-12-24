@@ -92,14 +92,14 @@ int main() {
         + "{\"componentType\":5123,\"count\":3,\"type\":\"SCALAR\","
         + "\"sparse\":{\"count\":3,\"indices\":{\"bufferView\":4,\"componentType\":5121},"
         + "\"values\":{\"bufferView\":5}}}],"
-        + "\"materials\":[{\"pbrMetallicRoughness\":{"
+        + "\"materials\":[{\"name\":\"TestMaterial\",\"pbrMetallicRoughness\":{"
         + "\"baseColorFactor\":[0.8,0.2,0.1,0.65],"
         + "\"metallicFactor\":0.25,\"roughnessFactor\":0.5},"
         + "\"emissiveFactor\":[0.1,0.2,0.3],\"alphaMode\":\"OPAQUE\","
         + "\"extensions\":{\"KHR_materials_transmission\":{\"transmissionFactor\":0.8},"
         + "\"KHR_materials_ior\":{\"ior\":1.33}},"
         + "\"doubleSided\":true}],"
-        + "\"meshes\":[{\"primitives\":[{\"attributes\":{"
+        + "\"meshes\":[{\"name\":\"TestMesh\",\"primitives\":[{\"attributes\":{"
         + "\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},"
         + "\"indices\":3,\"material\":0}]}],"
         + "\"nodes\":[{\"mesh\":0,\"translation\":[2,3,4]}],"
@@ -133,6 +133,7 @@ int main() {
     const MeshSubmesh3D& submesh = mesh.submeshes.front();
     const Material3D& material = mesh.materials[submesh.materialIndex];
     if (submesh.materialIndex != 1 || submesh.indexCount != 3 ||
+        submesh.name != "TestMesh" || submesh.materialName != "TestMaterial" ||
         material.alphaMode != MaterialAlphaMode3D::Blend ||
         !material.doubleSided ||
         !near(material.baseColor.x, 0.8f) ||

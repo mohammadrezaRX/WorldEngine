@@ -31,6 +31,8 @@ struct GpuSubmesh final {
     Uint32 firstVertex = 0;
     Uint32 vertexCount = 0;
     Uint32 materialIndex = 0;
+    std::string name;
+    std::string materialName;
 };
 
 struct GpuMesh final {
@@ -1175,7 +1177,9 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     gpu.materials = mesh.materials;
 
     auto appendSubmesh = [&](std::uint32_t firstIndex, std::uint32_t indexCount,
-                             std::uint32_t materialIndex) -> bool {
+                             std::uint32_t materialIndex,
+                             const std::string& name,
+                             const std::string& materialName) -> bool {
         const std::uint64_t end = static_cast<std::uint64_t>(firstIndex) + indexCount;
         if (indexCount < 3 || indexCount % 3 != 0 || end > mesh.indices.size()) return false;
         if (!mesh.materials.empty() && materialIndex >= mesh.materials.size()) return false;
@@ -1184,6 +1188,8 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
         submesh.firstVertex = static_cast<Uint32>(expanded.size());
         submesh.vertexCount = indexCount;
         submesh.materialIndex = materialIndex;
+        submesh.name = name;
+        submesh.materialName = materialName;
         for (std::uint32_t i = 0; i < indexCount; ++i) {
             const std::uint32_t index = mesh.indices[firstIndex + i];
             if (index >= mesh.vertices.size()) return false;
@@ -1194,10 +1200,11 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
     };
 
     if (mesh.submeshes.empty()) {
-        if (!appendSubmesh(0, static_cast<std::uint32_t>(mesh.indices.size()), 0)) return 0;
+        if (!appendSubmesh(0, static_cast<std::uint32_t>(mesh.indices.size()), 0, {}, {})) return 0;
     } else {
         for (const MeshSubmesh3D& submesh : mesh.submeshes) {
-            if (!appendSubmesh(submesh.firstIndex, submesh.indexCount, submesh.materialIndex)) {
+            if (!appendSubmesh(submesh.firstIndex, submesh.indexCount, submesh.materialIndex,
+                               submesh.name, submesh.materialName)) {
                 std::cerr << "[Renderer3D] Invalid submesh range or material index.\n";
                 return 0;
             }
@@ -1975,11 +1982,11 @@ bool Renderer3D::getModelPartInfo(
     if (model == impl_->models.end()) return false;
     const auto mesh = impl_->meshes.find(model->second);
     if (mesh == impl_->meshes.end() || partIndex >= mesh->second.submeshes.size()) return false;
-    const std::uint32_t materialIndex = mesh->second.submeshes[partIndex].materialIndex;
-    output.name.clear();
-    output.materialName.clear();
-    output.material = materialIndex < mesh->second.materials.size()
-        ? mesh->second.materials[materialIndex] : Material3D{};
+    const GpuSubmesh& submesh = mesh->second.submeshes[partIndex];
+    output.name = submesh.name;
+    output.materialName = submesh.materialName;
+    output.material = submesh.materialIndex < mesh->second.materials.size()
+        ? mesh->second.materials[submesh.materialIndex] : Material3D{};
     return true;
 }
 
