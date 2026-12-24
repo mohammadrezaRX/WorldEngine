@@ -36,15 +36,18 @@ int main() {
     event.type = InputEventType::TouchDown;
     event.touchX = 0.2f;
     event.touchY = 0.2f;
-    event.touchId = 7;
+    event.touchId = 1;
+    event.fingerId = 7;
     if (!canvas.handleEvent(event)) return fail("Touch press was not captured.");
 
     event.type = InputEventType::TouchUp;
-    event.touchId = 8;
+    event.touchId = 1;
+    event.fingerId = 8;
     if (canvas.handleEvent(event) || clicks != 1)
         return fail("A different touch pointer incorrectly activated a button.");
 
-    event.touchId = 7;
+    event.touchId = 1;
+    event.fingerId = 7;
     if (!canvas.handleEvent(event) || clicks != 2)
         return fail("Matching touch pointer did not activate the button.");
 
@@ -62,7 +65,8 @@ int main() {
     })) return fail("Drag event handler setup failed.");
     event = {};
     event.type = InputEventType::TouchDown;
-    event.touchId = 303;
+    event.touchId = 1;
+    event.fingerId = 303;
     event.touchX = 0.1f;
     event.touchY = 0.1f;
     if (!dragCanvas.handleEvent(event)) return fail("Drag touch down was not captured.");
@@ -85,21 +89,25 @@ int main() {
         {30, 0, 20, 20}, style, [&] { ++rightClicks; });
     event = {};
     event.type = InputEventType::TouchDown;
-    event.touchId = 101;
+    event.touchId = 1;
+    event.fingerId = 101;
     event.touchX = 0.1f;
     event.touchY = 0.1f;
     if (!multiTouchCanvas.handleEvent(event)) return fail("First concurrent touch was not captured.");
-    event.touchId = 202;
+    event.touchId = 1;
+    event.fingerId = 202;
     event.touchX = 0.4f;
     if (!multiTouchCanvas.handleEvent(event)) return fail("Second concurrent touch was not captured.");
     if (leftTouchButton == 0 || rightTouchButton == 0)
         return fail("Concurrent touch widgets were not created.");
     event.type = InputEventType::TouchUp;
-    event.touchId = 101;
+    event.touchId = 1;
+    event.fingerId = 101;
     event.touchX = 0.1f;
     if (!multiTouchCanvas.handleEvent(event) || leftClicks != 1 || rightClicks != 0)
         return fail("First concurrent touch released the wrong widget.");
-    event.touchId = 202;
+    event.touchId = 1;
+    event.fingerId = 202;
     event.touchX = 0.4f;
     if (!multiTouchCanvas.handleEvent(event) || rightClicks != 1)
         return fail("Second concurrent touch did not release its own widget.");
