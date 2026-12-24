@@ -47,10 +47,7 @@ FetchContent_Declare(
     GIT_TAG v1.15
     GIT_SHALLOW TRUE
 )
-FetchContent_GetProperties(cgltf)
-if(NOT cgltf_POPULATED)
-    FetchContent_Populate(cgltf)
-endif()
+FetchContent_MakeAvailable(cgltf)
 
 # Legacy 2D physics remains available for compatibility.
 set(BOX2D_SAMPLES OFF CACHE BOOL "Do not build Box2D samples" FORCE)
