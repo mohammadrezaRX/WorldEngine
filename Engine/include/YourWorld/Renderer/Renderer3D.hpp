@@ -55,8 +55,10 @@ public:
     void setCamera(const Camera3D& camera) noexcept;
     void drawSky(float elapsedSeconds, const Vec3& sunDirection) noexcept;
     void beginFrame(Color clearColor = {17, 22, 31, 255}) noexcept;
+    // Legacy single-material draw and material-per-submesh draw.
     void drawMesh(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
+    void drawMesh(MeshHandle mesh, const Transform3D& transform) noexcept;
     void drawMeshOverlay(MeshHandle mesh, const Transform3D& transform,
         const Material3D& material) noexcept;
     void endFrame() noexcept;
@@ -66,6 +68,10 @@ public:
     [[nodiscard]] bool isVSyncEnabled() const noexcept;
 
 private:
+    void drawMeshRange(MeshHandle mesh, const Transform3D& transform,
+        const Material3D& material, std::uint32_t firstVertex,
+        std::uint32_t vertexCount, bool overlay) noexcept;
+
     class Impl;
     Impl* impl_ = nullptr;
 };
