@@ -814,6 +814,7 @@ public:
     SDL_GPUTexture* swapchainTexture = nullptr;
 
     Camera3D camera{};
+    Vec3 sunDirection = kSunDirection;
     std::unordered_map<MeshHandle, GpuMesh> meshes;
     MeshHandle nextMeshHandle = 1;
     std::array<LocalLight3D, MaxLocalLights3D> localLights{};
@@ -1670,9 +1671,9 @@ void Renderer3D::drawSandGround() noexcept {
     fragmentUniforms.cameraPosition[0] = impl_->camera.position.x;
     fragmentUniforms.cameraPosition[1] = impl_->camera.position.y;
     fragmentUniforms.cameraPosition[2] = impl_->camera.position.z;
-    fragmentUniforms.lightDirection[0] = -kSunDirection.x;
-    fragmentUniforms.lightDirection[1] = -kSunDirection.y;
-    fragmentUniforms.lightDirection[2] = -kSunDirection.z;
+    fragmentUniforms.lightDirection[0] = -impl_->sunDirection.x;
+    fragmentUniforms.lightDirection[1] = -impl_->sunDirection.y;
+    fragmentUniforms.lightDirection[2] = -impl_->sunDirection.z;
     fragmentUniforms.lighting[0] = 0.26f;
     fragmentUniforms.lighting[1] = 3.50f;
     fragmentUniforms.lighting[2] = 3.32f;
@@ -1863,7 +1864,12 @@ void Renderer3D::drawSky(
     // The engine clamps pitch to 85 degrees, so this horizontal axis is stable.
     const Vec3 right = cross(forward, worldUp).normalized();
     const Vec3 up = cross(right, forward).normalized();
-    const Vec3 sunDirection = requestedSunDirection.normalized();
+    Vec3 sunDirection = requestedSunDirection.normalized();
+    if (sunDirection.lengthSquared() < 1.0e-8f) {
+        sunDirection = impl_->sunDirection;
+    } else {
+        impl_->sunDirection = sunDirection;
+    }
 
     SkyUniforms uniforms{};
     uniforms.cameraPosition[0] = impl_->camera.position.x;
