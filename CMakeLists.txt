@@ -187,7 +187,8 @@ add_custom_command(
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     VERBATIM
-)add_custom_target(WorldEngineShaders ALL
+)
+add_custom_target(WorldEngineShaders ALL
     DEPENDS "${YW_VERTEX_SHADER_SPV}" "${YW_FRAGMENT_SHADER_SPV}"
             "${YW_SAND_VERTEX_SHADER_SPV}" "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${YW_SKY_VERTEX_SHADER_SPV}" "${YW_SKY_FRAGMENT_SHADER_SPV}"

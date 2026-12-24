@@ -51,6 +51,8 @@ jobs:
         run: git submodule update --init --depth=1 External/JoltPhysics
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android NDK and shader compiler
         shell: bash
         run: |
