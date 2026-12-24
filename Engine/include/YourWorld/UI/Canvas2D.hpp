@@ -147,7 +147,7 @@ private:
     [[nodiscard]] Rect2D resolvedBounds(const Widget& widget) const noexcept;
     [[nodiscard]] bool effectivelyEnabled(const Widget& widget) const noexcept;
     [[nodiscard]] bool isPressed(CanvasWidgetId id) const noexcept;
-    [[nodiscard]] bool dispatch(CanvasEvent event);
+    bool dispatch(CanvasEvent event);
     void drawRect(renderer::Renderer3D& renderer, Rect2D rect,
         renderer::Color color) const noexcept;
 
