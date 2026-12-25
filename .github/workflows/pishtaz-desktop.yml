@@ -94,6 +94,24 @@ jobs:
             if (-not (Test-Path $item)) { throw "Required runtime output is missing: $item" }
           }
 
+          $heightMaps = @(
+            'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Displacement.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Grass001/Grass001_1K-JPG_Displacement.jpg'
+          )
+          foreach ($item in $heightMaps) {
+            $stream = [System.IO.File]::OpenRead($item)
+            try {
+              $magic = New-Object byte[] 3
+              $read = $stream.Read($magic, 0, 3)
+            } finally {
+              $stream.Dispose()
+            }
+            if ($read -ne 3 -or $magic[0] -ne 0xFF -or
+                $magic[1] -ne 0xD8 -or $magic[2] -ne 0xFF) {
+              throw "Height map is not a valid JPEG (possible unresolved LFS pointer): $item"
+            }
+          }
+
       - name: Upload desktop build and runtime assets
         uses: actions/upload-artifact@v4
         with:
