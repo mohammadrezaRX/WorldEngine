@@ -98,6 +98,34 @@ int main() {
         }
     }
     {
+        const std::uint8_t blackWhite[] = {0, 0, 0, 255, 255, 255, 255, 255};
+        std::vector<std::uint8_t> reduced;
+        const bool ok = resampleRgba8Area(
+            blackWhite, 2, 1, 1, 1, true, false, reduced);
+        expect(ok && reduced.size() == 4,
+               "sRGB area downscaling must return a valid pixel");
+        if (ok && reduced.size() == 4) {
+            expect(reduced[0] >= 187 && reduced[0] <= 189,
+                   "sRGB area downscaling must average in linear light");
+        }
+    }
+    {
+        const std::uint8_t alphaEdge[] = {
+            255, 0, 0, 255, 0, 0, 255, 0
+        };
+        std::vector<std::uint8_t> reduced;
+        const bool ok = resampleRgba8Area(
+            alphaEdge, 2, 1, 1, 1, true, false, reduced);
+        expect(ok && reduced.size() == 4,
+               "alpha-aware area downscaling must return a valid pixel");
+        if (ok && reduced.size() == 4) {
+            expect(reduced[0] == 255 && reduced[1] == 0 && reduced[2] == 0,
+                   "area downscaling must prevent transparent hidden RGB from bleeding");
+            expect(reduced[3] >= 127 && reduced[3] <= 128,
+                   "area downscaling must preserve averaged alpha coverage");
+        }
+    }
+    {
         const std::uint8_t normals[] = {
             255, 128, 128, 255, 128, 255, 128, 255
         };
