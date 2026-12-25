@@ -13,12 +13,24 @@ layout(set = 2, binding = 3) uniform sampler2D occlusionMap;
 layout(set = 2, binding = 4) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 5) uniform sampler2D roughnessMap;
 layout(set = 2, binding = 6) uniform sampler2D heightMap;
+layout(set = 2, binding = 7) uniform sampler2D environmentMap;
+layout(set = 2, binding = 8) uniform sampler2D reflectionProbeMap0;
+layout(set = 2, binding = 9) uniform sampler2D reflectionProbeMap1;
+layout(set = 2, binding = 10) uniform sampler2D reflectionProbeMap2;
+layout(set = 2, binding = 11) uniform sampler2D reflectionProbeMap3;
 
 struct LocalLight {
     vec4 positionRange;
     vec4 colorIntensity;
     vec4 directionType; // xyz direction, w: 1 for spot, 0 for point
     vec4 coneCosines;   // x: inner cosine, y: outer cosine
+};
+
+struct ReflectionProbeData {
+    vec4 positionIntensity;
+    vec4 extentsBlend;
+    vec4 parameters;
+    vec4 diffuseIrradianceSH[9];
 };
 
 layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
@@ -31,6 +43,9 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 opticalProperties;  // transmission, IOR
     vec4 textureOptions;      // x: roughness map active, y: height map active
     vec4 heightParameters;    // x: parallax depth scale
+    vec4 environmentParameters; // intensity, max LOD, active, probe count
+    vec4 diffuseIrradianceSH[9];
+    ReflectionProbeData reflectionProbes[4];
     vec4 baseColorUvScaleOffset;
     vec4 baseColorUvRotation; // x: sin(rotation), y: cos(rotation)
     vec4 normalUvScaleOffset;
@@ -110,6 +125,73 @@ vec2 applyTextureTransform(vec2 sourceUv, vec4 scaleOffset, vec4 rotation) {
         cosine * scaled.x - sine * scaled.y,
         sine * scaled.x + cosine * scaled.y
     ) + scaleOffset.zw;
+}
+
+vec3 evaluateDiffuseIrradianceSH(vec4 coefficients[9], vec3 normal) {
+    float x = normal.x;
+    float y = normal.y;
+    float z = normal.z;
+    vec3 irradiance =
+        coefficients[0].rgb * 0.282095 +
+        coefficients[1].rgb * (0.488603 * y) +
+        coefficients[2].rgb * (0.488603 * z) +
+        coefficients[3].rgb * (0.488603 * x) +
+        coefficients[4].rgb * (1.092548 * x * y) +
+        coefficients[5].rgb * (1.092548 * y * z) +
+        coefficients[6].rgb * (0.315392 * (3.0 * z * z - 1.0)) +
+        coefficients[7].rgb * (1.092548 * x * z) +
+        coefficients[8].rgb * (0.546274 * (x * x - y * y));
+    return max(irradiance, vec3(0.0));
+}
+
+vec2 directionToEquirectangularUv(vec3 direction) {
+    vec3 d = normalize(direction);
+    return vec2(atan(d.z, d.x) / (2.0 * PI) + 0.5,
+                acos(clamp(d.y, -1.0, 1.0)) / PI);
+}
+
+vec2 environmentBrdfApproximation(float normalDotView, float roughness) {
+    const vec4 c0 = vec4(-1.0, -0.0275, -0.572, 0.022);
+    const vec4 c1 = vec4(1.0, 0.0425, 1.04, -0.04);
+    vec4 r = roughness * c0 + c1;
+    float a004 = min(r.x * r.x, exp2(-9.28 * normalDotView)) * r.x + r.y;
+    return vec2(-1.04, 1.04) * a004 + r.zw;
+}
+
+vec3 fresnelSchlickRoughness(float normalDotView, vec3 f0, float roughness) {
+    vec3 maximum = max(vec3(1.0 - roughness), f0);
+    return f0 + (maximum - f0) * pow(clamp(1.0 - normalDotView, 0.0, 1.0), 5.0);
+}
+
+vec3 evaluateEnvironmentContribution(
+    vec3 irradiance, vec3 prefilteredRadiance,
+    vec3 normal, vec3 viewDirection, vec3 albedo,
+    float roughness, float metallic, float ao, float intensity) {
+    float normalDotView = max(dot(normal, viewDirection), 0.0);
+    vec3 f0 = mix(vec3(0.04), albedo, metallic);
+    vec3 fresnel = fresnelSchlickRoughness(normalDotView, f0, roughness);
+    vec3 diffuseWeight = (vec3(1.0) - fresnel) * (1.0 - metallic);
+    vec3 diffuse = irradiance * albedo * diffuseWeight / PI;
+    vec2 brdf = environmentBrdfApproximation(normalDotView, roughness);
+    vec3 specular = prefilteredRadiance * (f0 * brdf.x + brdf.y);
+    return (diffuse + specular) * ao * intensity;
+}
+
+vec3 boxProjectedReflectionDirection(
+    vec3 worldPosition, vec3 reflectionDirection,
+    vec3 probeCenter, vec3 probeExtents) {
+    vec3 safeDirection = vec3(
+        abs(reflectionDirection.x) > 1.0e-5 ? reflectionDirection.x : 1.0e-5,
+        abs(reflectionDirection.y) > 1.0e-5 ? reflectionDirection.y : 1.0e-5,
+        abs(reflectionDirection.z) > 1.0e-5 ? reflectionDirection.z : 1.0e-5);
+    vec3 boxMinimum = probeCenter - probeExtents;
+    vec3 boxMaximum = probeCenter + probeExtents;
+    vec3 first = (boxMinimum - worldPosition) / safeDirection;
+    vec3 second = (boxMaximum - worldPosition) / safeDirection;
+    vec3 farthest = max(first, second);
+    float hitDistance = min(farthest.x, min(farthest.y, farthest.z));
+    vec3 hitPosition = worldPosition + reflectionDirection * max(hitDistance, 0.0);
+    return normalize(hitPosition - probeCenter);
 }
 
 vec2 parallaxOcclusionUv(vec2 texCoord, vec3 tangentViewDirection, float heightScale) {
@@ -245,11 +327,70 @@ void main() {
                 N, V, albedo, roughness, metallic, L, localRadiance);
         }
 
-        // A low-cost hemispherical ambient term keeps unlit-facing areas readable.
-        float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 ambientSky = mix(vec3(0.075, 0.085, 0.11),
-                              vec3(0.24, 0.27, 0.32), hemisphere);
-        vec3 ambient = albedo * ambientSky * ao;
+        vec3 ambient;
+        if (material.environmentParameters.z > 0.5) {
+            vec3 irradiance = evaluateDiffuseIrradianceSH(
+                material.diffuseIrradianceSH, N);
+            vec3 reflectionDirection = reflect(-V, N);
+            vec2 environmentUv = directionToEquirectangularUv(reflectionDirection);
+            vec3 prefiltered = textureLod(
+                environmentMap, environmentUv,
+                roughness * material.environmentParameters.y).rgb;
+            vec3 globalEnvironment = evaluateEnvironmentContribution(
+                irradiance, prefiltered, N, V, albedo, roughness, metallic, ao,
+                material.environmentParameters.x);
+
+            float selectedProbeWeight = 0.0;
+            vec3 selectedProbeEnvironment = globalEnvironment;
+            int probeCount = clamp(int(material.environmentParameters.w + 0.5), 0, 4);
+            for (int probeIndex = 0; probeIndex < probeCount; ++probeIndex) {
+                ReflectionProbeData probe = material.reflectionProbes[probeIndex];
+                vec3 localPosition = abs(worldPosition - probe.positionIntensity.xyz);
+                vec3 edgeDistance = probe.extentsBlend.xyz - localPosition;
+                float nearestEdge = min(edgeDistance.x, min(edgeDistance.y, edgeDistance.z));
+                if (nearestEdge < 0.0) continue;
+                float probeWeight = probe.extentsBlend.w > 0.0
+                    ? smoothstep(0.0, probe.extentsBlend.w, nearestEdge) : 1.0;
+                if (probeWeight <= selectedProbeWeight) continue;
+
+                vec3 correctedReflection = boxProjectedReflectionDirection(
+                    worldPosition, reflectionDirection,
+                    probe.positionIntensity.xyz, probe.extentsBlend.xyz);
+                vec2 probeUv = directionToEquirectangularUv(correctedReflection);
+                vec3 probePrefiltered;
+                if (probeIndex == 0) {
+                    probePrefiltered = textureLod(
+                        reflectionProbeMap0, probeUv,
+                        roughness * probe.parameters.x).rgb;
+                } else if (probeIndex == 1) {
+                    probePrefiltered = textureLod(
+                        reflectionProbeMap1, probeUv,
+                        roughness * probe.parameters.x).rgb;
+                } else if (probeIndex == 2) {
+                    probePrefiltered = textureLod(
+                        reflectionProbeMap2, probeUv,
+                        roughness * probe.parameters.x).rgb;
+                } else {
+                    probePrefiltered = textureLod(
+                        reflectionProbeMap3, probeUv,
+                        roughness * probe.parameters.x).rgb;
+                }
+                vec3 probeIrradiance = evaluateDiffuseIrradianceSH(
+                    probe.diffuseIrradianceSH, N);
+                selectedProbeEnvironment = evaluateEnvironmentContribution(
+                    probeIrradiance, probePrefiltered, N, V, albedo,
+                    roughness, metallic, ao, probe.positionIntensity.w);
+                selectedProbeWeight = probeWeight;
+            }
+            ambient = mix(globalEnvironment, selectedProbeEnvironment,
+                          selectedProbeWeight);
+        } else {
+            // Keep the hemisphere ambient as fallback when no environment is provided.
+            float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+            vec3 ambientSky = mix(vec3(0.075, 0.085, 0.11),
+                                  vec3(0.24, 0.27, 0.32), hemisphere);
+            ambient = albedo * ambientSky * ao;
+        }
         color = ambient + direct + emission;
     }
 

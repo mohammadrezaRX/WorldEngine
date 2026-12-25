@@ -1,6 +1,7 @@
 #include "YourWorld/Renderer/Renderer3D.hpp"
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 #include "TextureMipmaps3D.hpp"
+#include "EnvironmentLighting3D.hpp"
 
 #include "Simulation/stb_image.h"
 
@@ -11,6 +12,8 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <utility>
 #include <cstddef>
 #include <cstdint>
 #include <cmath>
@@ -59,6 +62,28 @@ struct alignas(16) GpuLocalLight final {
     float coneCosines[4]{};
 };
 
+struct GpuEnvironmentMap3D final {
+    SDL_GPUTexture* texture = nullptr;
+    Uint32 maxMipLevel = 0;
+    std::array<std::array<float, 3>, 9> diffuseIrradianceSH{};
+};
+
+struct alignas(16) GpuReflectionProbeUniform final {
+    float positionIntensity[4]{};
+    float extentsBlend[4]{};
+    float parameters[4]{};
+    float diffuseIrradianceSH[9][4]{};
+};
+
+struct GpuReflectionProbe3D final {
+    ReflectionProbeHandle3D handle = 0;
+    GpuEnvironmentMap3D environment{};
+    Vec3 center{};
+    Vec3 extents{1.0f, 1.0f, 1.0f};
+    float blendDistance = 0.0f;
+    float intensity = 1.0f;
+};
+
 struct alignas(16) FragmentUniforms final {
     float baseColor[4]{};
     float cameraPosition[4]{};
@@ -69,6 +94,9 @@ struct alignas(16) FragmentUniforms final {
     float opticalProperties[4]{}; // transmission, IOR
     float textureOptions[4]{}; // x: roughness map, y: height map
     float heightParameters[4]{}; // x: parallax depth scale
+    float environmentParameters[4]{}; // intensity, specular max LOD, active, probe count
+    float diffuseIrradianceSH[9][4]{};
+    GpuReflectionProbeUniform reflectionProbes[MaxReflectionProbes3D]{};
     float baseColorUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
     float baseColorUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
     float normalUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
@@ -510,6 +538,191 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     return texture;
 }
 
+[[nodiscard]] std::uint16_t floatToHalf(float value) noexcept {
+    const std::uint32_t bits = std::bit_cast<std::uint32_t>(value);
+    const std::uint32_t sign = (bits >> 16U) & 0x8000U;
+    const std::uint32_t exponent = (bits >> 23U) & 0xffU;
+    std::uint32_t mantissa = bits & 0x7fffffU;
+    if (exponent == 0xffU) return static_cast<std::uint16_t>(sign | 0x7bffU);
+    int halfExponent = static_cast<int>(exponent) - 112;
+    if (halfExponent >= 31) return static_cast<std::uint16_t>(sign | 0x7bffU);
+    if (halfExponent <= 0) {
+        if (halfExponent < -10) return static_cast<std::uint16_t>(sign);
+        mantissa |= 0x800000U;
+        const unsigned int shift = static_cast<unsigned int>(1 - halfExponent);
+        const std::uint32_t rounded = (mantissa >> shift) + 0x1000U;
+        return static_cast<std::uint16_t>(sign | (rounded >> 13U));
+    }
+    mantissa += 0x1000U;
+    if ((mantissa & 0x800000U) != 0U) {
+        mantissa = 0U;
+        ++halfExponent;
+        if (halfExponent >= 31) return static_cast<std::uint16_t>(sign | 0x7bffU);
+    }
+    return static_cast<std::uint16_t>(
+        sign | (static_cast<std::uint32_t>(halfExponent) << 10U) | (mantissa >> 13U));
+}
+
+[[nodiscard]] bool createGpuEnvironmentMap(
+    SDL_GPUDevice* device, const std::string& path,
+    GpuEnvironmentMap3D& output, std::string* error) {
+    output = {};
+    if (device == nullptr || path.empty()) {
+        if (error != nullptr) *error = "Environment map path or GPU device is invalid.";
+        return false;
+    }
+    std::size_t encodedSize = 0;
+    void* encoded = SDL_LoadFile(path.c_str(), &encodedSize);
+    if (encoded == nullptr || encodedSize == 0 ||
+        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        if (encoded != nullptr) SDL_free(encoded);
+        if (error != nullptr) *error = "Could not read the environment image: " + path;
+        return false;
+    }
+
+    int width = 0, height = 0, sourceChannels = 0;
+    float* decoded = stbi_loadf_from_memory(
+        static_cast<const stbi_uc*>(encoded), static_cast<int>(encodedSize),
+        &width, &height, &sourceChannels, 4);
+    SDL_free(encoded);
+    if (decoded == nullptr || width <= 0 || height <= 0) {
+        if (decoded != nullptr) stbi_image_free(decoded);
+        if (error != nullptr) {
+            const char* reason = stbi_failure_reason();
+            *error = "Could not decode HDR/LDR environment image " + path +
+                ": " + (reason != nullptr ? reason : "unknown decoder error");
+        }
+        return false;
+    }
+    (void)sourceChannels;
+
+    detail::EnvironmentLightingData3D lighting;
+    const bool built = detail::buildEnvironmentLighting3D(
+        decoded, static_cast<std::uint32_t>(width),
+        static_cast<std::uint32_t>(height), lighting);
+    stbi_image_free(decoded);
+    if (!built || lighting.specularMips.empty()) {
+        if (error != nullptr) *error = "Could not prefilter environment map: " + path;
+        return false;
+    }
+
+    std::uint64_t totalBytes64 = 0;
+    for (const auto& level : lighting.specularMips) {
+        const std::uint64_t levelBytes =
+            static_cast<std::uint64_t>(level.width) * level.height * 8ULL;
+        if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) {
+            if (error != nullptr) *error = "Environment image exceeds SDL transfer-buffer capacity.";
+            return false;
+        }
+        totalBytes64 += levelBytes;
+    }
+    if (totalBytes64 == 0U) return false;
+    const Uint32 totalBytes = static_cast<Uint32>(totalBytes64);
+
+    SDL_GPUTextureCreateInfo textureInfo{};
+    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
+    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.width = static_cast<Uint32>(width);
+    textureInfo.height = static_cast<Uint32>(height);
+    textureInfo.layer_count_or_depth = 1;
+    textureInfo.num_levels = static_cast<Uint32>(lighting.specularMips.size());
+    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    if (!SDL_GPUTextureSupportsFormat(
+            device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D,
+            SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        if (error != nullptr) *error = "GPU does not support sampling RGBA16F environment maps.";
+        return false;
+    }
+    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
+    if (texture == nullptr) {
+        if (error != nullptr) *error = "GPU environment texture allocation failed: " +
+                                      std::string(SDL_GetError());
+        return false;
+    }
+
+    SDL_GPUTransferBufferCreateInfo transferInfo{};
+    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    transferInfo.size = totalBytes;
+    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
+    if (transfer == nullptr) {
+        SDL_ReleaseGPUTexture(device, texture);
+        if (error != nullptr) *error = "Environment transfer-buffer allocation failed: " +
+                                      std::string(SDL_GetError());
+        return false;
+    }
+    auto* mapped = static_cast<std::uint8_t*>(
+        SDL_MapGPUTransferBuffer(device, transfer, false));
+    if (mapped == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        if (error != nullptr) *error = "Environment transfer-buffer mapping failed: " +
+                                      std::string(SDL_GetError());
+        return false;
+    }
+
+    std::vector<Uint32> levelOffsets;
+    levelOffsets.reserve(lighting.specularMips.size());
+    Uint32 offset = 0;
+    for (const auto& level : lighting.specularMips) {
+        levelOffsets.push_back(offset);
+        for (std::size_t i = 0; i < level.rgba.size(); ++i) {
+            const std::uint16_t half = floatToHalf(level.rgba[i]);
+            std::memcpy(mapped + offset + i * sizeof(half), &half, sizeof(half));
+        }
+        offset += static_cast<Uint32>(
+            static_cast<std::uint64_t>(level.width) * level.height * 8ULL);
+    }
+    SDL_UnmapGPUTransferBuffer(device, transfer);
+
+    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
+    if (command == nullptr) {
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        if (error != nullptr) *error = "Could not acquire an environment upload command buffer.";
+        return false;
+    }
+    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
+    if (copyPass == nullptr) {
+        SDL_CancelGPUCommandBuffer(command);
+        SDL_ReleaseGPUTransferBuffer(device, transfer);
+        SDL_ReleaseGPUTexture(device, texture);
+        if (error != nullptr) *error = "Could not begin the environment upload copy pass.";
+        return false;
+    }
+    for (std::size_t i = 0; i < lighting.specularMips.size(); ++i) {
+        const auto& level = lighting.specularMips[i];
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.offset = levelOffsets[i];
+        source.pixels_per_row = level.width;
+        source.rows_per_layer = level.height;
+        SDL_GPUTextureRegion destination{};
+        destination.texture = texture;
+        destination.mip_level = static_cast<Uint32>(i);
+        destination.layer = 0;
+        destination.x = destination.y = destination.z = 0;
+        destination.w = level.width;
+        destination.h = level.height;
+        destination.d = 1;
+        SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    }
+    SDL_EndGPUCopyPass(copyPass);
+    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
+    SDL_ReleaseGPUTransferBuffer(device, transfer);
+    if (!submitted) {
+        SDL_ReleaseGPUTexture(device, texture);
+        if (error != nullptr) *error = "Environment map upload failed: " +
+                                      std::string(SDL_GetError());
+        return false;
+    }
+
+    output.texture = texture;
+    output.maxMipLevel = static_cast<Uint32>(lighting.specularMips.size() - 1U);
+    output.diffuseIrradianceSH = lighting.diffuseIrradianceSH;
+    return true;
+}
+
 [[nodiscard]] SDL_GPUTexture* loadMaterialTexture(
     SDL_GPUDevice* device, const TextureSource3D& source,
     bool srgb, bool normalMap, Uint32 maxDimension = 0U) {
@@ -750,6 +963,10 @@ public:
     SDL_GPUTexture* materialFallbackWhite = nullptr;
     SDL_GPUTexture* materialFallbackNormal = nullptr;
     SDL_GPUTexture* materialFallbackBlack = nullptr;
+    GpuEnvironmentMap3D environmentMap{};
+    float environmentIntensity = 1.0f;
+    std::array<GpuReflectionProbe3D, MaxReflectionProbes3D> reflectionProbes{};
+    ReflectionProbeHandle3D nextReflectionProbeHandle = 1;
     std::unordered_map<std::string, SDL_GPUTexture*> materialTextures;
     std::unordered_map<ModelHandle, MeshHandle> models;
     ModelHandle nextModelHandle = 1;
@@ -856,7 +1073,7 @@ public:
 
     void bindMaterial(const Material3D& material) {
         if (materialSampler == nullptr || renderPass == nullptr) return;
-        SDL_GPUTextureSamplerBinding bindings[7]{};
+        SDL_GPUTextureSamplerBinding bindings[7U + 1U + MaxReflectionProbes3D]{};
         bindings[0] = {resolveMaterialTexture(
             material.baseColorTexture, true, materialFallbackWhite), materialSampler};
         bindings[1] = {resolveMaterialTexture(
@@ -871,7 +1088,16 @@ public:
             material.roughnessTexture, false, materialFallbackWhite), materialSampler};
         bindings[6] = {resolveMaterialTexture(
             material.heightTexture, false, materialFallbackWhite), materialSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 7);
+        bindings[7] = {environmentMap.texture != nullptr
+            ? environmentMap.texture : materialFallbackBlack, materialSampler};
+        for (std::size_t i = 0; i < MaxReflectionProbes3D; ++i) {
+            bindings[8U + i] = {
+                reflectionProbes[i].environment.texture != nullptr
+                    ? reflectionProbes[i].environment.texture : materialFallbackBlack,
+                materialSampler};
+        }
+        SDL_BindGPUFragmentSamplers(renderPass, 0, bindings,
+            static_cast<Uint32>(7U + 1U + MaxReflectionProbes3D));
     }
 
     bool frameActive = false;
@@ -945,7 +1171,8 @@ bool Renderer3D::create(void* nativeWindow) {
         return false;
     }
     SDL_GPUShader* fragmentShader = createShader(
-        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment", 7);
+        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment",
+        static_cast<Uint32>(7U + 1U + MaxReflectionProbes3D));
     if (fragmentShader == nullptr) {
         SDL_ReleaseGPUShader(impl_->device, vertexShader);
         destroy();
@@ -2319,6 +2546,82 @@ void Renderer3D::setCamera(const Camera3D& camera) noexcept {
     }
 }
 
+bool Renderer3D::setEnvironmentMap(
+    const std::string& path, float intensity, std::string* error) {
+    if (!isReady() || !std::isfinite(intensity) || intensity < 0.0f) {
+        if (error != nullptr) *error = "Renderer is not ready or environment intensity is invalid.";
+        return false;
+    }
+    GpuEnvironmentMap3D candidate;
+    if (!createGpuEnvironmentMap(impl_->device, path, candidate, error)) return false;
+    if (impl_->environmentMap.texture != nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
+    }
+    impl_->environmentMap = std::move(candidate);
+    impl_->environmentIntensity = intensity;
+    return true;
+}
+
+void Renderer3D::clearEnvironmentMap() noexcept {
+    if (impl_ == nullptr) return;
+    if (impl_->device != nullptr && impl_->environmentMap.texture != nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
+    }
+    impl_->environmentMap = {};
+    impl_->environmentIntensity = 1.0f;
+}
+
+ReflectionProbeHandle3D Renderer3D::addReflectionProbe(
+    const ReflectionProbeDesc3D& description, std::string* error) {
+    if (!isReady() || description.environmentMapPath.empty() ||
+        !std::isfinite(description.center.x) || !std::isfinite(description.center.y) ||
+        !std::isfinite(description.center.z) ||
+        !std::isfinite(description.extents.x) || !std::isfinite(description.extents.y) ||
+        !std::isfinite(description.extents.z) ||
+        description.extents.x <= 0.0f || description.extents.y <= 0.0f ||
+        description.extents.z <= 0.0f ||
+        !std::isfinite(description.blendDistance) || description.blendDistance < 0.0f ||
+        !std::isfinite(description.intensity) || description.intensity < 0.0f) {
+        if (error != nullptr) *error = "Reflection probe descriptor is invalid.";
+        return 0;
+    }
+    auto slot = std::find_if(
+        impl_->reflectionProbes.begin(), impl_->reflectionProbes.end(),
+        [](const GpuReflectionProbe3D& probe) { return probe.handle == 0; });
+    if (slot == impl_->reflectionProbes.end()) {
+        if (error != nullptr) *error = "The maximum number of reflection probes is already active.";
+        return 0;
+    }
+
+    GpuEnvironmentMap3D environment;
+    if (!createGpuEnvironmentMap(
+            impl_->device, description.environmentMapPath, environment, error)) {
+        return 0;
+    }
+    ReflectionProbeHandle3D handle = impl_->nextReflectionProbeHandle++;
+    if (handle == 0) handle = impl_->nextReflectionProbeHandle++;
+    slot->handle = handle;
+    slot->environment = std::move(environment);
+    slot->center = description.center;
+    slot->extents = description.extents;
+    slot->blendDistance = description.blendDistance;
+    slot->intensity = description.intensity;
+    return handle;
+}
+
+bool Renderer3D::removeReflectionProbe(ReflectionProbeHandle3D handle) noexcept {
+    if (impl_ == nullptr || handle == 0) return false;
+    const auto found = std::find_if(
+        impl_->reflectionProbes.begin(), impl_->reflectionProbes.end(),
+        [handle](const GpuReflectionProbe3D& probe) { return probe.handle == handle; });
+    if (found == impl_->reflectionProbes.end()) return false;
+    if (impl_->device != nullptr && found->environment.texture != nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, found->environment.texture);
+    }
+    *found = {};
+    return true;
+}
+
 void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
     if (impl_ == nullptr) return;
     impl_->localLightCount = static_cast<Uint32>(
@@ -2605,6 +2908,40 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.textureOptions[1] = material.heightTexture.empty() ? 0.0f : 1.0f;
     fragmentUniforms.heightParameters[0] = std::isfinite(material.heightScale)
         ? std::max(0.0f, material.heightScale) : 0.0f;
+    fragmentUniforms.environmentParameters[0] = impl_->environmentIntensity;
+    fragmentUniforms.environmentParameters[1] =
+        static_cast<float>(impl_->environmentMap.maxMipLevel);
+    fragmentUniforms.environmentParameters[2] =
+        impl_->environmentMap.texture != nullptr ? 1.0f : 0.0f;
+    const auto copySH = [](float destination[9][4],
+                           const std::array<std::array<float, 3>, 9>& source) {
+        for (std::size_t coefficient = 0; coefficient < 9; ++coefficient) {
+            for (std::size_t channel = 0; channel < 3; ++channel) {
+                destination[coefficient][channel] = source[coefficient][channel];
+            }
+            destination[coefficient][3] = 0.0f;
+        }
+    };
+    copySH(fragmentUniforms.diffuseIrradianceSH,
+           impl_->environmentMap.diffuseIrradianceSH);
+    Uint32 activeProbeCount = 0;
+    for (std::size_t i = 0; i < MaxReflectionProbes3D; ++i) {
+        const GpuReflectionProbe3D& probe = impl_->reflectionProbes[i];
+        if (probe.handle == 0 || probe.environment.texture == nullptr) continue;
+        ++activeProbeCount;
+        GpuReflectionProbeUniform& gpuProbe = fragmentUniforms.reflectionProbes[i];
+        gpuProbe.positionIntensity[0] = probe.center.x;
+        gpuProbe.positionIntensity[1] = probe.center.y;
+        gpuProbe.positionIntensity[2] = probe.center.z;
+        gpuProbe.positionIntensity[3] = probe.intensity;
+        gpuProbe.extentsBlend[0] = probe.extents.x;
+        gpuProbe.extentsBlend[1] = probe.extents.y;
+        gpuProbe.extentsBlend[2] = probe.extents.z;
+        gpuProbe.extentsBlend[3] = probe.blendDistance;
+        gpuProbe.parameters[0] = static_cast<float>(probe.environment.maxMipLevel);
+        copySH(gpuProbe.diffuseIrradianceSH, probe.environment.diffuseIrradianceSH);
+    }
+    fragmentUniforms.environmentParameters[3] = static_cast<float>(activeProbeCount);
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
                                    const TextureTransform3D& transform) {
         scaleOffset[0] = transform.scale.x;
@@ -2746,6 +3083,18 @@ void Renderer3D::destroy() noexcept {
         impl_->materialFallbackWhite = nullptr;
         impl_->materialFallbackNormal = nullptr;
         impl_->materialFallbackBlack = nullptr;
+        if (impl_->environmentMap.texture != nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
+        }
+        impl_->environmentMap = {};
+        for (GpuReflectionProbe3D& probe : impl_->reflectionProbes) {
+            if (probe.environment.texture != nullptr) {
+                SDL_ReleaseGPUTexture(impl_->device, probe.environment.texture);
+            }
+            probe = {};
+        }
+        impl_->environmentIntensity = 1.0f;
+        impl_->nextReflectionProbeHandle = 1;
         if (impl_->materialSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->materialSampler);
             impl_->materialSampler = nullptr;

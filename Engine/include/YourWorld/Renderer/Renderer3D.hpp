@@ -85,6 +85,17 @@ struct LocalLight3D final {
 };
 
 inline constexpr std::size_t MaxLocalLights3D = 8;
+inline constexpr std::size_t MaxReflectionProbes3D = 4;
+using ReflectionProbeHandle3D = std::uint32_t;
+
+struct ReflectionProbeDesc3D final {
+    // Linear HDR .hdr or LDR equirectangular environment image.
+    std::string environmentMapPath;
+    Vec3 center{};
+    Vec3 extents{10.0f, 10.0f, 10.0f};
+    float blendDistance = 2.0f;
+    float intensity = 1.0f;
+};
 
 class Renderer3D final {
 public:
@@ -140,6 +151,13 @@ public:
     void drawDustParticles() noexcept;
 
     void setCamera(const Camera3D& camera) noexcept;
+    // Load HDR/LDR equirectangular maps into GGX specular mips and diffuse SH.
+    [[nodiscard]] bool setEnvironmentMap(
+        const std::string& path, float intensity = 1.0f, std::string* error = nullptr);
+    void clearEnvironmentMap() noexcept;
+    [[nodiscard]] ReflectionProbeHandle3D addReflectionProbe(
+        const ReflectionProbeDesc3D& description, std::string* error = nullptr);
+    [[nodiscard]] bool removeReflectionProbe(ReflectionProbeHandle3D handle) noexcept;
     // Up to MaxLocalLights3D point/spot lights are evaluated by the PBR shader.
     void setLights(const std::vector<LocalLight3D>& lights) noexcept;
     void drawSky(float elapsedSeconds, const Vec3& sunDirection) noexcept;
