@@ -74,6 +74,9 @@ jobs:
           $required = @(
             'build/pishtaz/bin/PishtazGame.exe',
             'build/pishtaz/bin/Shaders/world_3d.vert.spv',
+            'build/pishtaz/bin/Shaders/world_3d.frag.spv',
+            'build/pishtaz/bin/Shaders/shadow_3d.vert.spv',
+            'build/pishtaz/bin/Shaders/shadow_3d.frag.spv',
             'build/pishtaz/bin/Shaders/ui_sprite.frag.spv',
             'build/pishtaz/bin/Assets/Imported/Models/Vehicles/GenericCC0/red-sedan.glb',
             'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Color.jpg',
