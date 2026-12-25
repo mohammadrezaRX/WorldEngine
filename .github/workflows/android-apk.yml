@@ -78,6 +78,18 @@ jobs:
           printf 'APK found: %s\n' "${apk_files[@]}"
           printf 'path=%s\n' "${apk_files[0]}" >> "$GITHUB_OUTPUT"
 
+      - name: Verify rendering shaders inside the release APK
+        shell: bash
+        run: |
+          apk="${{ steps.locate-apk.outputs.path }}"
+          entries="$(unzip -Z1 "$apk")"
+          for shader in shadow_3d.vert.spv shadow_3d.frag.spv world_3d.vert.spv world_3d.frag.spv; do
+            if ! grep -Fxq "assets/Shaders/$shader" <<< "$entries"; then
+              echo "Required renderer shader is missing from APK: assets/Shaders/$shader"
+              exit 1
+            fi
+          done
+
       - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
