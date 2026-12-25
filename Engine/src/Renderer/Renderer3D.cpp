@@ -374,166 +374,29 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     return texture;
 }
 
+[[nodiscard]] SDL_GPUTexture* uploadMaterialPixels(
+    SDL_GPUDevice* device, const std::uint8_t* pixels,
+    Uint32 width, Uint32 height, bool srgb, bool normalMap);
+
 [[nodiscard]] SDL_GPUTexture* loadJpegTexture(
-    SDL_GPUDevice* device, const std::string& path, Uint32 maxDimension) {
-    int sourceWidth = 0;
-    int sourceHeight = 0;
-    int sourceChannels = 0;
-    unsigned char* decoded = stbi_load(
-        path.c_str(), &sourceWidth, &sourceHeight, &sourceChannels, 4);
-    if (decoded == nullptr || sourceWidth <= 0 || sourceHeight <= 0) {
+    SDL_GPUDevice* device, const std::string& path, bool srgb, bool normalMap) {
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    unsigned char* decoded = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
-        std::cerr << "[SandRenderer] Could not decode 8-bit image " << path << '\n';
+        std::cerr << "[SandRenderer] Could not decode source PBR image "
+                  << path << ": " << stbi_failure_reason() << '\\n';
         return nullptr;
     }
 
-    const float scale = std::min(1.0f,
-        static_cast<float>(maxDimension) /
-        static_cast<float>(std::max(sourceWidth, sourceHeight)));
-    const Uint32 width = static_cast<Uint32>(std::max(
-        1, static_cast<int>(std::lround(static_cast<float>(sourceWidth) * scale))));
-    const Uint32 height = static_cast<Uint32>(std::max(
-        1, static_cast<int>(std::lround(static_cast<float>(sourceHeight) * scale))));
-    const std::uint64_t byteCount64 =
-        static_cast<std::uint64_t>(width) * height * 4ULL;
-    if (byteCount64 > std::numeric_limits<Uint32>::max()) {
-        stbi_image_free(decoded);
-        return nullptr;
-    }
-    const Uint32 byteCount = static_cast<Uint32>(byteCount64);
-
-    std::vector<std::uint8_t> resizedPixels;
-    const std::uint8_t* pixels = decoded;
-    if (width != static_cast<Uint32>(sourceWidth) ||
-        height != static_cast<Uint32>(sourceHeight)) {
-        resizedPixels.resize(byteCount);
-        for (Uint32 y = 0; y < height; ++y) {
-            const Uint32 sourceY0 = static_cast<Uint32>(
-                (static_cast<std::uint64_t>(y) * sourceHeight) / height);
-            const Uint32 sourceY1 = std::max(sourceY0 + 1U, static_cast<Uint32>(
-                (static_cast<std::uint64_t>(y + 1U) * sourceHeight) / height));
-            for (Uint32 x = 0; x < width; ++x) {
-                const Uint32 sourceX0 = static_cast<Uint32>(
-                    (static_cast<std::uint64_t>(x) * sourceWidth) / width);
-                const Uint32 sourceX1 = std::max(sourceX0 + 1U, static_cast<Uint32>(
-                    (static_cast<std::uint64_t>(x + 1U) * sourceWidth) / width));
-                std::uint32_t accum[4]{};
-                std::uint32_t sampleCount = 0;
-                for (Uint32 sy = sourceY0; sy < std::min(sourceY1, static_cast<Uint32>(sourceHeight)); ++sy) {
-                    for (Uint32 sx = sourceX0; sx < std::min(sourceX1, static_cast<Uint32>(sourceWidth)); ++sx) {
-                        const std::size_t sourceIndex =
-                            (static_cast<std::size_t>(sy) * static_cast<std::size_t>(sourceWidth) +
-                             sx) * 4U;
-                        for (std::size_t channel = 0; channel < 4; ++channel)
-                            accum[channel] += decoded[sourceIndex + channel];
-                        ++sampleCount;
-                    }
-                }
-                const std::size_t targetIndex =
-                    (static_cast<std::size_t>(y) * width + x) * 4U;
-                const std::uint32_t divisor = std::max(sampleCount, 1U);
-                for (std::size_t channel = 0; channel < 4; ++channel)
-                    resizedPixels[targetIndex + channel] = static_cast<std::uint8_t>(
-                        (accum[channel] + divisor / 2U) / divisor);
-            }
-        }
-        pixels = resizedPixels.data();
-    }
-
-    SDL_GPUTextureCreateInfo textureInfo{};
-    textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
-    textureInfo.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    textureInfo.width = width;
-    textureInfo.height = height;
-    textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = static_cast<Uint32>(
-        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
-    textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
-    SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
-    if (texture == nullptr) {
-        stbi_image_free(decoded);
-        std::cerr << "[SandRenderer] GPU allocation failed for " << path
-                  << ": " << SDL_GetError() << '\n';
-        return nullptr;
-    }
-
-    SDL_GPUTransferBufferCreateInfo transferInfo{};
-    transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = byteCount;
-    SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
-    if (transfer == nullptr) {
-        std::cerr << "[SandRenderer] Upload-buffer allocation failed for " << path
-                  << " (" << width << "x" << height << ", "
-                  << (byteCount / (1024U * 1024U)) << " MiB): "
-                  << SDL_GetError() << std::endl;
-        SDL_ReleaseGPUTexture(device, texture);
-        stbi_image_free(decoded);
-        return nullptr;
-    }
-    auto* mapped = static_cast<std::uint8_t*>(
-        SDL_MapGPUTransferBuffer(device, transfer, false));
-    if (mapped == nullptr) {
-        std::cerr << "[SandRenderer] Upload-buffer mapping failed for " << path
-                  << ": " << SDL_GetError() << std::endl;
-        SDL_ReleaseGPUTransferBuffer(device, transfer);
-        SDL_ReleaseGPUTexture(device, texture);
-        stbi_image_free(decoded);
-        return nullptr;
-    }
-    std::memcpy(mapped, pixels, byteCount);
-    SDL_UnmapGPUTransferBuffer(device, transfer);
+    // Retain every authored texel. The shared material upload path creates
+    // semantic mip levels for color, tangent-space normal and linear data maps.
+    SDL_GPUTexture* texture = uploadMaterialPixels(
+        device, decoded, static_cast<Uint32>(width), static_cast<Uint32>(height),
+        srgb, normalMap);
     stbi_image_free(decoded);
-
-    SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
-    if (command == nullptr) {
-        SDL_ReleaseGPUTransferBuffer(device, transfer);
-        SDL_ReleaseGPUTexture(device, texture);
-        return nullptr;
-    }
-    SDL_GPUCopyPass* copyPass = SDL_BeginGPUCopyPass(command);
-    if (copyPass == nullptr) {
-        SDL_CancelGPUCommandBuffer(command);
-        SDL_ReleaseGPUTransferBuffer(device, transfer);
-        SDL_ReleaseGPUTexture(device, texture);
-        return nullptr;
-    }
-    SDL_GPUTextureTransferInfo source{};
-    source.transfer_buffer = transfer;
-    source.offset = 0;
-    source.pixels_per_row = width;
-    source.rows_per_layer = height;
-    SDL_GPUTextureRegion destination{};
-    destination.texture = texture;
-    destination.mip_level = 0;
-    destination.layer = 0;
-    destination.x = destination.y = destination.z = 0;
-    destination.w = width;
-    destination.h = height;
-    destination.d = 1;
-    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
-    SDL_EndGPUCopyPass(copyPass);
-    const bool submitted = SDL_SubmitGPUCommandBuffer(command);
-    SDL_ReleaseGPUTransferBuffer(device, transfer);
-    if (!submitted) {
-        SDL_ReleaseGPUTexture(device, texture);
-        return nullptr;
-    }
-
-    if (textureInfo.num_levels > 1) {
-        SDL_GPUCommandBuffer* mipCommand = SDL_AcquireGPUCommandBuffer(device);
-        if (mipCommand == nullptr) {
-            SDL_ReleaseGPUTexture(device, texture);
-            return nullptr;
-        }
-        SDL_GenerateMipmapsForGPUTexture(mipCommand, texture);
-        if (!SDL_SubmitGPUCommandBuffer(mipCommand)) {
-            SDL_ReleaseGPUTexture(device, texture);
-            return nullptr;
-        }
-    }
-    std::cout << "[SandRenderer] Loaded " << path << " (" << width << "x"
-              << height << ", full mip chain).\n";
     return texture;
 }
 
@@ -1581,13 +1444,12 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
         groundRoot + "Ground061_8K-JPG_Roughness.jpg"
     };
     for (std::size_t i = 0; i < 3; ++i) {
-        // 2K albedo/normal and 1K roughness keep GPU uploads reliable on
-        // 4 GB laptop GPUs while remaining sufficient for the 1280x720 view.
-        const Uint32 maxDimension = i == 2 ? 1024U : 2048U;
+        const bool srgbColor = i == 0;
+        const bool tangentSpaceNormal = i == 1;
         impl_->sandTextures[i] = loadJpegTexture(
-            impl_->device, sandPaths[i], maxDimension);
+            impl_->device, sandPaths[i], srgbColor, tangentSpaceNormal);
         impl_->groundTextures[i] = loadJpegTexture(
-            impl_->device, groundPaths[i], maxDimension);
+            impl_->device, groundPaths[i], srgbColor, tangentSpaceNormal);
         if (impl_->sandTextures[i] == nullptr || impl_->groundTextures[i] == nullptr) {
             std::cerr << "[SandRenderer] A required source PBR texture could not be uploaded.\n";
             return false;
@@ -2196,9 +2058,11 @@ TextureHandle Renderer3D::createUiTexture(const std::string& path) {
 TextureHandle Renderer3D::createUiTextureFromRGBA(
     const std::uint8_t* pixels, std::uint32_t width, std::uint32_t height,
     std::uint32_t rowPitch) {
+    const std::uint64_t minimumRowPitch =
+        static_cast<std::uint64_t>(width) * 4ULL;
     if (!isReady() || pixels == nullptr || width == 0 || height == 0 ||
-        width > 4096U || height > 4096U ||
-        rowPitch < width * 4U) return 0;
+        minimumRowPitch > std::numeric_limits<Uint32>::max() ||
+        static_cast<std::uint64_t>(rowPitch) < minimumRowPitch) return 0;
     const std::uint64_t byteCount64 =
         static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * 4ULL;
     if (byteCount64 > std::numeric_limits<Uint32>::max()) return 0;
