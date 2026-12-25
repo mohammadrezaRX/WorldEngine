@@ -1,6 +1,7 @@
 #include "PishtazApplication.hpp"
 
 #include <SDL3/SDL.h>
+#include "YourWorld/Core/Diagnostics.hpp"
 
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
@@ -220,9 +221,13 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
-    if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
-        groundSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0) return false;
+    const bool primitiveMeshesReady = cubeMesh_ != 0 && planeMesh_ != 0 &&
+        roadSurfaceMesh_ != 0 && groundSurfaceMesh_ != 0 && hudPanelMesh_ != 0 &&
+        wheelMesh_ != 0 && suspensionSpringMesh_ != 0;
+    if (!YW_SOFT_ASSERT(primitiveMeshesReady,
+        "Startup stage: create primitive GPU meshes. A required MeshHandle is zero.")) {
+        return false;
+    }
 
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
@@ -257,14 +262,16 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     std::string groundTextureError;
     if (!renderer.loadPbrTextureSet(
             pbrTexturePaths("Asphalt033"), roadTextures_, &roadTextureError)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Asphalt033: %s", roadTextureError.c_str());
+        const std::string details =
+            std::string("Startup stage: load required Asphalt033 PBR textures. ") + roadTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
         return false;
     }
     if (!renderer.loadPbrTextureSet(
             pbrTexturePaths("Grass001"), groundTextures_, &groundTextureError)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Grass001: %s", groundTextureError.c_str());
+        const std::string details =
+            std::string("Startup stage: load required Grass001 PBR textures. ") + groundTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
         renderer.destroyPbrTextureSet(roadTextures_);
         return false;
     }
@@ -272,13 +279,14 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         touchPedalNormalTexture_ == 0 || touchPedalPressedTexture_ == 0 ||
         touchSteerLeftTexture_ == 0 || touchSteerRightTexture_ == 0 ||
         touchBrakeTexture_ == 0 || touchGasTexture_ == 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Required touch-control UI texture is missing.");
+        (void)YW_SOFT_ASSERT(false,
+            "Startup stage: load touch-control UI textures. One or more PNG textures could not be uploaded.");
         return false;
     }
 
 
 
+    std::string lastModelLoadError;
     const auto importModel = [&](const std::string& relativePath,
         yw::renderer::ModelHandle& destination, bool vehicleModel = false) {
         yw::renderer::ModelLoadOptions3D options;
@@ -293,9 +301,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         const auto modelHandle = renderer.loadModel(
             modelAssetPath(relativePath), options, &error);
         if (modelHandle == 0) {
+            lastModelLoadError = relativePath + " | " + error;
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz][MODEL LOAD FAILED] %s | %s",
-                relativePath.c_str(), error.c_str());
+                "[Pishtaz][MODEL LOAD FAILED] %s", lastModelLoadError.c_str());
             return false;
         }
 
@@ -310,8 +318,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
 
     if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModel_, true)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz] The selected player vehicle could not be loaded by WorldEngine.");
+        const std::string details =
+            std::string("Startup stage: required player vehicle GLB could not be loaded: ") + lastModelLoadError;
+        (void)YW_SOFT_ASSERT(false, details);
         return false;
     }
 
@@ -449,15 +458,17 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
     }
 
-    if (!createPhysicsScene()) {
+    std::string physicsError;
+    if (!createPhysicsScene(physicsError)) {
         physics_.shutdown();
+        (void)YW_SOFT_ASSERT(false, physicsError);
         return false;
     }
 
     // The game HUD and touch controls are rendered by the Engine Canvas2D.
     if (!canvas_.create(renderer)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][UI FAILED] WorldEngine Canvas2D initialization failed.");
+        (void)YW_SOFT_ASSERT(false,
+            "Startup stage: initialize Engine Canvas2D. Canvas GPU/UI resources could not be created.");
         return false;
     }
 #if defined(__ANDROID__)
@@ -473,8 +484,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         {34.0f, 30.0f, 200.0f, 42.0f}, uiFontPath, "0 km/h", 29.0f,
         {245, 249, 255, 255});
     if (speedPanelWidget_ == 0 || speedTextWidget_ == 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][UI FAILED] Could not create the Canvas2D speed HUD or load its font.");
+        (void)YW_SOFT_ASSERT(false,
+            std::string("Startup stage: create speed HUD/font. Font path: ") + uiFontPath);
         canvas_.destroy(renderer);
         return false;
     }
@@ -511,8 +522,8 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         if (touchControlBackgroundWidgets_[i] == 0 ||
             touchControlHitWidgets_[i] == 0 ||
             touchControlIconWidgets_[i] == 0) {
-            SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz][UI FAILED] Could not create an Engine Canvas2D touch control.");
+            (void)YW_SOFT_ASSERT(false,
+                std::string("Startup stage: create Android touch-control widget index=") + std::to_string(i));
             canvas_.destroy(renderer);
             return false;
         }
@@ -529,8 +540,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     return true;
 }
 
-bool PishtazApplication::createPhysicsScene() noexcept {
-    if (!physics_.initialize(256, 2)) return false;
+bool PishtazApplication::createPhysicsScene(std::string& error) {
+    if (!physics_.initialize(256, 2)) {
+        error = "Physics stage: Jolt Physics initialization failed (maxBodies=256, workerThreads=2).";
+        return false;
+    }
 
     // One static ground collider supports the road and the surrounding terrain.
     yw::Transform3D groundTransform;
@@ -541,7 +555,10 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     ground.collider = yw::Collider3D::makeBox({80.0f, 0.5f, 245.0f});
     ground.body.isStatic = true;
     ground.body.friction = 0.95f;
-    if (!physics_.createBody(ground)) return false;
+    if (!physics_.createBody(ground)) {
+        error = "Physics stage: failed to create the static ground collider body.";
+        return false;
+    }
 
     yw::Transform3D chassisTransform;
     chassisTransform.position = {0.0f, 0.74f, 0.0f};
@@ -559,7 +576,10 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     chassis.body.continuousCollisionDetection = true;
     chassis.body.allowSleep = false;
     carBodyId_ = chassis.id;
-    if (!physics_.createBody(chassis)) return false;
+    if (!physics_.createBody(chassis)) {
+        error = "Physics stage: failed to create the player vehicle chassis body.";
+        return false;
+    }
 
     yw::VehiclePhysicsSettings3D vehicleSettings;
     vehicleSettings.halfTrackWidth = 0.74f;
@@ -587,11 +607,18 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     vehicleSettings.rearLateralGripScale = 1.02f;
     vehicleSettings.enableSuspensionForcePoint = false;
     vehicleSettings.enableAntiRollBars = true;
-    if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
+    if (!physics_.createVehicle(chassis.id, vehicleSettings)) {
+        error = "Physics stage: Jolt failed to create the vehicle constraint/controller.";
+        return false;
+    }
 
-    return physics_.bodyCount() == 2U;
+    if (physics_.bodyCount() != 2U) {
+        error = std::string("Physics stage: unexpected body count; expected 2, actual=") +
+            std::to_string(physics_.bodyCount());
+        return false;
+    }
+    return true;
 }
-
 void PishtazApplication::resetCar() noexcept {
     carPosition_ = {0.0f, 0.74f, 0.0f};
     carRotation_ = {};
