@@ -377,6 +377,11 @@ if(ANDROID)
         VERBATIM
     )
     add_dependencies(WorldEngine WorldEngineAndroidAssets)
+elseif(CMAKE_SOURCE_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/Pishtaz")
+    # Pishtaz packages compiled shaders beside its executable under bin/Shaders.
+    # Resolve them from SDL_GetBasePath(), not from the temporary build directory.
+    set(WORLDENGINE_SHADER_RUNTIME_DIR "Shaders")
+    set(WORLDENGINE_ASSET_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
 else()
     set(WORLDENGINE_SHADER_RUNTIME_DIR "${YW_SHADER_BINARY_DIR}")
     set(WORLDENGINE_ASSET_RUNTIME_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Assets")
