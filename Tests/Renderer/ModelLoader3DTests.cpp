@@ -364,8 +364,50 @@ int main() {
         return 1;
     }
 
+    // When the source omits TANGENT, MikkTSpace must create correct
+    // per-corner frames rather than averaging across potentially mirrored seams.
+    std::string generatedTangentJson = mirroredJson;
+    const std::string tangentAttribute = "\\"TANGENT\\":3,";
+    const std::size_t tangentAttributePosition =
+        generatedTangentJson.find(tangentAttribute);
+    const std::string mirroredScale = "\\"scale\\":[-1,1,1]";
+    const std::size_t mirroredScalePosition =
+        generatedTangentJson.find(mirroredScale);
+    if (tangentAttributePosition == std::string::npos ||
+        mirroredScalePosition == std::string::npos) {
+        std::cerr << "Could not prepare generated-tangent regression fixture.\\n";
+        return 1;
+    }
+    generatedTangentJson.erase(tangentAttributePosition, tangentAttribute.size());
+    generatedTangentJson.replace(mirroredScalePosition, mirroredScale.size(),
+                                  "\\"scale\\":[1,1,1]");
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(generatedTangentJson.data(),
+            static_cast<std::streamsize>(generatedTangentJson.size()))) {
+            std::cerr << "Could not write generated-tangent regression fixture.\\n";
+            return 1;
+        }
+    }
+    Mesh3D generatedTangentMesh;
+    if (!loadGLTF3D(path.string(), generatedTangentMesh, &error) ||
+        generatedTangentMesh.indices.size() != 3 ||
+        generatedTangentMesh.vertices.size() < 6) {
+        std::cerr << "MikkTSpace failed to expand/generated tangent corners. "
+                  << error << '\\n';
+        return 1;
+    }
+    const MeshVertex3D& generatedTangent =
+        generatedTangentMesh.vertices[generatedTangentMesh.indices[0]];
+    if (!near(generatedTangent.tangent.x, 1.0f) ||
+        !near(generatedTangent.tangent.y, 0.0f) ||
+        !near(generatedTangent.tangentSign, 1.0f)) {
+        std::cerr << "MikkTSpace generated an unexpected tangent frame.\\n";
+        return 1;
+    }
+
     std::filesystem::remove(path, removeError);
 
-    std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed, including WebP and meshopt asset paths.\n";
+    std::cout << "glTF import, WebP, meshopt, mirrored authored tangents and MikkTSpace generated tangents passed.\n";
     return 0;
 }
