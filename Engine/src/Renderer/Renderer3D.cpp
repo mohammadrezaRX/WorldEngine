@@ -2788,8 +2788,7 @@ bool Renderer3D::beginDirectionalShadowPass(
     float halfHeight = impl_->camera.orthographicProjection
         ? std::max(impl_->camera.orthographicHeight * 0.5f, 1.0f)
         : shadowDistance *
-            std::tan(std::clamp(impl_->camera.verticalFovRadians, 0.05f, 2.8f) * 0.5f) *
-            0.55f;
+            std::tan(std::clamp(impl_->camera.verticalFovRadians, 0.05f, 2.8f) * 0.5f);
     halfHeight = std::max(halfHeight * 1.12f + 2.0f, 4.0f);
     const float aspect = std::max(impl_->camera.aspectRatio, 0.25f);
     const float halfWidth = halfHeight * aspect;
