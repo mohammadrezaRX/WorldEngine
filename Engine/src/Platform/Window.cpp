@@ -34,8 +34,8 @@ bool Window::create(
     SDL_WindowFlags flags = static_cast<SDL_WindowFlags>(
         useVulkanGPU ? SDL_WINDOW_VULKAN : 0);
 #if defined(__ANDROID__)
-    // Android must use the physical display surface, not a desktop-sized
-    // resizable window. This keeps the swapchain at the device's real density.
+    // Android uses the physical display surface rather than a desktop-sized
+    // resizable window, preserving the device's display density.
     flags = static_cast<SDL_WindowFlags>(
         flags | SDL_WINDOW_FULLSCREEN | SDL_WINDOW_HIGH_PIXEL_DENSITY);
 #else

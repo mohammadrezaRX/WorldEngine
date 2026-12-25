@@ -1,12 +1,15 @@
 #pragma once
 
 #include "YourWorld/Core/Application.hpp"
+#include "YourWorld/UI/Canvas2D.hpp"
 #include "YourWorld/Physics/PhysicsWorld3D.hpp"
 #include "YourWorld/World/World3D.hpp"
 
+#include <array>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include <string>
 
 namespace pishtaz {
 
@@ -37,6 +40,7 @@ private:
     };
 
     void updateTouchControls() noexcept;
+    void updateCanvasUiLayout(int viewportWidth, int viewportHeight) noexcept;
     void updateVehiclePhysics(float deltaTime) noexcept;
     void updateCamera(int viewportWidth, int viewportHeight, float deltaTime) noexcept;
     void drawTouchControls(yw::renderer::Renderer3D& renderer) const noexcept;
@@ -47,9 +51,17 @@ private:
         yw::renderer::TextureHandle iconTexture,
         bool pedalControl, bool handbrakeControl, bool pressed) const noexcept;
     void resetCar() noexcept;
-    [[nodiscard]] bool createPhysicsScene() noexcept;
+    [[nodiscard]] bool createPhysicsScene(std::string& error);
 
     yw::renderer::Camera3D camera_{};
+    yw::ui::Canvas2D canvas_{};
+    std::array<yw::ui::CanvasWidgetId, 5> touchControlBackgroundWidgets_{};
+    std::array<yw::ui::CanvasWidgetId, 5> touchControlIconWidgets_{};
+    std::array<yw::ui::CanvasWidgetId, 5> touchControlHitWidgets_{};
+    yw::ui::CanvasWidgetId speedPanelWidget_ = 0;
+    yw::ui::CanvasWidgetId speedTextWidget_ = 0;
+    int canvasViewportWidth_ = 0;
+    int canvasViewportHeight_ = 0;
     yw::renderer::MeshHandle cubeMesh_ = 0;
     yw::renderer::MeshHandle planeMesh_ = 0;
     yw::renderer::MeshHandle roadSurfaceMesh_ = 0;

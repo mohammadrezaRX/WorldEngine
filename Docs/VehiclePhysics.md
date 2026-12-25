@@ -34,4 +34,6 @@ slip response, differential and transmission.
 
 These are reusable engine-level capabilities and therefore live on `main`.
 Vehicle models, handling presets, input mappings, HUD and scenery belong in the
-individual game branch. The shared Engine renderer imports GLB geometry and PBR materials, including per-map UV transforms. Vehicle-specific models, handling presets, input mappings, HUD and scenery remain owned by each game.
+individual game branch. The current model renderer does not yet load arbitrary
+GLB/FBX materials; a game must provide procedural meshes or an importer before
+external vehicle and environment packs can be rendered.

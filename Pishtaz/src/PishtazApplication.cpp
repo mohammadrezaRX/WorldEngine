@@ -1,6 +1,7 @@
 #include "PishtazApplication.hpp"
 
 #include <SDL3/SDL.h>
+#include "YourWorld/Core/Diagnostics.hpp"
 
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
@@ -12,6 +13,7 @@
 #include <iostream>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace pishtaz {
 namespace {
@@ -27,6 +29,60 @@ yw::renderer::Material3D material(
     result.roughness = roughness;
     result.metallic = metallic;
     return result;
+}
+
+std::vector<float> makePishtazEnvironmentMap(const yw::Vec3& requestedSunDirection) {
+    constexpr std::uint32_t width = 256;
+    constexpr std::uint32_t height = 128;
+    constexpr float pi = 3.14159265358979323846f;
+    const yw::Vec3 sunDirection = requestedSunDirection.normalized();
+    std::vector<float> pixels(
+        static_cast<std::size_t>(width) * height * 4U, 1.0f);
+
+    for (std::uint32_t y = 0; y < height; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+        const float theta = v * pi;
+        const float sineTheta = std::sin(theta);
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+            const float phi = (u - 0.5f) * 2.0f * pi;
+            const yw::Vec3 direction{
+                sineTheta * std::cos(phi),
+                std::cos(theta),
+                sineTheta * std::sin(phi)
+            };
+
+            const float skyHeight = std::clamp(direction.y, 0.0f, 1.0f);
+            const float horizonBlend = std::pow(1.0f - skyHeight, 2.25f);
+            const yw::Vec3 zenith{0.075f, 0.19f, 0.43f};
+            const yw::Vec3 horizon{0.48f, 0.62f, 0.80f};
+            yw::Vec3 radiance = zenith * (1.0f - horizonBlend) +
+                                horizon * horizonBlend;
+
+            if (direction.y < 0.0f) {
+                const float groundBlend = std::clamp(-direction.y * 3.0f, 0.0f, 1.0f);
+                const yw::Vec3 horizonGround{0.30f, 0.34f, 0.27f};
+                const yw::Vec3 ground{0.075f, 0.095f, 0.065f};
+                radiance = horizonGround * (1.0f - groundBlend) +
+                           ground * groundBlend;
+            }
+
+            const float sunCosine = std::clamp(
+                yw::dot(direction, sunDirection), 0.0f, 1.0f);
+            const float atmosphericGlow = std::exp((sunCosine - 1.0f) * 46.0f);
+            const float solarDisc = std::exp((sunCosine - 1.0f) * 9000.0f);
+            radiance += yw::Vec3{1.0f, 0.63f, 0.36f} * (atmosphericGlow * 0.65f);
+            radiance += yw::Vec3{18.0f, 15.0f, 11.5f} * solarDisc;
+
+            const std::size_t index =
+                (static_cast<std::size_t>(y) * width + x) * 4U;
+            pixels[index] = std::max(radiance.x, 0.0f);
+            pixels[index + 1U] = std::max(radiance.y, 0.0f);
+            pixels[index + 2U] = std::max(radiance.z, 0.0f);
+            pixels[index + 3U] = 1.0f;
+        }
+    }
+    return pixels;
 }
 
 yw::Vec3 rotateLocal(yw::Vec3 value, yw::Vec3 rotation) noexcept {
@@ -213,16 +269,28 @@ PishtazApplication::~PishtazApplication() = default;
 bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
 
+    const yw::Vec3 sunDirection{0.22f, 0.72f, -0.65f};
+    const std::vector<float> environmentPixels =
+        makePishtazEnvironmentMap(sunDirection);
+    std::string environmentError;
+    if (!renderer.setEnvironmentMapFromPixels(
+            environmentPixels.data(), 256U, 128U, 0.85f, &environmentError)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
+            "[Pishtaz] HDR image-based lighting unavailable: %s",
+            environmentError.c_str());
+    }
+
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
-    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
-    groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
-    if (cubeMesh_ == 0 || planeMesh_ == 0 || roadSurfaceMesh_ == 0 ||
-        groundSurfaceMesh_ == 0 || hudPanelMesh_ == 0 ||
-        wheelMesh_ == 0 || suspensionSpringMesh_ == 0) return false;
+    const bool primitiveMeshesReady = cubeMesh_ != 0 && planeMesh_ != 0 &&
+        hudPanelMesh_ != 0 && wheelMesh_ != 0 && suspensionSpringMesh_ != 0;
+    if (!YW_SOFT_ASSERT(primitiveMeshesReady,
+        "Startup stage: create primitive GPU meshes. A required MeshHandle is zero.")) {
+        return false;
+    }
 
 #if defined(__ANDROID__)
     const std::string uiRoot = "PishtazUI/PNG/Blue/Default/";
@@ -251,38 +319,85 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         paths.normal = textureAssetPath(pack, prefix + "NormalGL.jpg");
         paths.roughness = textureAssetPath(pack, prefix + "Roughness.jpg");
         paths.ambientOcclusion = textureAssetPath(pack, prefix + "AmbientOcclusion.jpg");
+        paths.height = textureAssetPath(pack, prefix + "Displacement.jpg");
         return paths;
     };
     std::string roadTextureError;
     std::string groundTextureError;
     if (!renderer.loadPbrTextureSet(
-            pbrTexturePaths("Asphalt033"), roadTextures_, 1024, &roadTextureError)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Asphalt033: %s", roadTextureError.c_str());
+            pbrTexturePaths("Asphalt033"), roadTextures_, &roadTextureError)) {
+        const std::string details =
+            std::string("Startup stage: load required Asphalt033 PBR textures. ") + roadTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
         return false;
     }
     if (!renderer.loadPbrTextureSet(
-            pbrTexturePaths("Grass001"), groundTextures_, 512, &groundTextureError)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Grass001: %s", groundTextureError.c_str());
+            pbrTexturePaths("Grass001"), groundTextures_, &groundTextureError)) {
+        const std::string details =
+            std::string("Startup stage: load required Grass001 PBR textures. ") + groundTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
         renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
+        return false;
+    }
+
+    yw::renderer::GeometryDisplacementOptions3D roadDisplacement;
+    roadDisplacement.subdivisions = 128U;
+    roadDisplacement.heightScale = 0.012f;
+    roadDisplacement.midlevel = 0.5f;
+    // Keep geometric height frequencies independent from the 156x asphalt
+    // albedo/normal tiling; this leaves enough vertices per displacement feature.
+    roadDisplacement.textureTransform.scale = {0.05f, 0.01f};
+    roadSurfaceMesh_ = renderer.createDisplacedMesh(
+        makeTiledPlaneMesh(4.8f, 156.0f), roadTextures_.height,
+        roadDisplacement, &roadTextureError);
+    if (roadSurfaceMesh_ == 0) {
+        const std::string details =
+            std::string("Startup stage: create displaced asphalt geometry. ") +
+            roadTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
+        renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
+        return false;
+    }
+
+    yw::renderer::GeometryDisplacementOptions3D groundDisplacement;
+    groundDisplacement.subdivisions = 256U;
+    groundDisplacement.heightScale = 0.18f;
+    groundDisplacement.midlevel = 0.5f;
+    // The grass material tiles hundreds of times across the field. Its
+    // geometric relief uses a separate low-frequency UV domain to avoid
+    // undersampling while preserving the original PBR texture density.
+    groundDisplacement.textureTransform.scale = {0.01f, 0.005f};
+    groundSurfaceMesh_ = renderer.createDisplacedMesh(
+        makeTiledPlaneMesh(85.7f, 278.6f), groundTextures_.height,
+        groundDisplacement, &groundTextureError);
+    if (groundSurfaceMesh_ == 0) {
+        const std::string details =
+            std::string("Startup stage: create displaced grass terrain geometry. ") +
+            groundTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
+        renderer.destroyMesh(roadSurfaceMesh_);
+        roadSurfaceMesh_ = 0;
+        renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
         return false;
     }
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0 ||
         touchPedalNormalTexture_ == 0 || touchPedalPressedTexture_ == 0 ||
         touchSteerLeftTexture_ == 0 || touchSteerRightTexture_ == 0 ||
         touchBrakeTexture_ == 0 || touchGasTexture_ == 0) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz][ASSET FAILED] Required touch-control UI texture is missing.");
+        (void)YW_SOFT_ASSERT(false,
+            "Startup stage: load touch-control UI textures. One or more PNG textures could not be uploaded.");
         return false;
     }
 
 
 
+    std::string lastModelLoadError;
     const auto importModel = [&](const std::string& relativePath,
         yw::renderer::ModelHandle& destination, bool vehicleModel = false) {
         yw::renderer::ModelLoadOptions3D options;
-        options.maxTextureDimension = 1024;
         if (vehicleModel) {
             options.fitToBounds = true;
             options.targetBounds = {1.82f, 1.48f, 4.30f};
@@ -293,9 +408,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         const auto modelHandle = renderer.loadModel(
             modelAssetPath(relativePath), options, &error);
         if (modelHandle == 0) {
+            lastModelLoadError = relativePath + " | " + error;
             SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-                "[Pishtaz][MODEL LOAD FAILED] %s | %s",
-                relativePath.c_str(), error.c_str());
+                "[Pishtaz][MODEL LOAD FAILED] %s", lastModelLoadError.c_str());
             return false;
         }
 
@@ -310,8 +425,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
 
     if (!importModel("Vehicles/GenericCC0/red-sedan.glb", vehicleModel_, true)) {
-        SDL_LogError(SDL_LOG_CATEGORY_APPLICATION,
-            "[Pishtaz] The selected player vehicle could not be loaded by WorldEngine.");
+        const std::string details =
+            std::string("Startup stage: required player vehicle GLB could not be loaded: ") + lastModelLoadError;
+        (void)YW_SOFT_ASSERT(false, details);
         return false;
     }
 
@@ -449,22 +565,93 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             parkedVehiclePositions[i], {1.0f, 1.0f, 1.0f});
     }
 
-    if (!createPhysicsScene()) {
+    std::string physicsError;
+    if (!createPhysicsScene(physicsError)) {
         physics_.shutdown();
+        (void)YW_SOFT_ASSERT(false, physicsError);
         return false;
     }
+
+    // The game HUD and touch controls are rendered by the Engine Canvas2D.
+    if (!canvas_.create(renderer)) {
+        (void)YW_SOFT_ASSERT(false,
+            "Startup stage: initialize Engine Canvas2D. Canvas GPU/UI resources could not be created.");
+        return false;
+    }
+#if defined(__ANDROID__)
+    const std::string uiFontPath = "PishtazUI/Font/Kenney Future Narrow.ttf";
+#else
+    const std::string uiFontPath = desktopAssetRoot(PISHTAZ_UI_ASSET_DIR) +
+        "/Font/Kenney Future Narrow.ttf";
+#endif
+    speedPanelWidget_ = canvas_.addPanel(
+        {20.0f, 20.0f, 228.0f, 66.0f}, {12, 18, 28, 190},
+        {96, 116, 142, 210}, 1.5f);
+    speedTextWidget_ = canvas_.addText(renderer,
+        {34.0f, 30.0f, 200.0f, 42.0f}, uiFontPath, "0 km/h", 29.0f,
+        {245, 249, 255, 255});
+    if (speedPanelWidget_ == 0 || speedTextWidget_ == 0) {
+        (void)YW_SOFT_ASSERT(false,
+            std::string("Startup stage: create speed HUD/font. Font path: ") + uiFontPath);
+        canvas_.destroy(renderer);
+        return false;
+    }
+
+#if defined(__ANDROID__)
+    const std::array<yw::renderer::TextureHandle, 5> controlBackgrounds{{
+        touchButtonNormalTexture_, touchButtonNormalTexture_,
+        touchButtonNormalTexture_, touchPedalNormalTexture_,
+        touchPedalNormalTexture_
+    }};
+    const std::array<yw::renderer::TextureHandle, 5> controlIcons{{
+        touchSteerLeftTexture_, touchSteerRightTexture_, 0,
+        touchBrakeTexture_, touchGasTexture_
+    }};
+    for (std::size_t i = 0; i < controlBackgrounds.size(); ++i) {
+        touchControlBackgroundWidgets_[i] = canvas_.addImage(
+            {0.0f, 0.0f, 1.0f, 1.0f}, controlBackgrounds[i]);
+        if (controlIcons[i] != 0) {
+            touchControlIconWidgets_[i] = canvas_.addImage(
+                {0.0f, 0.0f, 1.0f, 1.0f}, controlIcons[i]);
+        } else {
+            touchControlIconWidgets_[i] = canvas_.addText(renderer,
+                {0.0f, 0.0f, 120.0f, 40.0f}, uiFontPath, "HB", 17.0f,
+                {250, 252, 255, 255});
+        }
+        yw::ui::CanvasButtonStyle hitStyle;
+        hitStyle.normal = {0, 0, 0, 0};
+        hitStyle.hover = {255, 255, 255, 18};
+        hitStyle.pressed = {255, 255, 255, 58};
+        hitStyle.border = {0, 0, 0, 0};
+        hitStyle.borderWidth = 0.0f;
+        touchControlHitWidgets_[i] = canvas_.addButton(
+            {0.0f, 0.0f, 1.0f, 1.0f}, hitStyle, [] {});
+        if (touchControlBackgroundWidgets_[i] == 0 ||
+            touchControlHitWidgets_[i] == 0 ||
+            touchControlIconWidgets_[i] == 0) {
+            (void)YW_SOFT_ASSERT(false,
+                std::string("Startup stage: create Android touch-control widget index=") + std::to_string(i));
+            canvas_.destroy(renderer);
+            return false;
+        }
+    }
+#endif
 
     resetCar();
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
+    updateCanvasUiLayout(width, height);
     updateCamera(width, height, 0.0f);
     context.setWindowTitle("Pishtaz | Drive");
     return true;
 }
 
-bool PishtazApplication::createPhysicsScene() noexcept {
-    if (!physics_.initialize(256, 2)) return false;
+bool PishtazApplication::createPhysicsScene(std::string& error) {
+    if (!physics_.initialize(256, 2)) {
+        error = "Physics stage: Jolt Physics initialization failed (maxBodies=256, workerThreads=2).";
+        return false;
+    }
 
     // One static ground collider supports the road and the surrounding terrain.
     yw::Transform3D groundTransform;
@@ -475,7 +662,10 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     ground.collider = yw::Collider3D::makeBox({80.0f, 0.5f, 245.0f});
     ground.body.isStatic = true;
     ground.body.friction = 0.95f;
-    if (!physics_.createBody(ground)) return false;
+    if (!physics_.createBody(ground)) {
+        error = "Physics stage: failed to create the static ground collider body.";
+        return false;
+    }
 
     yw::Transform3D chassisTransform;
     chassisTransform.position = {0.0f, 0.74f, 0.0f};
@@ -493,7 +683,10 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     chassis.body.continuousCollisionDetection = true;
     chassis.body.allowSleep = false;
     carBodyId_ = chassis.id;
-    if (!physics_.createBody(chassis)) return false;
+    if (!physics_.createBody(chassis)) {
+        error = "Physics stage: failed to create the player vehicle chassis body.";
+        return false;
+    }
 
     yw::VehiclePhysicsSettings3D vehicleSettings;
     vehicleSettings.halfTrackWidth = 0.74f;
@@ -521,11 +714,18 @@ bool PishtazApplication::createPhysicsScene() noexcept {
     vehicleSettings.rearLateralGripScale = 1.02f;
     vehicleSettings.enableSuspensionForcePoint = false;
     vehicleSettings.enableAntiRollBars = true;
-    if (!physics_.createVehicle(chassis.id, vehicleSettings)) return false;
+    if (!physics_.createVehicle(chassis.id, vehicleSettings)) {
+        error = "Physics stage: Jolt failed to create the vehicle constraint/controller.";
+        return false;
+    }
 
-    return physics_.bodyCount() == 2U;
+    if (physics_.bodyCount() != 2U) {
+        error = std::string("Physics stage: unexpected body count; expected 2, actual=") +
+            std::to_string(physics_.bodyCount());
+        return false;
+    }
+    return true;
 }
-
 void PishtazApplication::resetCar() noexcept {
     carPosition_ = {0.0f, 0.74f, 0.0f};
     carRotation_ = {};
@@ -552,9 +752,69 @@ void PishtazApplication::resetCar() noexcept {
     }
 }
 
+void PishtazApplication::updateCanvasUiLayout(
+    int viewportWidth, int viewportHeight) noexcept {
+    const float width = static_cast<float>(std::max(viewportWidth, 1));
+    const float height = static_cast<float>(std::max(viewportHeight, 1));
+    canvas_.setViewport(width, height);
+    canvasViewportWidth_ = viewportWidth;
+    canvasViewportHeight_ = viewportHeight;
+
+    const float hudScale = std::clamp(std::min(width / 1280.0f, height / 720.0f),
+        0.72f, 1.35f);
+    const float panelWidth = 228.0f * hudScale;
+    const float panelHeight = 66.0f * hudScale;
+    const float panelX = 20.0f * hudScale;
+    const float panelY = 20.0f * hudScale;
+    if (speedPanelWidget_ != 0) {
+        (void)canvas_.setBounds(speedPanelWidget_,
+            {panelX, panelY, panelWidth, panelHeight});
+    }
+    if (speedTextWidget_ != 0) {
+        (void)canvas_.setBounds(speedTextWidget_,
+            {panelX + 14.0f * hudScale, panelY + 10.0f * hudScale,
+             panelWidth - 28.0f * hudScale, panelHeight - 18.0f * hudScale});
+    }
+
+#if defined(__ANDROID__)
+    constexpr std::array<float, 5> centerX{{0.11f, 0.29f, 0.50f, 0.71f, 0.89f}};
+    constexpr std::array<float, 5> halfWidth{{0.065f, 0.065f, 0.055f, 0.065f, 0.065f}};
+    constexpr std::array<float, 5> halfHeight{{0.092f, 0.092f, 0.086f, 0.092f, 0.092f}};
+    for (std::size_t i = 0; i < centerX.size(); ++i) {
+        const float buttonWidth = halfWidth[i] * 2.0f * width;
+        const float buttonHeight = halfHeight[i] * 2.0f * height;
+        const float x = centerX[i] * width - buttonWidth * 0.5f;
+        const float y = 0.84f * height - buttonHeight * 0.5f;
+        const yw::ui::Rect2D buttonBounds{x, y, buttonWidth, buttonHeight};
+        if (touchControlBackgroundWidgets_[i] != 0)
+            (void)canvas_.setBounds(touchControlBackgroundWidgets_[i], buttonBounds);
+        if (touchControlHitWidgets_[i] != 0)
+            (void)canvas_.setBounds(touchControlHitWidgets_[i], buttonBounds);
+        if (touchControlIconWidgets_[i] != 0) {
+            const float iconWidth = buttonWidth * 0.48f;
+            const float iconHeight = buttonHeight * 0.48f;
+            if (i == 2) {
+                (void)canvas_.setBounds(touchControlIconWidgets_[i], {
+                    centerX[i] * width - 14.0f,
+                    0.84f * height - 11.0f,
+                    120.0f, 40.0f
+                });
+            } else {
+                (void)canvas_.setBounds(touchControlIconWidgets_[i], {
+                    centerX[i] * width - iconWidth * 0.5f,
+                    0.84f * height - iconHeight * 0.5f,
+                    iconWidth, iconHeight
+                });
+            }
+        }
+    }
+#endif
+}
+
 void PishtazApplication::onEvent(
     const yw::InputEvent& event, yw::ApplicationContext& context) {
     (void)context;
+    (void)canvas_.handleEvent(event);
     if (event.type == yw::InputEventType::FocusLost) {
         throttle_ = 0.0f;
         brake_ = 0.0f;
@@ -710,6 +970,7 @@ void PishtazApplication::onUpdate(
     int width = 0;
     int height = 0;
     context.getWindowSize(width, height);
+    updateCanvasUiLayout(width, height);
     updateCamera(width, height, dt);
 
     titleAccumulator_ += dt;
@@ -718,6 +979,10 @@ void PishtazApplication::onUpdate(
         const int kmh = static_cast<int>(
             std::round(std::abs(speedMetersPerSecond_) * 3.6f));
         context.setWindowTitle("Pishtaz | " + std::to_string(kmh) + " km/h");
+        if (speedTextWidget_ != 0) {
+            (void)canvas_.setText(context.renderer(), speedTextWidget_,
+                std::to_string(kmh) + " km/h");
+        }
     }
 }
 
@@ -818,7 +1083,7 @@ void PishtazApplication::drawTouchButton(
         pedal.rotation = {cameraPitch, cameraYaw, 0.0f};
         pedal.scale = {buttonWidth * 0.43f, buttonHeight * 0.68f, 0.035f};
         auto pedalMaterial = material({0.075f, 0.085f, 0.095f}, 0.42f, 0.58f);
-        pedalMaterial.opacity = 0.78f;
+        pedalMaterial.baseColorAlpha = 0.78f;
         renderer.drawMeshOverlay(hudPanelMesh_, pedal, pedalMaterial);
         for (int rib = 0; rib < 4; ++rib) {
             const float offset = (static_cast<float>(rib) - 1.5f) * buttonHeight * 0.105f;
@@ -827,7 +1092,7 @@ void PishtazApplication::drawTouchButton(
             grip.rotation = {cameraPitch, cameraYaw, 0.0f};
             grip.scale = {buttonWidth * 0.29f, buttonHeight * 0.032f, 0.025f};
             auto gripMaterial = material({0.48f, 0.52f, 0.56f}, 0.32f, 0.72f);
-            gripMaterial.opacity = 0.88f;
+            gripMaterial.baseColorAlpha = 0.88f;
             renderer.drawMeshOverlay(cubeMesh_, grip, gripMaterial);
         }
     } else if (handbrakeControl) {
@@ -837,14 +1102,14 @@ void PishtazApplication::drawTouchButton(
         lever.rotation = {cameraPitch, cameraYaw, -0.18f};
         lever.scale = {buttonWidth * 0.075f, buttonHeight * 0.48f, 0.035f};
         auto leverMaterial = material({0.76f, 0.79f, 0.82f}, 0.28f, 0.72f);
-        leverMaterial.opacity = 0.86f;
+        leverMaterial.baseColorAlpha = 0.86f;
         renderer.drawMeshOverlay(cubeMesh_, lever, leverMaterial);
         yw::Transform3D grip;
         grip.position = center - forward * 0.10f + up * (buttonHeight * 0.28f);
         grip.rotation = {cameraPitch, cameraYaw, -0.18f};
         grip.scale = {buttonWidth * 0.25f, buttonHeight * 0.12f, 0.06f};
         auto handbrakeGripMaterial = material({0.16f, 0.18f, 0.21f}, 0.34f, 0.18f);
-        handbrakeGripMaterial.opacity = 0.92f;
+        handbrakeGripMaterial.baseColorAlpha = 0.92f;
         renderer.drawMeshOverlay(cubeMesh_, grip, handbrakeGripMaterial);
     }
     if (iconTexture != 0) {
@@ -879,36 +1144,54 @@ void PishtazApplication::drawTouchControls(
 
 void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
-    renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
+    const yw::Vec3 sunDirection{0.22f, 0.72f, -0.65f};
+    renderer.drawSky(skyTime_, sunDirection);
 
-    // PBR road and grass surfaces use WorldEngine's shared material renderer.
-    // The 3D dressing and vehicles below are imported meshes, not box-built props.
+    // Keep the main scene color/depth attachments and render real caster geometry
+    // into the engine-owned directional shadow map before drawing the opaque scene.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
-        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
+
+    yw::Transform3D vehicleTransform;
+    vehicleTransform.position = carPosition_;
+    vehicleTransform.rotation = carRotation_;
+    vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
+
+    if (renderer.beginDirectionalShadowPass(sunDirection, 180.0f, 2048U)) {
+        // Use the same height-displaced terrain meshes for shadow casting and receiving.
+        renderer.drawShadowMesh(groundSurfaceMesh_, ground);
+        renderer.drawShadowMesh(roadSurfaceMesh_, road);
+        for (const WorldModelInstance& instance : worldModelInstances_)
+            renderer.drawShadowModel(instance.model, instance.transform);
+        renderer.drawShadowModel(vehicleModel_, vehicleTransform);
+        (void)renderer.endDirectionalShadowPass();
+    }
+
+    // PBR road and grass surfaces use WorldEngine's shared material renderer.
+    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
     renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
         material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
     for (const WorldModelInstance& instance : worldModelInstances_)
         renderer.drawModel(instance.model, instance.transform);
 
-    yw::Transform3D vehicleTransform;
-    vehicleTransform.position = carPosition_;
-    vehicleTransform.rotation = carRotation_;
-    vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
     renderer.drawModel(vehicleModel_, vehicleTransform);
 
     // The selected GLB contains complete, integrated wheel geometry.
     // Do not draw a second set of procedural wheels/springs over those baked wheels.
     // Jolt still simulates all four wheels for vehicle handling and suspension.
 
-    drawTouchControls(renderer);
+    int viewportWidth = 0;
+    int viewportHeight = 0;
+    context.getWindowSize(viewportWidth, viewportHeight);
+    canvas_.render(renderer, camera_,
+        static_cast<float>(viewportWidth), static_cast<float>(viewportHeight));
 }
 
 void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
@@ -916,6 +1199,11 @@ void PishtazApplication::onShutdown(yw::ApplicationContext& context) {
     physicsWorld_.clear();
 
     auto& renderer = context.renderer();
+    canvas_.destroy(renderer);
+    touchControlBackgroundWidgets_.fill(0);
+    touchControlIconWidgets_.fill(0);
+    touchControlHitWidgets_.fill(0);
+    speedPanelWidget_ = speedTextWidget_ = 0;
     if (cubeMesh_ != 0) renderer.destroyMesh(cubeMesh_);
     if (planeMesh_ != 0) renderer.destroyMesh(planeMesh_);
     if (roadSurfaceMesh_ != 0) renderer.destroyMesh(roadSurfaceMesh_);

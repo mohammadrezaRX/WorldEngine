@@ -1,11 +1,13 @@
 #include "YourWorld/Core/Engine.hpp"
 #include "YourWorld/Core/Application.hpp"
+#include "YourWorld/Core/Diagnostics.hpp"
 
 #include "Platform/Window.hpp"
 #include "YourWorld/Renderer/Renderer3D.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <exception>
 #include <iostream>
 #include <thread>
 
@@ -65,17 +67,26 @@ Engine::Engine() : impl_(std::make_unique<Impl>()) {}
 Engine::~Engine() { shutdown(); }
 
 bool Engine::initialize(const EngineConfig& config) {
-    if (impl_ == nullptr) return false;
+    if (impl_ == nullptr) {
+        (void)diagnostics::reportError(
+            "Engine allocation failed", "Engine implementation pointer is null.");
+        return false;
+    }
     if (impl_->initialized) return true;
 
     if (!impl_->window.create(
         config.windowTitle, config.windowWidth, config.windowHeight, true)) {
-        std::cerr << "[WorldEngine] Window initialization failed.\n";
+        const std::string details = std::string("SDL window creation failed: ") + SDL_GetError();
+        std::cerr << "[WorldEngine] " << details << '\n';
+        (void)diagnostics::reportError("Window initialization failed", details);
         return false;
     }
 
     if (!impl_->rendererBackend.create(impl_->window.nativeHandle())) {
-        std::cerr << "[WorldEngine] Renderer initialization failed.\n";
+        const std::string details = std::string(
+            "Vulkan Renderer3D initialization failed: ") + SDL_GetError();
+        std::cerr << "[WorldEngine] " << details << '\n';
+        (void)diagnostics::reportError("Vulkan renderer initialization failed", details);
         impl_->rendererBackend.destroy();
         impl_->window.destroy();
         return false;
@@ -85,66 +96,96 @@ bool Engine::initialize(const EngineConfig& config) {
     std::cout << "[WorldEngine] Engine host initialized.\n";
     return true;
 }
-
 int Engine::run(Application& application) {
     if (impl_ == nullptr || !impl_->initialized) {
-        std::cerr << "[WorldEngine] Initialize the engine before running an application.\n";
+        constexpr const char* details =
+            "Initialize the engine before running an application.";
+        std::cerr << "[WorldEngine] " << details << '\n';
+        (void)diagnostics::reportError(
+            "Engine run requested before initialization", details);
         return 1;
     }
 
     impl_->running = true;
-    const bool applicationReady = application.onStart(*impl_);
-    if (!applicationReady) {
-        impl_->running = false;
-        application.onShutdown(*impl_);
-        return 1;
-    }
+    const auto safeShutdown = [&]() noexcept {
+        try {
+            application.onShutdown(*impl_);
+        } catch (const std::exception& error) {
+            (void)diagnostics::reportError(
+                "Exception during application shutdown", error.what());
+        } catch (...) {
+            (void)diagnostics::reportError(
+                "Unknown exception during application shutdown",
+                "Application::onShutdown threw a non-standard C++ exception.");
+        }
+    };
 
-    auto previousFrame = Clock::now();
-    while (impl_->running) {
-        const auto frameStart = Clock::now();
-        platform::WindowEvent nativeEvent{};
-        while (impl_->window.pollEvent(nativeEvent)) {
-            const InputEvent event = convertEvent(nativeEvent);
-            application.onEvent(event, *impl_);
-            if (event.type == InputEventType::Quit) {
-                impl_->running = false;
-                break;
+    try {
+        const bool applicationReady = application.onStart(*impl_);
+        if (!applicationReady) {
+            impl_->running = false;
+            safeShutdown();
+            return 1;
+        }
+
+        auto previousFrame = Clock::now();
+        while (impl_->running) {
+            const auto frameStart = Clock::now();
+            platform::WindowEvent nativeEvent{};
+            while (impl_->window.pollEvent(nativeEvent)) {
+                const InputEvent event = convertEvent(nativeEvent);
+                application.onEvent(event, *impl_);
+                if (event.type == InputEventType::Quit) {
+                    impl_->running = false;
+                    break;
+                }
+            }
+            if (!impl_->running) break;
+
+            const float deltaTime = std::clamp(
+                std::chrono::duration<float>(frameStart - previousFrame).count(),
+                0.0f, kMaximumDeltaSeconds);
+            previousFrame = frameStart;
+            application.onUpdate(deltaTime, *impl_);
+            if (!impl_->running) break;
+
+            renderer::Camera3D camera = application.getCamera();
+            int width = 0;
+            int height = 0;
+            impl_->window.getSize(width, height);
+            if (width > 0 && height > 0) {
+                camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
+            }
+
+            impl_->rendererBackend.beginFrame();
+            impl_->rendererBackend.setCamera(camera);
+            application.onRender(*impl_);
+            impl_->rendererBackend.endFrame();
+
+            const auto frameWork = Clock::now() - frameStart;
+            const auto frameBudget = std::chrono::duration<double>(kTargetFrameSeconds);
+            if (!impl_->rendererBackend.isVSyncEnabled() && frameWork < frameBudget) {
+                std::this_thread::sleep_for(frameBudget - frameWork);
             }
         }
-        if (!impl_->running) break;
 
-        const float deltaTime = std::clamp(
-            std::chrono::duration<float>(frameStart - previousFrame).count(),
-            0.0f, kMaximumDeltaSeconds);
-        previousFrame = frameStart;
-        application.onUpdate(deltaTime, *impl_);
-        if (!impl_->running) break;
-
-        renderer::Camera3D camera = application.getCamera();
-        int width = 0;
-        int height = 0;
-        impl_->window.getSize(width, height);
-        if (width > 0 && height > 0) {
-            camera.aspectRatio = static_cast<float>(width) / static_cast<float>(height);
-        }
-
-        impl_->rendererBackend.beginFrame();
-        impl_->rendererBackend.setCamera(camera);
-        application.onRender(*impl_);
-        impl_->rendererBackend.endFrame();
-
-        const auto frameWork = Clock::now() - frameStart;
-        const auto frameBudget = std::chrono::duration<double>(kTargetFrameSeconds);
-        if (!impl_->rendererBackend.isVSyncEnabled() && frameWork < frameBudget) {
-            std::this_thread::sleep_for(frameBudget - frameWork);
-        }
+        safeShutdown();
+        return 0;
+    } catch (const std::exception& error) {
+        impl_->running = false;
+        (void)diagnostics::reportError(
+            "Unhandled C++ exception in game loop", error.what());
+        safeShutdown();
+        return 1;
+    } catch (...) {
+        impl_->running = false;
+        (void)diagnostics::reportError(
+            "Unknown exception in game loop",
+            "A game callback threw a non-standard C++ exception.");
+        safeShutdown();
+        return 1;
     }
-
-    application.onShutdown(*impl_);
-    return 0;
 }
-
 void Engine::requestStop() noexcept {
     if (impl_ != nullptr) impl_->requestStop();
 }

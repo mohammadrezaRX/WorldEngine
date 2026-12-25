@@ -1,0 +1,121 @@
+name: Pishtaz Desktop Build
+
+on:
+  push:
+    branches: [main, Pishtaz, 'integration/**']
+    paths:
+      - "Pishtaz/**"
+      - "Engine/**"
+      - "Assets/**"
+      - "External/**"
+      - "CMakeLists.txt"
+      - ".gitattributes"
+      - ".gitmodules"
+      - ".github/workflows/pishtaz-desktop.yml"
+  pull_request:
+    branches: [main, Pishtaz, 'integration/**']
+    paths:
+      - "Pishtaz/**"
+      - "Engine/**"
+      - "Assets/**"
+      - "External/**"
+      - "CMakeLists.txt"
+      - ".gitattributes"
+      - ".gitmodules"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-msvc:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout source and LFS assets
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+          lfs: true
+
+      - name: Initialize active Jolt Physics submodule
+        run: git submodule update --init --depth=1 External/JoltPhysics
+
+      - name: Configure MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install Ninja and Vulkan SDK
+        shell: pwsh
+        run: |
+          choco install ninja --yes --no-progress
+          choco install vulkan-sdk --version=1.4.363 --yes --no-progress
+          $sdk = Get-ChildItem 'C:\VulkanSDK' -Directory | Sort-Object Name -Descending | Select-Object -First 1
+          if (-not $sdk) { throw 'Vulkan SDK installation was not found.' }
+          "VULKAN_SDK=$($sdk.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "$($sdk.FullName)\Bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+
+      - name: Configure Pishtaz desktop
+        run: >
+          cmake -S Pishtaz -B build/pishtaz -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DWORLDENGINE_BUILD_TESTS=OFF
+          -DBUILD_TESTING=OFF
+          -DCMAKE_CXX_SCAN_FOR_MODULES=OFF
+          -DCMAKE_C_SCAN_FOR_MODULES=OFF
+
+      - name: Build PishtazGame
+        run: cmake --build build/pishtaz --target PishtazGame --parallel 2
+
+      - name: Verify executable and runtime asset package
+        shell: pwsh
+        run: |
+          $required = @(
+            'build/pishtaz/bin/PishtazGame.exe',
+            'build/pishtaz/bin/Shaders/world_3d.vert.spv',
+            'build/pishtaz/bin/Shaders/world_3d.frag.spv',
+            'build/pishtaz/bin/Shaders/shadow_3d.vert.spv',
+            'build/pishtaz/bin/Shaders/shadow_3d.frag.spv',
+            'build/pishtaz/bin/Shaders/sky_fullscreen.vert.spv',
+            'build/pishtaz/bin/Shaders/sky_atmosphere.frag.spv',
+            'build/pishtaz/bin/Shaders/sand_instanced.vert.spv',
+            'build/pishtaz/bin/Shaders/sand_pbr.frag.spv',
+            'build/pishtaz/bin/Shaders/dust_billboard.vert.spv',
+            'build/pishtaz/bin/Shaders/dust_billboard.frag.spv',
+            'build/pishtaz/bin/Shaders/ui_sprite.frag.spv',
+            'build/pishtaz/bin/Assets/Imported/Models/Vehicles/GenericCC0/red-sedan.glb',
+            'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Color.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Displacement.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Grass001/Grass001_1K-JPG_Displacement.jpg',
+            'build/pishtaz/bin/Assets/Imported/UI/Kenney/Font/Kenney Future Narrow.ttf'
+          )
+          foreach ($item in $required) {
+            if (-not (Test-Path $item)) { throw "Required runtime output is missing: $item" }
+          }
+
+          $heightMaps = @(
+            'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Displacement.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Grass001/Grass001_1K-JPG_Displacement.jpg'
+          )
+          foreach ($item in $heightMaps) {
+            $stream = [System.IO.File]::OpenRead($item)
+            try {
+              $magic = New-Object byte[] 3
+              $read = $stream.Read($magic, 0, 3)
+            } finally {
+              $stream.Dispose()
+            }
+            if ($read -ne 3 -or $magic[0] -ne 0xFF -or
+                $magic[1] -ne 0xD8 -or $magic[2] -ne 0xFF) {
+              throw "Height map is not a valid JPEG (possible unresolved LFS pointer): $item"
+            }
+          }
+
+      - name: Upload desktop build and runtime assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: pishtaz-windows-x64
+          path: build/pishtaz/bin/
+          if-no-files-found: error
+          retention-days: 14

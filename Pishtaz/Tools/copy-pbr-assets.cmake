@@ -45,6 +45,15 @@ foreach(PACK IN LISTS PACKS)
     else()
         message(STATUS "${PACK} has no AO map; shader will use neutral AO.")
     endif()
+
+    # Asphalt and grass are geometrically displaced by the shared Engine mesh
+    # displacement pipeline, so their height fields are mandatory runtime assets.
+    if(PACK STREQUAL "Asphalt033" OR PACK STREQUAL "Grass001")
+        set(HEIGHT_FILE "${PACK}_1K-JPG_Displacement.jpg")
+        validate_jpeg("${SOURCE_PACK_DIR}/${HEIGHT_FILE}")
+        file(COPY_FILE "${SOURCE_PACK_DIR}/${HEIGHT_FILE}"
+             "${DESTINATION_PACK_DIR}/${HEIGHT_FILE}" ONLY_IF_DIFFERENT)
+    endif()
 endforeach()
 
 message(STATUS "Pishtaz PBR texture maps copied into Android assets.")
