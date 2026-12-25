@@ -683,9 +683,9 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
          levelIndex < lighting.specularMips.size(); ++levelIndex) {
         const auto& level = lighting.specularMips[levelIndex];
         const Uint32 offset = levelOffsets[levelIndex];
-        const std::size_t expectedBytes =
-            static_cast<std::size_t>(level.width) * level.height * 8U;
-        if (level.rgba.size() != expectedBytes / sizeof(float)) {
+        const std::size_t expectedFloatCount =
+            static_cast<std::size_t>(level.width) * level.height * 4U;
+        if (level.rgba.size() != expectedFloatCount) {
             SDL_UnmapGPUTransferBuffer(device, transfer);
             SDL_ReleaseGPUTransferBuffer(device, transfer);
             SDL_ReleaseGPUTexture(device, texture);
