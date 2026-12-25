@@ -367,25 +367,25 @@ int main() {
     // When the source omits TANGENT, MikkTSpace must create correct
     // per-corner frames rather than averaging across potentially mirrored seams.
     std::string generatedTangentJson = mirroredJson;
-    const std::string tangentAttribute = "\\"TANGENT\\":3,";
+    const std::string tangentAttribute = R"GLTF("TANGENT":3,)GLTF";
     const std::size_t tangentAttributePosition =
         generatedTangentJson.find(tangentAttribute);
-    const std::string mirroredScale = "\\"scale\\":[-1,1,1]";
+    const std::string mirroredScale = R"GLTF("scale":[-1,1,1])GLTF";
     const std::size_t mirroredScalePosition =
         generatedTangentJson.find(mirroredScale);
     if (tangentAttributePosition == std::string::npos ||
         mirroredScalePosition == std::string::npos) {
-        std::cerr << "Could not prepare generated-tangent regression fixture.\\n";
+        std::cerr << "Could not prepare generated-tangent regression fixture.\n";
         return 1;
     }
     generatedTangentJson.erase(tangentAttributePosition, tangentAttribute.size());
     generatedTangentJson.replace(mirroredScalePosition, mirroredScale.size(),
-                                  "\\"scale\\":[1,1,1]");
+                                  R"GLTF("scale":[1,1,1])GLTF");
     {
         std::ofstream file(path, std::ios::binary);
         if (!file || !file.write(generatedTangentJson.data(),
             static_cast<std::streamsize>(generatedTangentJson.size()))) {
-            std::cerr << "Could not write generated-tangent regression fixture.\\n";
+            std::cerr << "Could not write generated-tangent regression fixture.\n";
             return 1;
         }
     }
@@ -394,7 +394,7 @@ int main() {
         generatedTangentMesh.indices.size() != 3 ||
         generatedTangentMesh.vertices.size() < 6) {
         std::cerr << "MikkTSpace failed to expand/generated tangent corners. "
-                  << error << '\\n';
+                  << error << '\n';
         return 1;
     }
     const MeshVertex3D& generatedTangent =
@@ -402,7 +402,7 @@ int main() {
     if (!near(generatedTangent.tangent.x, 1.0f) ||
         !near(generatedTangent.tangent.y, 0.0f) ||
         !near(generatedTangent.tangentSign, 1.0f)) {
-        std::cerr << "MikkTSpace generated an unexpected tangent frame.\\n";
+        std::cerr << "MikkTSpace generated an unexpected tangent frame.\n";
         return 1;
     }
 
