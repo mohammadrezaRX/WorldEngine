@@ -119,6 +119,14 @@ void releaseSDLFile(
     return true;
 }
 
+float linearDeterminant(const float* m) noexcept {
+    const float a = m[0], b = m[4], c = m[8];
+    const float d = m[1], e = m[5], f = m[9];
+    const float g = m[2], h = m[6], i = m[10];
+    return a * (e * i - f * h) - b * (d * i - f * g) +
+           c * (d * h - e * g);
+}
+
 Vec3 transformPoint(const float* m, const Vec3& p) noexcept {
     return {m[0]*p.x + m[4]*p.y + m[8]*p.z + m[12],
             m[1]*p.x + m[5]*p.y + m[9]*p.z + m[13],
@@ -441,6 +449,8 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
 
     const std::uint32_t base=static_cast<std::uint32_t>(output.vertices.size());
     const std::size_t firstVertex=output.vertices.size();
+    // Tangent handedness flips under a mirrored glTF node transform.
+    const float nodeHandedness = linearDeterminant(world) < 0.0f ? -1.0f : 1.0f;
     output.vertices.reserve(firstVertex+positions->count);
     for (cgltf_size i=0;i<positions->count;++i) {
         MeshVertex3D v;
@@ -454,7 +464,7 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
                 v.tangent=Vec3{world[0]*t[0]+world[4]*t[1]+world[8]*t[2],
                                world[1]*t[0]+world[5]*t[1]+world[9]*t[2],
                                world[2]*t[0]+world[6]*t[1]+world[10]*t[2]}.normalized();
-                v.tangentSign=t[3];
+                v.tangentSign=t[3] * nodeHandedness;
             }
         }
         output.vertices.push_back(v);

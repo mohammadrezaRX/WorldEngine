@@ -545,14 +545,19 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
                               : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    // SDL_GenerateMipmapsForGPUTexture requires both usage flags.
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER |
-                        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    const Uint32 fullMipLevels = static_cast<Uint32>(
+        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    const SDL_GPUTextureUsageFlags mipTextureUsage =
+        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    const bool canGenerateMipmaps = fullMipLevels > 1U &&
+        SDL_GPUTextureSupportsFormat(
+            device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D, mipTextureUsage);
+    textureInfo.usage = canGenerateMipmaps
+        ? mipTextureUsage : SDL_GPU_TEXTUREUSAGE_SAMPLER;
     textureInfo.width = width;
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = static_cast<Uint32>(
-        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    textureInfo.num_levels = canGenerateMipmaps ? fullMipLevels : 1U;
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
     if (texture == nullptr) return nullptr;
@@ -626,7 +631,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* loadMaterialTexture(
     SDL_GPUDevice* device, const TextureSource3D& source,
-    bool srgb, bool normalMap, Uint32 maxDimension = 4096U) {
+    bool srgb, bool normalMap, Uint32 maxDimension = 0U) {
     int width = 0, height = 0, channels = 0;
     unsigned char* decoded = nullptr;
     void (*freeDecoded)(void*) = stbi_image_free;
@@ -671,9 +676,10 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         return nullptr;
     }
 
-    maxDimension = std::max(maxDimension, 1U);
-    const float scale = std::min(1.0f, static_cast<float>(maxDimension) /
-        static_cast<float>(std::max(width, height)));
+    // A zero limit is deliberately unlimited: preserve the decoded Asset.
+    const float scale = maxDimension == 0U ? 1.0f :
+        std::min(1.0f, static_cast<float>(maxDimension) /
+            static_cast<float>(std::max(width, height)));
     const Uint32 outWidth = static_cast<Uint32>(std::max(
         1, static_cast<int>(std::lround(static_cast<float>(width) * scale))));
     const Uint32 outHeight = static_cast<Uint32>(std::max(
@@ -870,7 +876,7 @@ public:
     TextureHandle nextTextureHandle = 1;
     SDL_GPUGraphicsPipeline* uiPipeline = nullptr;
     SDL_GPUSampler* uiSampler = nullptr;
-    Uint32 textureMaxDimension = 4096U;
+    Uint32 textureMaxDimension = 0U;
     std::vector<PendingMaterialDraw> transparentDraws;
     bool flushingTransparentDraws = false;
 
@@ -909,7 +915,22 @@ public:
         samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        samplerInfo.min_lod = 0.0f;
+        samplerInfo.max_lod = 1000.0f;
+        samplerInfo.enable_anisotropy = true;
+        samplerInfo.max_anisotropy = 8.0f;
         materialSampler = SDL_CreateGPUSampler(device, &samplerInfo);
+        if (materialSampler == nullptr) {
+            const std::string anisotropyError = SDL_GetError();
+            SDL_ClearError();
+            samplerInfo.enable_anisotropy = false;
+            samplerInfo.max_anisotropy = 1.0f;
+            materialSampler = SDL_CreateGPUSampler(device, &samplerInfo);
+            if (materialSampler != nullptr) {
+                std::cerr << "[Renderer3D] 8x anisotropic filtering unavailable; "
+                             "using trilinear filtering: " << anisotropyError << '\\n';
+            }
+        }
         static constexpr std::uint8_t white[4] = {255,255,255,255};
         static constexpr std::uint8_t normal[4] = {128,128,255,255};
         static constexpr std::uint8_t black[4] = {0,0,0,255};
@@ -1005,6 +1026,15 @@ bool Renderer3D::create(void* nativeWindow) {
     }
     if (!SDL_ClaimWindowForGPUDevice(impl_->device, impl_->window)) {
         std::cerr << "[Renderer3D] Could not claim window for Vulkan: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+    // The PBR shader explicitly encodes linear output to sRGB at the boundary.
+    if (!SDL_SetGPUSwapchainParameters(
+            impl_->device, impl_->window,
+            SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC)) {
+        std::cerr << "[Renderer3D] Could not configure the SDR swapchain: "
                   << SDL_GetError() << '\n';
         destroy();
         return false;
@@ -2003,7 +2033,7 @@ ModelHandle Renderer3D::loadModel(
         return 0;
     }
     const Uint32 previousLimit = impl_->textureMaxDimension;
-    impl_->textureMaxDimension = std::clamp(options.maxTextureDimension, 1U, 16384U);
+    impl_->textureMaxDimension = options.maxTextureDimension;
     const ModelHandle handle = createModel(model, error);
     impl_->textureMaxDimension = previousLimit;
     if (handle == 0 && error != nullptr && error->empty()) *error = "Model upload failed.";
@@ -2132,7 +2162,7 @@ bool Renderer3D::setModelPartMaterial(
 TextureHandle Renderer3D::createUiTexture(const std::string& path) {
     if (!isReady() || path.empty() || impl_->uiSampler == nullptr) return 0;
     SDL_GPUTexture* texture = loadMaterialTexture(
-        impl_->device, makeTextureSource(path), false, false, 4096U);
+        impl_->device, makeTextureSource(path), false, false, 0U);
     if (texture == nullptr) return 0;
     const TextureHandle handle = impl_->nextTextureHandle++;
     impl_->uiTextures.emplace(handle, texture);
@@ -2227,7 +2257,7 @@ TextureHandle Renderer3D::createUiTextureFromRGBA(
 TextureHandle Renderer3D::createWorldTexture(const std::string& path) {
     if (!isReady() || path.empty()) return 0;
     SDL_GPUTexture* texture = loadMaterialTexture(
-        impl_->device, makeTextureSource(path), false, false, 4096U);
+        impl_->device, makeTextureSource(path), false, false, 0U);
     if (texture == nullptr) return 0;
     const TextureHandle handle = impl_->nextTextureHandle++;
     impl_->worldTextures.emplace(handle, texture);
@@ -2243,7 +2273,7 @@ TextureHandle Renderer3D::createWorldTextureFromMemory(
     TextureSource3D source;
     source.encodedBytes = std::move(ownedBytes);
     SDL_GPUTexture* texture = loadMaterialTexture(
-        impl_->device, source, false, false, 4096U);
+        impl_->device, source, false, false, 0U);
     if (texture == nullptr) return 0;
     const TextureHandle handle = impl_->nextTextureHandle++;
     impl_->worldTextures.emplace(handle, texture);

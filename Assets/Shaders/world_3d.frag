@@ -49,6 +49,14 @@ layout(location = 0) out vec4 outColor;
 
 const float PI = 3.14159265359;
 
+// Lighting and tone mapping are linear; encode once for the SDR swapchain.
+vec3 linearToSrgb(vec3 linearColor) {
+    vec3 color = max(linearColor, vec3(0.0));
+    vec3 lowRange = color * 12.92;
+    vec3 highRange = 1.055 * pow(color, vec3(1.0 / 2.4)) - 0.055;
+    return mix(highRange, lowRange, lessThanEqual(color, vec3(0.0031308)));
+}
+
 float distributionGGX(vec3 N, vec3 H, float roughness) {
     float a = roughness * roughness;
     float a2 = a * a;
@@ -191,7 +199,7 @@ void main() {
     }
 
     color = color / (color + vec3(1.0));
-    color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+    color = linearToSrgb(color);
     float outputAlpha = material.materialOptions.z > 1.5 ? baseSample.a : 1.0;
     float transmission = clamp(material.opticalProperties.x, 0.0, 1.0);
     if (material.materialOptions.z > 1.5 && transmission > 0.0) {

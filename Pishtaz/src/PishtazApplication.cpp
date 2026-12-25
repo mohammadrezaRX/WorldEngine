@@ -256,6 +256,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
         paths.normal = textureAssetPath(pack, prefix + "NormalGL.jpg");
         paths.roughness = textureAssetPath(pack, prefix + "Roughness.jpg");
         paths.ambientOcclusion = textureAssetPath(pack, prefix + "AmbientOcclusion.jpg");
+        paths.height = textureAssetPath(pack, prefix + "Displacement.jpg");
         return paths;
     };
     std::string roadTextureError;
@@ -290,7 +291,6 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     const auto importModel = [&](const std::string& relativePath,
         yw::renderer::ModelHandle& destination, bool vehicleModel = false) {
         yw::renderer::ModelLoadOptions3D options;
-        options.maxTextureDimension = 1024;
         if (vehicleModel) {
             options.fitToBounds = true;
             options.targetBounds = {1.82f, 1.48f, 4.30f};
