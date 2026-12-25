@@ -398,6 +398,15 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineTextureMipmaps3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineTextureMipmaps3D COMMAND WorldEngineTextureMipmaps3DTests)
 
+    add_executable(WorldEngineEnvironmentLighting3DTests
+        Tests/Renderer/EnvironmentLighting3DTests.cpp
+    )
+    target_include_directories(WorldEngineEnvironmentLighting3DTests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+    )
+    target_link_libraries(WorldEngineEnvironmentLighting3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineEnvironmentLighting3D COMMAND WorldEngineEnvironmentLighting3DTests)
+
     add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
     target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)
