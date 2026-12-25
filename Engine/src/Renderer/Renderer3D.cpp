@@ -591,7 +591,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         rgbaPixels, static_cast<std::uint32_t>(width),
         static_cast<std::uint32_t>(height), lighting);
     if (!built || lighting.specularMips.empty()) {
-        if (error != nullptr) *error = "Could not prefilter environment map: " + path;
+        if (error != nullptr) *error = "Could not prefilter the supplied environment pixel data.";
         return false;
     }
 
