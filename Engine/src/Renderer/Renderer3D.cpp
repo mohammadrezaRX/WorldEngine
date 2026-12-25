@@ -2427,17 +2427,11 @@ ModelHandle Renderer3D::loadModel(
         std::size_t encodedHeightSize = 0;
         void* encodedHeight = SDL_LoadFile(
             options.displacementTexturePath.c_str(), &encodedHeightSize);
-        if (encodedHeight == nullptr || encodedHeightSize == 0 ||
-            encodedHeightSize > static_cast<std::size_t>(
-                std::numeric_limits<int>::max())) {
+        if (encodedHeight == nullptr || encodedHeightSize == 0) {
             if (encodedHeight != nullptr) SDL_free(encodedHeight);
             if (error != nullptr) {
                 *error = "Could not read geometry displacement map " +
-                    options.displacementTexturePath + ": " +
-                    (encodedHeightSize > static_cast<std::size_t>(
-                        std::numeric_limits<int>::max())
-                        ? "encoded image exceeds decoder limits"
-                        : SDL_GetError());
+                    options.displacementTexturePath + ": " + SDL_GetError();
             }
             return 0;
         }
@@ -2445,13 +2439,24 @@ ModelHandle Renderer3D::loadModel(
         int heightWidth = 0;
         int heightHeight = 0;
         int sourceChannels = 0;
-        stbi_uc* heightPixels = stbi_load_from_memory(
-            static_cast<const stbi_uc*>(encodedHeight),
-            static_cast<int>(encodedHeightSize),
-            &heightWidth, &heightHeight, &sourceChannels, 4);
+        stbi_uc* heightPixels = nullptr;
+        void (*freeHeightPixels)(void*) = stbi_image_free;
+        if (encodedHeightSize <= static_cast<std::size_t>(
+                std::numeric_limits<int>::max())) {
+            heightPixels = stbi_load_from_memory(
+                static_cast<const stbi_uc*>(encodedHeight),
+                static_cast<int>(encodedHeightSize),
+                &heightWidth, &heightHeight, &sourceChannels, 4);
+        }
+        if (heightPixels == nullptr) {
+            heightPixels = WebPDecodeRGBA(
+                static_cast<const std::uint8_t*>(encodedHeight), encodedHeightSize,
+                &heightWidth, &heightHeight);
+            if (heightPixels != nullptr) freeHeightPixels = WebPFree;
+        }
         SDL_free(encodedHeight);
         if (heightPixels == nullptr || heightWidth <= 0 || heightHeight <= 0) {
-            if (heightPixels != nullptr) stbi_image_free(heightPixels);
+            if (heightPixels != nullptr) freeHeightPixels(heightPixels);
             if (error != nullptr) {
                 const char* reason = stbi_failure_reason();
                 *error = "Could not decode geometry displacement map " +
@@ -2472,7 +2477,7 @@ ModelHandle Renderer3D::loadModel(
             model, heightPixels, static_cast<std::uint32_t>(heightWidth),
             static_cast<std::uint32_t>(heightHeight), displacementOptions,
             displacedModel, &displacementError);
-        stbi_image_free(heightPixels);
+        freeHeightPixels(heightPixels);
         if (!displaced) {
             if (error != nullptr) *error = displacementError;
             std::cerr << "[Renderer3D][GEOMETRY DISPLACEMENT FAILED] "
