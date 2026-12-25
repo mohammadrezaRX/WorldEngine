@@ -370,6 +370,8 @@ if(ANDROID)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.vert.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_DUST_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/dust_billboard.frag.spv"
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/ui_sprite.frag.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SHADOW_VERTEX_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/shadow_3d.vert.spv"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${YW_SHADOW_FRAGMENT_SHADER_SPV}" "${WORLDENGINE_ANDROID_ASSET_DIR}/Shaders/shadow_3d.frag.spv"
         ${WORLDENGINE_ANDROID_ASSET_COMMANDS}
         DEPENDS WorldEngineShaders
         VERBATIM
