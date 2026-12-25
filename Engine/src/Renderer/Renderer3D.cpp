@@ -960,6 +960,7 @@ public:
     Uint32 localLightCount = 0;
 
     SDL_GPUSampler* materialSampler = nullptr;
+    SDL_GPUSampler* environmentSampler = nullptr;
     SDL_GPUTexture* materialFallbackWhite = nullptr;
     SDL_GPUTexture* materialFallbackNormal = nullptr;
     SDL_GPUTexture* materialFallbackBlack = nullptr;
@@ -1034,8 +1035,33 @@ public:
         materialFallbackWhite = uploadMaterialPixels(device, white, 1, 1, true);
         materialFallbackNormal = uploadMaterialPixels(device, normal, 1, 1, false);
         materialFallbackBlack = uploadMaterialPixels(device, black, 1, 1, true);
-        return materialSampler != nullptr && materialFallbackWhite != nullptr &&
-               materialFallbackNormal != nullptr && materialFallbackBlack != nullptr;
+
+        SDL_GPUSamplerCreateInfo environmentSamplerInfo{};
+        environmentSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
+        environmentSamplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
+        environmentSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
+        environmentSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        environmentSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        environmentSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        environmentSamplerInfo.min_lod = 0.0f;
+        environmentSamplerInfo.max_lod = 1000.0f;
+        environmentSamplerInfo.enable_anisotropy = true;
+        environmentSamplerInfo.max_anisotropy = 8.0f;
+        environmentSampler = SDL_CreateGPUSampler(device, &environmentSamplerInfo);
+        if (environmentSampler == nullptr) {
+            const std::string anisotropyError = SDL_GetError();
+            SDL_ClearError();
+            environmentSamplerInfo.enable_anisotropy = false;
+            environmentSamplerInfo.max_anisotropy = 1.0f;
+            environmentSampler = SDL_CreateGPUSampler(device, &environmentSamplerInfo);
+            if (environmentSampler != nullptr) {
+                std::cerr << "[Renderer3D] Environment sampler anisotropy unavailable; "
+                             "using trilinear sampling: " << anisotropyError << '\\n';
+            }
+        }
+        return materialSampler != nullptr && environmentSampler != nullptr &&
+               materialFallbackWhite != nullptr && materialFallbackNormal != nullptr &&
+               materialFallbackBlack != nullptr;
     }
 
     [[nodiscard]] SDL_GPUTexture* resolveMaterialTexture(
@@ -1072,7 +1098,8 @@ public:
     }
 
     void bindMaterial(const Material3D& material) {
-        if (materialSampler == nullptr || renderPass == nullptr) return;
+        if (materialSampler == nullptr || environmentSampler == nullptr ||
+            renderPass == nullptr) return;
         SDL_GPUTextureSamplerBinding bindings[7U + 1U + MaxReflectionProbes3D]{};
         bindings[0] = {resolveMaterialTexture(
             material.baseColorTexture, true, materialFallbackWhite), materialSampler};
@@ -1089,12 +1116,12 @@ public:
         bindings[6] = {resolveMaterialTexture(
             material.heightTexture, false, materialFallbackWhite), materialSampler};
         bindings[7] = {environmentMap.texture != nullptr
-            ? environmentMap.texture : materialFallbackBlack, materialSampler};
+            ? environmentMap.texture : materialFallbackBlack, environmentSampler};
         for (std::size_t i = 0; i < MaxReflectionProbes3D; ++i) {
             bindings[8U + i] = {
                 reflectionProbes[i].environment.texture != nullptr
                     ? reflectionProbes[i].environment.texture : materialFallbackBlack,
-                materialSampler};
+                environmentSampler};
         }
         SDL_BindGPUFragmentSamplers(renderPass, 0, bindings,
             static_cast<Uint32>(7U + 1U + MaxReflectionProbes3D));
@@ -2624,6 +2651,7 @@ bool Renderer3D::removeReflectionProbe(ReflectionProbeHandle3D handle) noexcept 
     if (lastActive != impl_->reflectionProbes.rend() &&
         &*lastActive != &*found) {
         *found = std::move(*lastActive);
+        *lastActive = {};
     } else {
         *found = {};
     }
@@ -3106,6 +3134,10 @@ void Renderer3D::destroy() noexcept {
         if (impl_->materialSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->materialSampler);
             impl_->materialSampler = nullptr;
+        }
+        if (impl_->environmentSampler != nullptr) {
+            SDL_ReleaseGPUSampler(impl_->device, impl_->environmentSampler);
+            impl_->environmentSampler = nullptr;
         }
         if (impl_->uiSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->uiSampler);

@@ -352,8 +352,8 @@ void main() {
                 globalEnvironment = albedo * ambientSky * ao;
             }
 
-            float selectedProbeWeight = 0.0;
-            vec3 selectedProbeEnvironment = globalEnvironment;
+            float probeWeightSum = 0.0;
+            vec3 weightedProbeEnvironment = vec3(0.0);
             for (int probeIndex = 0; probeIndex < probeCount; ++probeIndex) {
                 ReflectionProbeData probe = material.reflectionProbes[probeIndex];
                 vec3 localPosition = abs(worldPosition - probe.positionIntensity.xyz);
@@ -362,7 +362,7 @@ void main() {
                 if (nearestEdge < 0.0) continue;
                 float probeWeight = probe.extentsBlend.w > 0.0
                     ? smoothstep(0.0, probe.extentsBlend.w, nearestEdge) : 1.0;
-                if (probeWeight <= selectedProbeWeight) continue;
+                if (probeWeight <= 0.0) continue;
 
                 vec3 correctedReflection = boxProjectedReflectionDirection(
                     worldPosition, reflectionDirection,
@@ -388,13 +388,17 @@ void main() {
                 }
                 vec3 probeIrradiance = evaluateDiffuseIrradianceSH(
                     probe.diffuseIrradianceSH, N);
-                selectedProbeEnvironment = evaluateEnvironmentContribution(
+                vec3 probeEnvironment = evaluateEnvironmentContribution(
                     probeIrradiance, probePrefiltered, N, V, albedo,
                     roughness, metallic, ao, probe.positionIntensity.w);
-                selectedProbeWeight = probeWeight;
+                weightedProbeEnvironment += probeEnvironment * probeWeight;
+                probeWeightSum += probeWeight;
             }
-            ambient = mix(globalEnvironment, selectedProbeEnvironment,
-                          selectedProbeWeight);
+            float totalProbeInfluence = clamp(probeWeightSum, 0.0, 1.0);
+            vec3 blendedProbeEnvironment = probeWeightSum > 1.0e-5
+                ? weightedProbeEnvironment / probeWeightSum : globalEnvironment;
+            ambient = mix(globalEnvironment, blendedProbeEnvironment,
+                          totalProbeInfluence);
         } else {
             // Keep the hemisphere ambient as fallback when no environment is provided.
             float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
