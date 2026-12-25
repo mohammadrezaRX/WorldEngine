@@ -318,6 +318,23 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
 
+    add_executable(WorldEngineTextureProcessing3DTests
+        Tests/Renderer/TextureProcessing3DTests.cpp
+    )
+    target_include_directories(WorldEngineTextureProcessing3DTests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+    )
+    target_link_libraries(WorldEngineTextureProcessing3DTests PRIVATE WorldEngine::Engine)
+    add_test(
+        NAME WorldEngineTextureProcessing3D
+        COMMAND WorldEngineTextureProcessing3DTests
+    )
+    if(MSVC)
+        target_compile_options(WorldEngineTextureProcessing3DTests PRIVATE /W4 /permissive- /Zc:preprocessor)
+    else()
+        target_compile_options(WorldEngineTextureProcessing3DTests PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+
     add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
     target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)

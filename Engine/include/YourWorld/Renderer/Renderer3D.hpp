@@ -37,7 +37,7 @@ struct PbrTextureSet3D final {
     TextureSource3D clearcoat, clearcoatRoughness, clearcoatNormal;
 };
 struct ModelLoadOptions3D final {
-    std::uint32_t maxTextureDimension = 1024;
+    std::uint32_t maxTextureDimension = 4096;
     bool fitToBounds = false;
     Vec3 targetBounds{1.0f, 1.0f, 1.0f};
     bool requireBaseColorTexture = false;

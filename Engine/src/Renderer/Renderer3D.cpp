@@ -1,5 +1,6 @@
 #include "YourWorld/Renderer/Renderer3D.hpp"
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
+#include "TextureProcessing3D.hpp"
 
 #include "Simulation/stb_image.h"
 
@@ -541,12 +542,19 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
                               : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    const Uint32 fullMipLevels = static_cast<Uint32>(
+        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    const SDL_GPUTextureUsageFlags mipTextureUsage =
+        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    const bool canGenerateMipmaps = fullMipLevels > 1U &&
+        SDL_GPUTextureSupportsFormat(
+            device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D, mipTextureUsage);
+    textureInfo.usage = canGenerateMipmaps
+        ? mipTextureUsage : SDL_GPU_TEXTUREUSAGE_SAMPLER;
     textureInfo.width = width;
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = static_cast<Uint32>(
-        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
+    textureInfo.num_levels = canGenerateMipmaps ? fullMipLevels : 1U;
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
     if (texture == nullptr) return nullptr;
@@ -667,83 +675,13 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     const std::uint8_t* pixels = decoded;
     if (outWidth != static_cast<Uint32>(width) ||
         outHeight != static_cast<Uint32>(height)) {
-        resized.resize(static_cast<std::size_t>(outBytes64));
-        const auto srgbToLinear = [](float value) {
-            return value <= 0.04045f ? value / 12.92f
-                : std::pow((value + 0.055f) / 1.055f, 2.4f);
-        };
-        const auto linearToSrgb = [](float value) {
-            value = std::clamp(value, 0.0f, 1.0f);
-            return value <= 0.0031308f ? value * 12.92f
-                : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
-        };
-
-        // Bilinear reduction keeps image detail considerably better than
-        // point sampling. Color maps are filtered in linear light.
-        for (Uint32 y = 0; y < outHeight; ++y) {
-            const float sourceY = std::clamp(
-                (static_cast<float>(y) + 0.5f) * static_cast<float>(height) /
-                    static_cast<float>(outHeight) - 0.5f,
-                0.0f, static_cast<float>(height - 1));
-            const Uint32 y0 = static_cast<Uint32>(std::floor(sourceY));
-            const Uint32 y1 = std::min(y0 + 1U, static_cast<Uint32>(height - 1));
-            const float fy = sourceY - static_cast<float>(y0);
-            for (Uint32 x = 0; x < outWidth; ++x) {
-                const float sourceX = std::clamp(
-                    (static_cast<float>(x) + 0.5f) * static_cast<float>(width) /
-                        static_cast<float>(outWidth) - 0.5f,
-                    0.0f, static_cast<float>(width - 1));
-                const Uint32 x0 = static_cast<Uint32>(std::floor(sourceX));
-                const Uint32 x1 = std::min(x0 + 1U, static_cast<Uint32>(width - 1));
-                const float fx = sourceX - static_cast<float>(x0);
-                const std::size_t p00 =
-                    (static_cast<std::size_t>(y0) * width + x0) * 4U;
-                const std::size_t p10 =
-                    (static_cast<std::size_t>(y0) * width + x1) * 4U;
-                const std::size_t p01 =
-                    (static_cast<std::size_t>(y1) * width + x0) * 4U;
-                const std::size_t p11 =
-                    (static_cast<std::size_t>(y1) * width + x1) * 4U;
-                const std::size_t dst =
-                    (static_cast<std::size_t>(y) * outWidth + x) * 4U;
-                for (std::size_t channel = 0; channel < 4; ++channel) {
-                    const bool colorChannel = channel < 3;
-                    auto convert = [&](std::uint8_t sample) {
-                        const float value = static_cast<float>(sample) / 255.0f;
-                        return srgb && colorChannel ? srgbToLinear(value) : value;
-                    };
-                    const float c00 = convert(decoded[p00 + channel]);
-                    const float c10 = convert(decoded[p10 + channel]);
-                    const float c01 = convert(decoded[p01 + channel]);
-                    const float c11 = convert(decoded[p11 + channel]);
-                    const float top = c00 + (c10 - c00) * fx;
-                    const float bottom = c01 + (c11 - c01) * fx;
-                    float value = top + (bottom - top) * fy;
-                    if (srgb && colorChannel) value = linearToSrgb(value);
-                    resized[dst + channel] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround(value * 255.0f), 0L, 255L));
-                }
-
-                if (normalMap) {
-                    float nx = static_cast<float>(resized[dst + 0]) / 127.5f - 1.0f;
-                    float ny = static_cast<float>(resized[dst + 1]) / 127.5f - 1.0f;
-                    float nz = static_cast<float>(resized[dst + 2]) / 127.5f - 1.0f;
-                    const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
-                    if (length > 1.0e-6f) {
-                        nx /= length;
-                        ny /= length;
-                        nz /= length;
-                    } else {
-                        nx = 0.0f; ny = 0.0f; nz = 1.0f;
-                    }
-                    resized[dst + 0] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((nx * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                    resized[dst + 1] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((ny * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                    resized[dst + 2] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((nz * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                }
-            }
+        if (!detail::resizeRgba8Area(
+                decoded, static_cast<Uint32>(width), static_cast<Uint32>(height),
+                outWidth, outHeight, srgb, normalMap, resized)) {
+            stbi_image_free(decoded);
+            std::cerr << "[Renderer3D] Material texture downsampling failed: "
+                      << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
+            return nullptr;
         }
         pixels = resized.data();
     }
@@ -885,7 +823,24 @@ public:
         samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
+        samplerInfo.min_lod = 0.0f;
+        samplerInfo.max_lod = 16.0f;
+        samplerInfo.enable_anisotropy = true;
+        samplerInfo.max_anisotropy = 8.0f;
         materialSampler = SDL_CreateGPUSampler(device, &samplerInfo);
+        if (materialSampler == nullptr) {
+            const std::string anisotropyError = SDL_GetError();
+            SDL_ClearError();
+            samplerInfo.enable_anisotropy = false;
+            samplerInfo.max_anisotropy = 1.0f;
+            materialSampler = SDL_CreateGPUSampler(device, &samplerInfo);
+            if (materialSampler != nullptr) {
+                std::cerr << "[Renderer3D] 8x anisotropic filtering unavailable; "
+                             "using trilinear filtering: "
+                          << anisotropyError << '\n';
+            }
+        }
+
         static constexpr std::uint8_t white[4] = {255,255,255,255};
         static constexpr std::uint8_t normal[4] = {128,128,255,255};
         static constexpr std::uint8_t black[4] = {0,0,0,255};
@@ -981,6 +936,16 @@ bool Renderer3D::create(void* nativeWindow) {
     }
     if (!SDL_ClaimWindowForGPUDevice(impl_->device, impl_->window)) {
         std::cerr << "[Renderer3D] Could not claim window for Vulkan: "
+                  << SDL_GetError() << '\n';
+        destroy();
+        return false;
+    }
+    // The material shader performs the single linear-to-sRGB output transfer.
+    // Pin the swapchain to SDR so this remains correct on every supported backend.
+    if (!SDL_SetGPUSwapchainParameters(
+            impl_->device, impl_->window,
+            SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_VSYNC)) {
+        std::cerr << "[Renderer3D] Could not configure the SDR swapchain: "
                   << SDL_GetError() << '\n';
         destroy();
         return false;
