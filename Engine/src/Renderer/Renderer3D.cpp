@@ -2,6 +2,7 @@
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 #include "TextureMipmaps3D.hpp"
 #include "EnvironmentLighting3D.hpp"
+#include "YourWorld/Renderer/MeshDisplacement3D.hpp"
 
 #include "Simulation/stb_image.h"
 
@@ -2161,6 +2162,50 @@ ModelHandle Renderer3D::loadModel(
         std::cerr << "[Renderer3D][MODEL IMPORT FAILED] " << path << ": "
                   << importError << '\\n';
         return 0;
+    }
+    if (!options.displacementTexturePath.empty()) {
+        if (!std::isfinite(options.displacementScale) ||
+            !std::isfinite(options.displacementMidlevel) ||
+            options.displacementSubdivisions == 0) {
+            if (error != nullptr) *error = "Geometry displacement options are invalid.";
+            return 0;
+        }
+        int heightWidth = 0;
+        int heightHeight = 0;
+        int sourceChannels = 0;
+        stbi_uc* heightPixels = stbi_load(
+            options.displacementTexturePath.c_str(),
+            &heightWidth, &heightHeight, &sourceChannels, 4);
+        if (heightPixels == nullptr || heightWidth <= 0 || heightHeight <= 0) {
+            if (heightPixels != nullptr) stbi_image_free(heightPixels);
+            if (error != nullptr) {
+                const char* reason = stbi_failure_reason();
+                *error = "Could not decode geometry displacement map " +
+                    options.displacementTexturePath + ": " +
+                    (reason != nullptr ? reason : "unknown decoder error");
+            }
+            return 0;
+        }
+        (void)sourceChannels;
+        GeometryDisplacementOptions3D displacementOptions;
+        displacementOptions.subdivisions = options.displacementSubdivisions;
+        displacementOptions.heightScale = options.displacementScale;
+        displacementOptions.midlevel = options.displacementMidlevel;
+        displacementOptions.textureTransform = options.displacementTextureTransform;
+        Mesh3D displacedModel;
+        std::string displacementError;
+        const bool displaced = applyHeightDisplacement3D(
+            model, heightPixels, static_cast<std::uint32_t>(heightWidth),
+            static_cast<std::uint32_t>(heightHeight), displacementOptions,
+            displacedModel, &displacementError);
+        stbi_image_free(heightPixels);
+        if (!displaced) {
+            if (error != nullptr) *error = displacementError;
+            std::cerr << "[Renderer3D][GEOMETRY DISPLACEMENT FAILED] "
+                      << path << ": " << displacementError << '\\n';
+            return 0;
+        }
+        model = std::move(displacedModel);
     }
     if (options.requireBaseColorTexture) {
         const bool hasBaseColor = std::any_of(model.materials.begin(), model.materials.end(),

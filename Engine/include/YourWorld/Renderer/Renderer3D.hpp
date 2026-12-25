@@ -44,6 +44,12 @@ struct ModelLoadOptions3D final {
     bool fitToBounds = false;
     Vec3 targetBounds{1.0f, 1.0f, 1.0f};
     bool requireBaseColorTexture = false;
+    // Optional true CPU-side geometry displacement before GPU upload.
+    std::string displacementTexturePath;
+    float displacementScale = 0.0f;
+    float displacementMidlevel = 0.5f;
+    std::uint32_t displacementSubdivisions = 4;
+    TextureTransform3D displacementTextureTransform{};
 };
 struct ModelPartInfo3D final {
     std::string name;

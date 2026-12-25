@@ -407,6 +407,12 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineEnvironmentLighting3DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineEnvironmentLighting3D COMMAND WorldEngineEnvironmentLighting3DTests)
 
+    add_executable(WorldEngineMeshDisplacement3DTests
+        Tests/Renderer/MeshDisplacement3DTests.cpp
+    )
+    target_link_libraries(WorldEngineMeshDisplacement3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineMeshDisplacement3D COMMAND WorldEngineMeshDisplacement3DTests)
+
     add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
     target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)
