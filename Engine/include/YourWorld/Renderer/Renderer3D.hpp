@@ -5,6 +5,7 @@
 #include "YourWorld/Renderer/Material3D.hpp"
 #include "YourWorld/Renderer/Mesh3D.hpp"
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
+#include "YourWorld/Renderer/MeshDisplacement3D.hpp"
 #include "YourWorld/World/Transform3D.hpp"
 
 #include <cstddef>
@@ -113,6 +114,11 @@ public:
 
     [[nodiscard]] bool create(void* nativeWindow);
     [[nodiscard]] MeshHandle createMesh(const Mesh3D& mesh);
+    // Build actual displaced geometry from a linear height field, then upload it.
+    [[nodiscard]] MeshHandle createDisplacedMesh(
+        const Mesh3D& source, const TextureSource3D& heightMap,
+        const GeometryDisplacementOptions3D& options,
+        std::string* error = nullptr);
     void destroyMesh(MeshHandle handle) noexcept;
 
     [[nodiscard]] ModelHandle createModel(const Mesh3D& model, std::string* error = nullptr);
