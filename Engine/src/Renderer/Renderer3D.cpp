@@ -186,12 +186,14 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     std::string resolvedPath = path;
 #if !defined(__ANDROID__)
     const bool absolutePath = !path.empty() &&
-        (path.front() == '/' || (path.size() >= 3U && path[1] == ':'));
+        (path.front() == '/' || path.front() == '\\' ||
+         (path.size() >= 3U && path[1] == ':'));
     if (!absolutePath) {
         const char* basePath = SDL_GetBasePath();
         if (basePath != nullptr) {
             resolvedPath = basePath;
-            if (!resolvedPath.empty() && resolvedPath.back() != '/') {
+            if (!resolvedPath.empty() && resolvedPath.back() != '/' &&
+                resolvedPath.back() != '\\') {
                 resolvedPath.push_back('/');
             }
             resolvedPath += path;
