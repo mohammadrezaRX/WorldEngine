@@ -416,7 +416,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     if (decoded == nullptr || width <= 0 || height <= 0) {
         if (decoded != nullptr) stbi_image_free(decoded);
         std::cerr << "[SandRenderer] Could not decode source PBR image "
-                  << path << ": " << stbi_failure_reason() << '\\n';
+                  << path << ": " << stbi_failure_reason() << '\n';
         return nullptr;
     }
 
@@ -437,7 +437,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     std::vector<detail::Rgba8MipLevel3D> mipLevels;
     if (!detail::buildRgba8MipChain(pixels, width, height, srgb, normalMap, mipLevels) ||
         mipLevels.empty()) {
-        std::cerr << "[Renderer3D] Could not build a valid material mip chain.\\n";
+        std::cerr << "[Renderer3D] Could not build a valid material mip chain.\n";
         return nullptr;
     }
 
@@ -462,7 +462,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     if (!SDL_GPUTextureSupportsFormat(
             device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D,
             SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
-        std::cerr << "[Renderer3D] GPU does not support sampling the requested material format.\\n";
+        std::cerr << "[Renderer3D] GPU does not support sampling the requested material format.\n";
         return nullptr;
     }
 
@@ -1027,7 +1027,7 @@ public:
             materialSampler = SDL_CreateGPUSampler(device, &samplerInfo);
             if (materialSampler != nullptr) {
                 std::cerr << "[Renderer3D] 8x anisotropic filtering unavailable; "
-                             "using trilinear filtering: " << anisotropyError << '\\n';
+                             "using trilinear filtering: " << anisotropyError << '\n';
             }
         }
         static constexpr std::uint8_t white[4] = {255,255,255,255};
@@ -1057,7 +1057,7 @@ public:
             environmentSampler = SDL_CreateGPUSampler(device, &environmentSamplerInfo);
             if (environmentSampler != nullptr) {
                 std::cerr << "[Renderer3D] Environment sampler anisotropy unavailable; "
-                             "using trilinear sampling: " << anisotropyError << '\\n';
+                             "using trilinear sampling: " << anisotropyError << '\n';
             }
         }
         return materialSampler != nullptr && environmentSampler != nullptr &&
@@ -1728,11 +1728,11 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
         impl_->sandSampler = SDL_CreateGPUSampler(impl_->device, &samplerInfo);
         if (impl_->sandSampler == nullptr) {
             std::cerr << "[SandRenderer] Sampler creation failed: "
-                      << anisotropyError << " | " << SDL_GetError() << '\\n';
+                      << anisotropyError << " | " << SDL_GetError() << '\n';
             return false;
         }
         std::cerr << "[SandRenderer] Anisotropy unavailable; using trilinear filtering: "
-                  << anisotropyError << '\\n';
+                  << anisotropyError << '\n';
     }
 
     const auto dustVertexCode = readBinaryFile(shaderRoot + "/dust_billboard.vert.spv");
@@ -2160,7 +2160,7 @@ ModelHandle Renderer3D::loadModel(
     if (!loadGLTF3D(path, model, &importError)) {
         if (error != nullptr) *error = importError;
         std::cerr << "[Renderer3D][MODEL IMPORT FAILED] " << path << ": "
-                  << importError << '\\n';
+                  << importError << '\n';
         return 0;
     }
     if (!options.displacementTexturePath.empty()) {
@@ -2202,7 +2202,7 @@ ModelHandle Renderer3D::loadModel(
         if (!displaced) {
             if (error != nullptr) *error = displacementError;
             std::cerr << "[Renderer3D][GEOMETRY DISPLACEMENT FAILED] "
-                      << path << ": " << displacementError << '\\n';
+                      << path << ": " << displacementError << '\n';
             return 0;
         }
         model = std::move(displacedModel);
@@ -2535,7 +2535,7 @@ bool Renderer3D::loadPbrTextureSet(
         const std::string message = std::string("Could not decode/upload PBR ") +
             slotName + " texture: " + source.path;
         if (error != nullptr) *error = message;
-        std::cerr << "[Renderer3D][PBR TEXTURE FAILED] " << message << '\\n';
+        std::cerr << "[Renderer3D][PBR TEXTURE FAILED] " << message << '\n';
         return false;
     };
 
