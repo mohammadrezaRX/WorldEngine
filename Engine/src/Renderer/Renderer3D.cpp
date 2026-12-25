@@ -1052,7 +1052,7 @@ public:
     void bindMaterial(const Material3D& material) {
         if (materialSampler == nullptr || environmentSampler == nullptr ||
             renderPass == nullptr) return;
-        SDL_GPUTextureSamplerBinding bindings[7U + 1U + MaxReflectionProbes3D]{};
+        SDL_GPUTextureSamplerBinding bindings[9U + MaxReflectionProbes3D]{};
         bindings[0] = {resolveMaterialTexture(
             material.baseColorTexture, true, materialFallbackWhite), materialSampler};
         bindings[1] = {resolveMaterialTexture(
@@ -1079,7 +1079,7 @@ public:
             shadowColorTexture != nullptr ? shadowColorTexture : materialFallbackWhite,
             shadowSampler != nullptr ? shadowSampler : materialSampler};
         SDL_BindGPUFragmentSamplers(renderPass, 0, bindings,
-            static_cast<Uint32>(8U + MaxReflectionProbes3D));
+            static_cast<Uint32>(9U + MaxReflectionProbes3D));
     }
 
     bool frameActive = false;
@@ -1154,7 +1154,7 @@ bool Renderer3D::create(void* nativeWindow) {
     }
     SDL_GPUShader* fragmentShader = createShader(
         impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment",
-        static_cast<Uint32>(8U + MaxReflectionProbes3D));
+        static_cast<Uint32>(9U + MaxReflectionProbes3D));
     if (fragmentShader == nullptr) {
         SDL_ReleaseGPUShader(impl_->device, vertexShader);
         destroy();
@@ -2785,9 +2785,6 @@ bool Renderer3D::beginDirectionalShadowPass(
         cameraForward * (shadowDistance * 0.45f);
     const Vec3 lightUp = std::abs(dot(lightDirection, Vec3{0.0f, 1.0f, 0.0f})) > 0.97f
         ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
-    const Vec3 lightEye = center + lightDirection * shadowDistance;
-    const Mat4 lightView = Mat4::lookAt(lightEye, center, lightUp);
-
     float halfHeight = impl_->camera.orthographicProjection
         ? std::max(impl_->camera.orthographicHeight * 0.5f, 1.0f)
         : shadowDistance *
@@ -2796,6 +2793,24 @@ bool Renderer3D::beginDirectionalShadowPass(
     halfHeight = std::max(halfHeight * 1.12f + 2.0f, 4.0f);
     const float aspect = std::max(impl_->camera.aspectRatio, 0.25f);
     const float halfWidth = halfHeight * aspect;
+
+    // Snap the light-space center to shadow texels to prevent camera-motion shimmer.
+    const Vec3 lightForward = -lightDirection;
+    const Vec3 lightRight = cross(lightForward, lightUp).normalized();
+    const Vec3 lightCameraUp = cross(lightRight, lightForward).normalized();
+    const float worldUnitsPerTexel =
+        (2.0f * halfHeight) / static_cast<float>(resolution);
+    const float centerRight = dot(center, lightRight);
+    const float centerUp = dot(center, lightCameraUp);
+    const float snappedRight =
+        std::round(centerRight / worldUnitsPerTexel) * worldUnitsPerTexel;
+    const float snappedUp =
+        std::round(centerUp / worldUnitsPerTexel) * worldUnitsPerTexel;
+    const Vec3 snappedCenter = center +
+        lightRight * (snappedRight - centerRight) +
+        lightCameraUp * (snappedUp - centerUp);
+    const Vec3 lightEye = snappedCenter + lightDirection * shadowDistance;
+    const Mat4 lightView = Mat4::lookAt(lightEye, snappedCenter, lightUp);
     const Mat4 lightProjection = Mat4::orthographic(
         -halfWidth, halfWidth, -halfHeight, halfHeight,
         0.1f, shadowDistance * 2.5f + 50.0f);
@@ -3339,7 +3354,7 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.environmentParameters[3] = static_cast<float>(activeProbeCount);
     fragmentUniforms.shadowParameters[0] =
         impl_->shadowMapAvailable && impl_->shadowColorTexture != nullptr ? 1.0f : 0.0f;
-    fragmentUniforms.shadowParameters[1] = 0.0015f;
+    fragmentUniforms.shadowParameters[1] = 0.00025f;
     fragmentUniforms.shadowParameters[2] = impl_->shadowMapResolution > 0
         ? 1.0f / static_cast<float>(impl_->shadowMapResolution) : 1.0f;
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
