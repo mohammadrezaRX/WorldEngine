@@ -2834,14 +2834,16 @@ bool Renderer3D::beginDirectionalShadowPass(
     const Vec3 lightForward = -lightDirection;
     const Vec3 lightRight = cross(lightForward, lightUp).normalized();
     const Vec3 lightCameraUp = cross(lightRight, lightForward).normalized();
-    const float worldUnitsPerTexel =
+    const float worldUnitsPerTexelX =
+        (2.0f * halfWidth) / static_cast<float>(resolution);
+    const float worldUnitsPerTexelY =
         (2.0f * halfHeight) / static_cast<float>(resolution);
     const float centerRight = dot(center, lightRight);
     const float centerUp = dot(center, lightCameraUp);
     const float snappedRight =
-        std::round(centerRight / worldUnitsPerTexel) * worldUnitsPerTexel;
+        std::round(centerRight / worldUnitsPerTexelX) * worldUnitsPerTexelX;
     const float snappedUp =
-        std::round(centerUp / worldUnitsPerTexel) * worldUnitsPerTexel;
+        std::round(centerUp / worldUnitsPerTexelY) * worldUnitsPerTexelY;
     const Vec3 snappedCenter = center +
         lightRight * (snappedRight - centerRight) +
         lightCameraUp * (snappedUp - centerUp);
