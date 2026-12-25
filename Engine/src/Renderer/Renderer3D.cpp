@@ -611,14 +611,28 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     }
 
     std::uint64_t totalBytes64 = 0;
-    for (const auto& level : lighting.specularMips) {
-        const std::uint64_t levelBytes =
-            static_cast<std::uint64_t>(level.width) * level.height * 8ULL;
-        if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) {
-            if (error != nullptr) *error = "Environment image exceeds SDL transfer-buffer capacity.";
-            return false;
+    std::vector<Uint32> levelOffsets;
+    try {
+        levelOffsets.reserve(lighting.specularMips.size());
+        for (const auto& level : lighting.specularMips) {
+            if (level.width == 0U || level.height == 0U ||
+                static_cast<std::uint64_t>(level.width) >
+                    std::numeric_limits<std::uint64_t>::max() / 8ULL / level.height) {
+                if (error != nullptr) *error = "Environment mip dimensions are invalid or overflow.";
+                return false;
+            }
+            const std::uint64_t levelBytes =
+                static_cast<std::uint64_t>(level.width) * level.height * 8ULL;
+            if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) {
+                if (error != nullptr) *error = "Environment image exceeds SDL transfer-buffer capacity.";
+                return false;
+            }
+            levelOffsets.push_back(static_cast<Uint32>(totalBytes64));
+            totalBytes64 += levelBytes;
         }
-        totalBytes64 += levelBytes;
+    } catch (...) {
+        if (error != nullptr) *error = "Could not allocate environment mip upload metadata.";
+        return false;
     }
     if (totalBytes64 == 0U) return false;
     const Uint32 totalBytes = static_cast<Uint32>(totalBytes64);
@@ -665,17 +679,23 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         return false;
     }
 
-    std::vector<Uint32> levelOffsets;
-    levelOffsets.reserve(lighting.specularMips.size());
-    Uint32 offset = 0;
-    for (const auto& level : lighting.specularMips) {
-        levelOffsets.push_back(offset);
+    for (std::size_t levelIndex = 0;
+         levelIndex < lighting.specularMips.size(); ++levelIndex) {
+        const auto& level = lighting.specularMips[levelIndex];
+        const Uint32 offset = levelOffsets[levelIndex];
+        const std::size_t expectedBytes =
+            static_cast<std::size_t>(level.width) * level.height * 8U;
+        if (level.rgba.size() != expectedBytes / sizeof(float)) {
+            SDL_UnmapGPUTransferBuffer(device, transfer);
+            SDL_ReleaseGPUTransferBuffer(device, transfer);
+            SDL_ReleaseGPUTexture(device, texture);
+            if (error != nullptr) *error = "Environment mip data size does not match its dimensions.";
+            return false;
+        }
         for (std::size_t i = 0; i < level.rgba.size(); ++i) {
             const std::uint16_t half = floatToHalf(level.rgba[i]);
             std::memcpy(mapped + offset + i * sizeof(half), &half, sizeof(half));
         }
-        offset += static_cast<Uint32>(
-            static_cast<std::uint64_t>(level.width) * level.height * 8ULL);
     }
     SDL_UnmapGPUTransferBuffer(device, transfer);
 
