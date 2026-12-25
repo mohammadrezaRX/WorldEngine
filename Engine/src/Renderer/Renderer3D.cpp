@@ -791,6 +791,13 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     return true;
 }
 
+[[nodiscard]] float srgbChannelToLinear(float encoded) noexcept {
+    const float value = std::clamp(encoded, 0.0f, 1.0f);
+    return value <= 0.04045f
+        ? value / 12.92f
+        : std::pow((value + 0.055f) / 1.055f, 2.4f);
+}
+
 [[nodiscard]] bool createGpuEnvironmentMap(
     SDL_GPUDevice* device, const std::string& path,
     GpuEnvironmentMap3D& output, std::string* error) {
@@ -801,20 +808,46 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     }
     std::size_t encodedSize = 0;
     void* encoded = SDL_LoadFile(path.c_str(), &encodedSize);
-    if (encoded == nullptr || encodedSize == 0 ||
-        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+    if (encoded == nullptr || encodedSize == 0) {
         if (encoded != nullptr) SDL_free(encoded);
         if (error != nullptr) *error = "Could not read the environment image: " + path;
         return false;
     }
 
-    int width = 0, height = 0, sourceChannels = 0;
-    float* decoded = stbi_loadf_from_memory(
-        static_cast<const stbi_uc*>(encoded), static_cast<int>(encodedSize),
-        &width, &height, &sourceChannels, 4);
+    int width = 0;
+    int height = 0;
+    int sourceChannels = 0;
+    const auto* encodedBytes = static_cast<const stbi_uc*>(encoded);
+    const bool decoderSizeSupported =
+        encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max());
+    const bool isHdr = decoderSizeSupported &&
+        stbi_is_hdr_from_memory(encodedBytes, static_cast<int>(encodedSize)) != 0;
+
+    float* decodedHdr = nullptr;
+    std::uint8_t* decodedLdr = nullptr;
+    void (*freeLdr)(void*) = stbi_image_free;
+    std::vector<float> linearLdrPixels;
+    if (isHdr) {
+        decodedHdr = stbi_loadf_from_memory(
+            encodedBytes, static_cast<int>(encodedSize),
+            &width, &height, &sourceChannels, 4);
+    } else {
+        if (decoderSizeSupported) {
+            decodedLdr = stbi_load_from_memory(
+                encodedBytes, static_cast<int>(encodedSize),
+                &width, &height, &sourceChannels, 4);
+        }
+        if (decodedLdr == nullptr) {
+            decodedLdr = WebPDecodeRGBA(encodedBytes, encodedSize, &width, &height);
+            if (decodedLdr != nullptr) freeLdr = WebPFree;
+        }
+    }
     SDL_free(encoded);
-    if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
+
+    if ((isHdr && decodedHdr == nullptr) ||
+        (!isHdr && decodedLdr == nullptr) || width <= 0 || height <= 0) {
+        if (decodedHdr != nullptr) stbi_image_free(decodedHdr);
+        if (decodedLdr != nullptr) freeLdr(decodedLdr);
         if (error != nullptr) {
             const char* reason = stbi_failure_reason();
             *error = "Could not decode HDR/LDR environment image " + path +
@@ -822,11 +855,43 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         }
         return false;
     }
-    (void)sourceChannels;
+
+    const float* linearPixels = decodedHdr;
+    if (!isHdr) {
+        const std::uint64_t pixelCount =
+            static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height);
+        if (pixelCount > std::numeric_limits<std::size_t>::max() /
+                             (4U * sizeof(float))) {
+            freeLdr(decodedLdr);
+            if (error != nullptr) *error = "LDR environment image dimensions overflow memory limits.";
+            return false;
+        }
+        try {
+            linearLdrPixels.resize(static_cast<std::size_t>(pixelCount * 4ULL));
+        } catch (...) {
+            freeLdr(decodedLdr);
+            if (error != nullptr) *error = "Could not allocate linear environment pixels.";
+            return false;
+        }
+        for (std::size_t i = 0; i < linearLdrPixels.size(); i += 4U) {
+            linearLdrPixels[i] =
+                srgbChannelToLinear(static_cast<float>(decodedLdr[i]) / 255.0f);
+            linearLdrPixels[i + 1U] =
+                srgbChannelToLinear(static_cast<float>(decodedLdr[i + 1U]) / 255.0f);
+            linearLdrPixels[i + 2U] =
+                srgbChannelToLinear(static_cast<float>(decodedLdr[i + 2U]) / 255.0f);
+            // Alpha is a linear coverage value, never an sRGB color channel.
+            linearLdrPixels[i + 3U] =
+                static_cast<float>(decodedLdr[i + 3U]) / 255.0f;
+        }
+        freeLdr(decodedLdr);
+        linearPixels = linearLdrPixels.data();
+    }
+
     const bool uploaded = createGpuEnvironmentMapFromPixels(
-        device, decoded, static_cast<std::uint32_t>(width),
+        device, linearPixels, static_cast<std::uint32_t>(width),
         static_cast<std::uint32_t>(height), output, error);
-    stbi_image_free(decoded);
+    if (decodedHdr != nullptr) stbi_image_free(decodedHdr);
     return uploaded;
 }
 
