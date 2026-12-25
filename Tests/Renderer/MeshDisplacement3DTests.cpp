@@ -64,6 +64,33 @@ int main() {
         std::cerr << "Height map must change actual geometry vertex positions.\n";
         return 1;
     }
+
+    GeometryDisplacementOptions3D transformedOptions = options;
+    transformedOptions.textureTransform.scale = {0.5f, 1.0f};
+    Mesh3D transformedDisplacement;
+    if (!applyHeightDisplacement3D(
+            source, heightMap, 2, 2, transformedOptions,
+            transformedDisplacement, &error)) {
+        std::cerr << "Transformed height-field sampling failed: " << error << '\n';
+        return 1;
+    }
+    if (transformedDisplacement.vertices.size() != displaced.vertices.size()) {
+        std::cerr << "Texture transforms must preserve displaced topology.\n";
+        return 1;
+    }
+    bool transformChangedGeometry = false;
+    for (std::size_t i = 0; i < displaced.vertices.size(); ++i) {
+        if (std::abs(displaced.vertices[i].position.z -
+                     transformedDisplacement.vertices[i].position.z) > 0.01f) {
+            transformChangedGeometry = true;
+            break;
+        }
+    }
+    if (!transformChangedGeometry) {
+        std::cerr << "Height-map UV transforms must affect actual geometry displacement.\n";
+        return 1;
+    }
+
     if(!near(source.vertices[0].position.z,0.0f)) {
         std::cerr << "Source mesh must remain unchanged.\n";
         return 1;
