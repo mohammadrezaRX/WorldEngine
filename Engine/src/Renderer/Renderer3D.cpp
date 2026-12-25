@@ -865,8 +865,45 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         pixels = resized.data();
     }
 
-    SDL_GPUTexture* texture = uploadMaterialPixels(
-        device, pixels, outWidth, outHeight, srgb, normalMap);
+    SDL_GPUTexture* texture = nullptr;
+    const std::uint8_t* attemptPixels = pixels;
+    Uint32 attemptWidth = outWidth;
+    Uint32 attemptHeight = outHeight;
+    std::vector<std::uint8_t> fallbackPixels;
+
+    // Preserve native resolution whenever the device can allocate it. If the
+    // requested image exceeds a real GPU allocation/transfer limit, retry with
+    // exact area filtering instead of failing the material or forcing a global cap.
+    for (;;) {
+        texture = uploadMaterialPixels(
+            device, attemptPixels, attemptWidth, attemptHeight, srgb, normalMap);
+        if (texture != nullptr || (attemptWidth == 1U && attemptHeight == 1U)) {
+            break;
+        }
+
+        const Uint32 nextWidth = std::max(1U, attemptWidth / 2U);
+        const Uint32 nextHeight = std::max(1U, attemptHeight / 2U);
+        std::vector<std::uint8_t> nextPixels;
+        if (!detail::resampleRgba8Area(
+                attemptPixels, attemptWidth, attemptHeight,
+                nextWidth, nextHeight, srgb, normalMap, nextPixels)) {
+            break;
+        }
+        fallbackPixels = std::move(nextPixels);
+        attemptPixels = fallbackPixels.data();
+        attemptWidth = nextWidth;
+        attemptHeight = nextHeight;
+    }
+
+    if (texture == nullptr) {
+        std::cerr << "[Renderer3D] GPU could not allocate material texture at any supported size: "
+                  << (source.path.empty() ? "<embedded image>" : source.path) << '\\n';
+    } else if (attemptWidth != outWidth || attemptHeight != outHeight) {
+        std::cerr << "[Renderer3D] Material texture reduced to "
+                  << attemptWidth << "x" << attemptHeight
+                  << " after the GPU rejected larger dimensions: "
+                  << (source.path.empty() ? "<embedded image>" : source.path) << '\\n';
+    }
     freeDecoded(decoded);
     return texture;
 }
