@@ -247,14 +247,14 @@ int main() {
             "\"KHR_texture_transform\",\"EXT_texture_webp\"],") ||
         !replaceOnce(webpJson, "\"extensionsUsed\":[",
             "\"extensionsRequired\":[\"EXT_texture_webp\"],\"extensionsUsed\":[") ) {
-        std::cerr << "Could not create WebP texture fixture.\\n";
+        std::cerr << "Could not create WebP texture fixture.\n";
         return 1;
     }
     {
         std::ofstream file(path, std::ios::binary);
         if (!file || !file.write(webpJson.data(),
             static_cast<std::streamsize>(webpJson.size()))) {
-            std::cerr << "Could not write WebP texture fixture.\\n";
+            std::cerr << "Could not write WebP texture fixture.\n";
             return 1;
         }
     }
@@ -263,7 +263,7 @@ int main() {
         webpMesh.materials.size() != 2 ||
         webpMesh.materials[1].baseColorTexture.path.find("test-texture.webp") == std::string::npos) {
         std::cerr << "EXT_texture_webp texture source was not imported. "
-                  << error << '\\n';
+                  << error << '\n';
         return 1;
     }
 
@@ -280,7 +280,7 @@ int main() {
         meshoptBuffer.data(), meshoptBuffer.size(),
         meshoptPositions.data(), 3, 12);
     if (meshoptSize == 0) {
-        std::cerr << "Could not encode meshopt regression fixture.\\n";
+        std::cerr << "Could not encode meshopt regression fixture.\n";
         return 1;
     }
     meshoptBuffer.resize(meshoptSize);
@@ -308,7 +308,7 @@ int main() {
         std::ofstream file(path, std::ios::binary);
         if (!file || !file.write(meshoptJson.data(),
             static_cast<std::streamsize>(meshoptJson.size()))) {
-            std::cerr << "Could not write meshopt regression fixture.\\n";
+            std::cerr << "Could not write meshopt regression fixture.\n";
             return 1;
         }
     }
@@ -318,7 +318,7 @@ int main() {
         !near(meshoptMesh.vertices[1].position.x, 1.0f) ||
         !near(meshoptMesh.vertices[2].position.y, 1.0f)) {
         std::cerr << "EXT_meshopt_compression vertex data was not decoded. "
-                  << error << '\\n';
+                  << error << '\n';
         return 1;
     }
     // Mirrored glTF node transforms must invert authored tangent-frame handedness.
@@ -350,7 +350,7 @@ int main() {
         std::ofstream file(path, std::ios::binary);
         if (!file || !file.write(mirroredJson.data(),
             static_cast<std::streamsize>(mirroredJson.size()))) {
-            std::cerr << "Could not write mirrored tangent regression fixture.\\n";
+            std::cerr << "Could not write mirrored tangent regression fixture.\n";
             return 1;
         }
     }
@@ -360,7 +360,7 @@ int main() {
         !near(mirroredMesh.vertices[0].tangent.x, -1.0f) ||
         !near(mirroredMesh.vertices[0].tangentSign, -1.0f)) {
         std::cerr << "Mirrored node tangent handedness was not corrected. "
-                  << error << '\\n';
+                  << error << '\n';
         return 1;
     }
 
