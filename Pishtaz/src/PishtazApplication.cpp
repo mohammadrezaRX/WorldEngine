@@ -282,14 +282,11 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());
-    roadSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(4.8f, 156.0f));
-    groundSurfaceMesh_ = renderer.createMesh(makeTiledPlaneMesh(85.7f, 278.6f));
     hudPanelMesh_ = renderer.createMesh(makeHudPanelMesh());
     wheelMesh_ = renderer.createMesh(makeWheelMesh());
     suspensionSpringMesh_ = renderer.createMesh(makeSuspensionSpringMesh());
     const bool primitiveMeshesReady = cubeMesh_ != 0 && planeMesh_ != 0 &&
-        roadSurfaceMesh_ != 0 && groundSurfaceMesh_ != 0 && hudPanelMesh_ != 0 &&
-        wheelMesh_ != 0 && suspensionSpringMesh_ != 0;
+        hudPanelMesh_ != 0 && wheelMesh_ != 0 && suspensionSpringMesh_ != 0;
     if (!YW_SOFT_ASSERT(primitiveMeshesReady,
         "Startup stage: create primitive GPU meshes. A required MeshHandle is zero.")) {
         return false;
@@ -340,6 +337,42 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             std::string("Startup stage: load required Grass001 PBR textures. ") + groundTextureError;
         (void)YW_SOFT_ASSERT(false, details);
         renderer.destroyPbrTextureSet(roadTextures_);
+        return false;
+    }
+
+    yw::renderer::GeometryDisplacementOptions3D roadDisplacement;
+    roadDisplacement.subdivisions = 128U;
+    roadDisplacement.heightScale = 0.012f;
+    roadDisplacement.midlevel = 0.5f;
+    roadSurfaceMesh_ = renderer.createDisplacedMesh(
+        makeTiledPlaneMesh(4.8f, 156.0f), roadTextures_.height,
+        roadDisplacement, &roadTextureError);
+    if (roadSurfaceMesh_ == 0) {
+        const std::string details =
+            std::string("Startup stage: create displaced asphalt geometry. ") +
+            roadTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
+        renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
+        return false;
+    }
+
+    yw::renderer::GeometryDisplacementOptions3D groundDisplacement;
+    groundDisplacement.subdivisions = 256U;
+    groundDisplacement.heightScale = 0.18f;
+    groundDisplacement.midlevel = 0.5f;
+    groundSurfaceMesh_ = renderer.createDisplacedMesh(
+        makeTiledPlaneMesh(85.7f, 278.6f), groundTextures_.height,
+        groundDisplacement, &groundTextureError);
+    if (groundSurfaceMesh_ == 0) {
+        const std::string details =
+            std::string("Startup stage: create displaced grass terrain geometry. ") +
+            groundTextureError;
+        (void)YW_SOFT_ASSERT(false, details);
+        renderer.destroyMesh(roadSurfaceMesh_);
+        roadSurfaceMesh_ = 0;
+        renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
         return false;
     }
     if (touchButtonNormalTexture_ == 0 || touchButtonPressedTexture_ == 0 ||
