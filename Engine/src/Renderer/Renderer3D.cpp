@@ -790,83 +790,13 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     const std::uint8_t* pixels = decoded;
     if (outWidth != static_cast<Uint32>(width) ||
         outHeight != static_cast<Uint32>(height)) {
-        resized.resize(static_cast<std::size_t>(outBytes64));
-        const auto srgbToLinear = [](float value) {
-            return value <= 0.04045f ? value / 12.92f
-                : std::pow((value + 0.055f) / 1.055f, 2.4f);
-        };
-        const auto linearToSrgb = [](float value) {
-            value = std::clamp(value, 0.0f, 1.0f);
-            return value <= 0.0031308f ? value * 12.92f
-                : 1.055f * std::pow(value, 1.0f / 2.4f) - 0.055f;
-        };
-
-        // Bilinear reduction keeps image detail considerably better than
-        // point sampling. Color maps are filtered in linear light.
-        for (Uint32 y = 0; y < outHeight; ++y) {
-            const float sourceY = std::clamp(
-                (static_cast<float>(y) + 0.5f) * static_cast<float>(height) /
-                    static_cast<float>(outHeight) - 0.5f,
-                0.0f, static_cast<float>(height - 1));
-            const Uint32 y0 = static_cast<Uint32>(std::floor(sourceY));
-            const Uint32 y1 = std::min(y0 + 1U, static_cast<Uint32>(height - 1));
-            const float fy = sourceY - static_cast<float>(y0);
-            for (Uint32 x = 0; x < outWidth; ++x) {
-                const float sourceX = std::clamp(
-                    (static_cast<float>(x) + 0.5f) * static_cast<float>(width) /
-                        static_cast<float>(outWidth) - 0.5f,
-                    0.0f, static_cast<float>(width - 1));
-                const Uint32 x0 = static_cast<Uint32>(std::floor(sourceX));
-                const Uint32 x1 = std::min(x0 + 1U, static_cast<Uint32>(width - 1));
-                const float fx = sourceX - static_cast<float>(x0);
-                const std::size_t p00 =
-                    (static_cast<std::size_t>(y0) * width + x0) * 4U;
-                const std::size_t p10 =
-                    (static_cast<std::size_t>(y0) * width + x1) * 4U;
-                const std::size_t p01 =
-                    (static_cast<std::size_t>(y1) * width + x0) * 4U;
-                const std::size_t p11 =
-                    (static_cast<std::size_t>(y1) * width + x1) * 4U;
-                const std::size_t dst =
-                    (static_cast<std::size_t>(y) * outWidth + x) * 4U;
-                for (std::size_t channel = 0; channel < 4; ++channel) {
-                    const bool colorChannel = channel < 3;
-                    auto convert = [&](std::uint8_t sample) {
-                        const float value = static_cast<float>(sample) / 255.0f;
-                        return srgb && colorChannel ? srgbToLinear(value) : value;
-                    };
-                    const float c00 = convert(decoded[p00 + channel]);
-                    const float c10 = convert(decoded[p10 + channel]);
-                    const float c01 = convert(decoded[p01 + channel]);
-                    const float c11 = convert(decoded[p11 + channel]);
-                    const float top = c00 + (c10 - c00) * fx;
-                    const float bottom = c01 + (c11 - c01) * fx;
-                    float value = top + (bottom - top) * fy;
-                    if (srgb && colorChannel) value = linearToSrgb(value);
-                    resized[dst + channel] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround(value * 255.0f), 0L, 255L));
-                }
-
-                if (normalMap) {
-                    float nx = static_cast<float>(resized[dst + 0]) / 127.5f - 1.0f;
-                    float ny = static_cast<float>(resized[dst + 1]) / 127.5f - 1.0f;
-                    float nz = static_cast<float>(resized[dst + 2]) / 127.5f - 1.0f;
-                    const float length = std::sqrt(nx * nx + ny * ny + nz * nz);
-                    if (length > 1.0e-6f) {
-                        nx /= length;
-                        ny /= length;
-                        nz /= length;
-                    } else {
-                        nx = 0.0f; ny = 0.0f; nz = 1.0f;
-                    }
-                    resized[dst + 0] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((nx * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                    resized[dst + 1] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((ny * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                    resized[dst + 2] = static_cast<std::uint8_t>(
-                        std::clamp(std::lround((nz * 0.5f + 0.5f) * 255.0f), 0L, 255L));
-                }
-            }
+        if (!detail::resampleRgba8Area(
+                decoded, static_cast<Uint32>(width), static_cast<Uint32>(height),
+                outWidth, outHeight, srgb, normalMap, resized)) {
+            freeDecoded(decoded);
+            std::cerr << "[Renderer3D] Area-weighted texture downscaling failed for "
+                      << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
+            return nullptr;
         }
         pixels = resized.data();
     }
