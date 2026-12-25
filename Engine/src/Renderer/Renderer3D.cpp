@@ -798,7 +798,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     if (!SDL_GPUTextureSupportsFormat(
             device, requestedFormat, SDL_GPU_TEXTURETYPE_2D,
             SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
-        std::cerr << "[Renderer3D] GPU does not support the required material texture format.\\n";
+        std::cerr << "[Renderer3D] GPU does not support the required material texture format.\n";
         return nullptr;
     }
     int width = 0, height = 0, channels = 0;
