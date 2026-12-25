@@ -36,6 +36,12 @@ bool resampleRgba8Area(
         return false;
     }
 
+    constexpr std::uint64_t maxBytes =
+        std::numeric_limits<std::uint64_t>::max();
+    if (static_cast<std::uint64_t>(sourceWidth) > maxBytes / 4ULL / sourceHeight ||
+        static_cast<std::uint64_t>(targetWidth) > maxBytes / 4ULL / targetHeight) {
+        return false;
+    }
     const std::uint64_t sourceBytes =
         static_cast<std::uint64_t>(sourceWidth) * sourceHeight * 4ULL;
     const std::uint64_t targetBytes =
