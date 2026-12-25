@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
+#include <string>
 
 namespace pishtaz {
 
@@ -50,7 +51,7 @@ private:
         yw::renderer::TextureHandle iconTexture,
         bool pedalControl, bool handbrakeControl, bool pressed) const noexcept;
     void resetCar() noexcept;
-    [[nodiscard]] bool createPhysicsScene() noexcept;
+    [[nodiscard]] bool createPhysicsScene(std::string& error);
 
     yw::renderer::Camera3D camera_{};
     yw::ui::Canvas2D canvas_{};
