@@ -154,11 +154,14 @@ bool buildEnvironmentLighting3D(
     const float* rgba, std::uint32_t width, std::uint32_t height,
     EnvironmentLightingData3D& output) {
     output = {};
+    try {
     if (rgba == nullptr || width == 0 || height == 0) return false;
     if (static_cast<std::uint64_t>(width) >
         std::numeric_limits<std::uint64_t>::max() / 4ULL / height) return false;
     const std::uint64_t pixelCount=static_cast<std::uint64_t>(width)*height;
-    if (pixelCount > std::numeric_limits<std::size_t>::max()/4U) return false;
+    // The source is RGBA32F: validate both component count and byte size.
+    if (pixelCount > std::numeric_limits<std::size_t>::max() /
+                         (4U * sizeof(float))) return false;
     const std::size_t floatCount=static_cast<std::size_t>(pixelCount*4ULL);
     for(std::size_t i=0;i<floatCount;++i)
         if(!std::isfinite(rgba[i])) return false;
@@ -176,7 +179,8 @@ bool buildEnvironmentLighting3D(
         const std::uint32_t nextHeight=std::max(1U,mipHeight/2U);
         const std::uint64_t nextPixels=
             static_cast<std::uint64_t>(nextWidth)*nextHeight;
-        if(nextPixels>std::numeric_limits<std::size_t>::max()/4U) {
+        if(nextPixels>std::numeric_limits<std::size_t>::max() /
+                              (4U * sizeof(float))) {
             output={};
             return false;
         }
@@ -227,6 +231,10 @@ bool buildEnvironmentLighting3D(
         mipHeight=nextHeight;
     }
     return true;
+    } catch (...) {
+        output = {};
+        return false;
+    }
 }
 
 } // namespace yw::renderer::detail
