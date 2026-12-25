@@ -439,14 +439,42 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* loadJpegTexture(
     SDL_GPUDevice* device, const std::string& path, bool srgb, bool normalMap) {
+    if (device == nullptr || path.empty()) return nullptr;
+
+    // SDL_LoadFile uses the same desktop/Android virtual asset path as the
+    // material and glTF loaders. Do not bypass Android's packaged asset IO.
+    std::size_t encodedSize = 0;
+    void* encoded = SDL_LoadFile(path.c_str(), &encodedSize);
+    if (encoded == nullptr || encodedSize == 0) {
+        if (encoded != nullptr) SDL_free(encoded);
+        std::cerr << "[SandRenderer] Could not read source PBR image "
+                  << path << ": " << SDL_GetError() << '\n';
+        return nullptr;
+    }
+
     int width = 0;
     int height = 0;
     int channels = 0;
-    unsigned char* decoded = stbi_load(path.c_str(), &width, &height, &channels, 4);
+    unsigned char* decoded = nullptr;
+    void (*freeDecoded)(void*) = stbi_image_free;
+    if (encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        decoded = stbi_load_from_memory(
+            static_cast<const stbi_uc*>(encoded), static_cast<int>(encodedSize),
+            &width, &height, &channels, 4);
+    }
+    if (decoded == nullptr) {
+        decoded = WebPDecodeRGBA(
+            static_cast<const std::uint8_t*>(encoded), encodedSize, &width, &height);
+        if (decoded != nullptr) freeDecoded = WebPFree;
+    }
+    SDL_free(encoded);
+
     if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
+        if (decoded != nullptr) freeDecoded(decoded);
+        const char* reason = stbi_failure_reason();
         std::cerr << "[SandRenderer] Could not decode source PBR image "
-                  << path << ": " << stbi_failure_reason() << '\n';
+                  << path << ": "
+                  << (reason != nullptr ? reason : "unknown decoder error") << '\n';
         return nullptr;
     }
 
@@ -455,7 +483,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     SDL_GPUTexture* texture = uploadMaterialPixels(
         device, decoded, static_cast<Uint32>(width), static_cast<Uint32>(height),
         srgb, normalMap);
-    stbi_image_free(decoded);
+    freeDecoded(decoded);
     return texture;
 }
 
