@@ -337,6 +337,7 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
             std::string("Startup stage: load required Grass001 PBR textures. ") + groundTextureError;
         (void)YW_SOFT_ASSERT(false, details);
         renderer.destroyPbrTextureSet(roadTextures_);
+        renderer.destroyPbrTextureSet(groundTextures_);
         return false;
     }
 
