@@ -552,7 +552,7 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     std::uint64_t totalBytes64 = 0;
     for (const auto& level : mipLevels) {
         const std::uint64_t levelBytes = static_cast<std::uint64_t>(level.pixels.size());
-        if (totalBytes64 > std::numeric_limits<Uint32>::max() - levelBytes) return nullptr;
+        if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) return nullptr;
         totalBytes64 += levelBytes;
     }
     const Uint32 totalBytes = static_cast<Uint32>(totalBytes64);
@@ -2721,7 +2721,8 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.emissive[2] = std::max(0.0f, material.emissiveFactor.z);
     fragmentUniforms.emissive[3] = std::max(0.0f, material.emissiveStrength);
     fragmentUniforms.materialOptions[0] = material.unlit ? 1.0f : 0.0f;
-    fragmentUniforms.materialOptions[1] = std::clamp(material.normalScale, 0.0f, 4.0f);
+    fragmentUniforms.materialOptions[1] = std::isfinite(material.normalScale)
+        ? std::max(0.0f, material.normalScale) : 1.0f;
     fragmentUniforms.materialOptions[2] =
         material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f :
         (material.alphaMode == MaterialAlphaMode3D::Blend ? 2.0f : 0.0f);
@@ -2730,8 +2731,8 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.opticalProperties[1] = std::clamp(material.ior, 1.0f, 3.0f);
     fragmentUniforms.textureOptions[0] = material.roughnessTexture.empty() ? 0.0f : 1.0f;
     fragmentUniforms.textureOptions[1] = material.heightTexture.empty() ? 0.0f : 1.0f;
-    fragmentUniforms.heightParameters[0] =
-        std::clamp(material.heightScale, 0.0f, 0.25f);
+    fragmentUniforms.heightParameters[0] = std::isfinite(material.heightScale)
+        ? std::max(0.0f, material.heightScale) : 0.0f;
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
                                    const TextureTransform3D& transform) {
         scaleOffset[0] = transform.scale.x;

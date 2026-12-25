@@ -1,9 +1,9 @@
 name: WorldEngine CI
 on:
   push:
-    branches: [main, Pishtaz, YourWorld]
+    branches: [main, Pishtaz, YourWorld, 'integration/**']
   pull_request:
-    branches: [main, Pishtaz, YourWorld]
+    branches: [main, Pishtaz, YourWorld, 'integration/**']
   workflow_dispatch:
 permissions:
   contents: read

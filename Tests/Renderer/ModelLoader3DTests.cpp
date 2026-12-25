@@ -321,6 +321,49 @@ int main() {
                   << error << '\\n';
         return 1;
     }
+    // Mirrored glTF node transforms must invert authored tangent-frame handedness.
+    const std::array<float, 9> mirroredPositions{
+        0.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 0.0f, 1.0f, 0.0f
+    };
+    const std::array<float, 9> mirroredNormals{
+        0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f
+    };
+    const std::array<float, 6> mirroredUvs{0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f};
+    const std::array<float, 12> mirroredTangents{
+        1.0f, 0.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.0f, 1.0f,
+        1.0f, 0.0f, 0.0f, 1.0f
+    };
+    const std::array<std::uint16_t, 3> mirroredIndices{0, 1, 2};
+    std::vector<std::uint8_t> mirroredBuffer;
+    appendBytes(mirroredBuffer, mirroredPositions);
+    appendBytes(mirroredBuffer, mirroredNormals);
+    appendBytes(mirroredBuffer, mirroredUvs);
+    appendBytes(mirroredBuffer, mirroredTangents);
+    appendBytes(mirroredBuffer, mirroredIndices);
+    const std::string mirroredJson =
+        R"GLTF({"asset":{"version":"2.0"},"buffers":[{"byteLength":)GLTF" +
+        std::to_string(mirroredBuffer.size()) +
+        R"GLTF(,"uri":"data:application/octet-stream;base64,)GLTF" +
+        base64Encode(mirroredBuffer) +
+        R"GLTF("}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":36},{"buffer":0,"byteOffset":36,"byteLength":36},{"buffer":0,"byteOffset":72,"byteLength":24},{"buffer":0,"byteOffset":96,"byteLength":48},{"buffer":0,"byteOffset":144,"byteLength":6}],"accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":1,"componentType":5126,"count":3,"type":"VEC3"},{"bufferView":2,"componentType":5126,"count":3,"type":"VEC2"},{"bufferView":3,"componentType":5126,"count":3,"type":"VEC4"},{"bufferView":4,"componentType":5123,"count":3,"type":"SCALAR"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":2,"TANGENT":3},"indices":4}]}],"nodes":[{"mesh":0,"scale":[-1,1,1]}],"scenes":[{"nodes":[0]}],"scene":0})GLTF";
+    {
+        std::ofstream file(path, std::ios::binary);
+        if (!file || !file.write(mirroredJson.data(),
+            static_cast<std::streamsize>(mirroredJson.size()))) {
+            std::cerr << "Could not write mirrored tangent regression fixture.\\n";
+            return 1;
+        }
+    }
+    Mesh3D mirroredMesh;
+    if (!loadGLTF3D(path.string(), mirroredMesh, &error) ||
+        mirroredMesh.vertices.size() != 3 ||
+        !near(mirroredMesh.vertices[0].tangent.x, -1.0f) ||
+        !near(mirroredMesh.vertices[0].tangentSign, -1.0f)) {
+        std::cerr << "Mirrored node tangent handedness was not corrected. "
+                  << error << '\\n';
+        return 1;
+    }
+
     std::filesystem::remove(path, removeError);
 
     std::cout << "glTF 2.0 import, KHR_texture_transform and UV validation, embedded buffer, node transform, submesh and material tests passed, including WebP and meshopt asset paths.\n";

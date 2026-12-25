@@ -2,7 +2,7 @@ name: Pishtaz Desktop Build
 
 on:
   push:
-    branches: [main, Pishtaz]
+    branches: [main, Pishtaz, 'integration/**']
     paths:
       - "Pishtaz/**"
       - "Engine/**"
@@ -13,7 +13,7 @@ on:
       - ".gitmodules"
       - ".github/workflows/pishtaz-desktop.yml"
   pull_request:
-    branches: [main, Pishtaz]
+    branches: [main, Pishtaz, 'integration/**']
     paths:
       - "Pishtaz/**"
       - "Engine/**"
