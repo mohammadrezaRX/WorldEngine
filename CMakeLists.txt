@@ -192,7 +192,7 @@ set(YW_SHADOW_FRAGMENT_SHADER_SPV "${YW_SHADER_BINARY_DIR}/shadow_3d.frag.spv")
 add_custom_command(
     OUTPUT "${YW_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.vert"
@@ -201,7 +201,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/world_3d.frag"
@@ -210,7 +210,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SAND_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_SAND_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_instanced.vert"
@@ -219,7 +219,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SAND_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_SAND_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sand_pbr.frag"
@@ -228,7 +228,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SKY_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_SKY_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_fullscreen.vert"
@@ -237,7 +237,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SKY_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_SKY_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/sky_atmosphere.frag"
@@ -246,7 +246,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_DUST_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_DUST_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.vert"
@@ -255,7 +255,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_DUST_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_DUST_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/dust_billboard.frag"
@@ -265,7 +265,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_UI_SPRITE_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/ui_sprite.frag"
@@ -275,7 +275,7 @@ add_custom_command(
 add_custom_command(
     OUTPUT "${YW_SHADOW_VERTEX_SHADER_SPV}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${YW_SHADER_BINARY_DIR}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=vert
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=vert
             -o "${YW_SHADOW_VERTEX_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/shadow_3d.vert"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/shadow_3d.vert"
@@ -283,7 +283,7 @@ add_custom_command(
 )
 add_custom_command(
     OUTPUT "${YW_SHADOW_FRAGMENT_SHADER_SPV}"
-    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.2 -fshader-stage=frag
+    COMMAND "${YW_GLSLC_EXECUTABLE}" --target-env=vulkan1.1 -fshader-stage=frag
             -o "${YW_SHADOW_FRAGMENT_SHADER_SPV}"
             "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/shadow_3d.frag"
     DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/Assets/Shaders/shadow_3d.frag"
