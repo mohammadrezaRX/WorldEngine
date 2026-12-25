@@ -791,6 +791,16 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 [[nodiscard]] SDL_GPUTexture* loadMaterialTexture(
     SDL_GPUDevice* device, const TextureSource3D& source,
     bool srgb, bool normalMap, Uint32 maxDimension = 0U) {
+    if (device == nullptr) return nullptr;
+    const SDL_GPUTextureFormat requestedFormat = srgb
+        ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
+        : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+    if (!SDL_GPUTextureSupportsFormat(
+            device, requestedFormat, SDL_GPU_TEXTURETYPE_2D,
+            SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        std::cerr << "[Renderer3D] GPU does not support the required material texture format.\\n";
+        return nullptr;
+    }
     int width = 0, height = 0, channels = 0;
     unsigned char* decoded = nullptr;
     void (*freeDecoded)(void*) = stbi_image_free;
