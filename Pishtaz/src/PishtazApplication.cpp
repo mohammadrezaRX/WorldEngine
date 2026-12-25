@@ -345,6 +345,9 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     roadDisplacement.subdivisions = 128U;
     roadDisplacement.heightScale = 0.012f;
     roadDisplacement.midlevel = 0.5f;
+    // Keep geometric height frequencies independent from the 156x asphalt
+    // albedo/normal tiling; this leaves enough vertices per displacement feature.
+    roadDisplacement.textureTransform.scale = {0.05f, 0.01f};
     roadSurfaceMesh_ = renderer.createDisplacedMesh(
         makeTiledPlaneMesh(4.8f, 156.0f), roadTextures_.height,
         roadDisplacement, &roadTextureError);
@@ -362,6 +365,10 @@ bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     groundDisplacement.subdivisions = 256U;
     groundDisplacement.heightScale = 0.18f;
     groundDisplacement.midlevel = 0.5f;
+    // The grass material tiles hundreds of times across the field. Its
+    // geometric relief uses a separate low-frequency UV domain to avoid
+    // undersampling while preserving the original PBR texture density.
+    groundDisplacement.textureTransform.scale = {0.01f, 0.005f};
     groundSurfaceMesh_ = renderer.createDisplacedMesh(
         makeTiledPlaneMesh(85.7f, 278.6f), groundTextures_.height,
         groundDisplacement, &groundTextureError);
