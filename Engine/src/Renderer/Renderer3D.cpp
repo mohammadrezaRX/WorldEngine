@@ -792,8 +792,6 @@ public:
         samplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
         samplerInfo.mag_filter = SDL_GPU_FILTER_LINEAR;
         samplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
-        samplerInfo.min_lod = 0.0f;
-        samplerInfo.max_lod = 1000.0f;
         samplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
         samplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_REPEAT;
@@ -1468,8 +1466,18 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     samplerInfo.max_lod = 13.0f;
     impl_->sandSampler = SDL_CreateGPUSampler(impl_->device, &samplerInfo);
     if (impl_->sandSampler == nullptr) {
-        std::cerr << "[SandRenderer] Sampler creation failed: " << SDL_GetError() << '\n';
-        return false;
+        const std::string anisotropyError = SDL_GetError();
+        SDL_ClearError();
+        samplerInfo.enable_anisotropy = false;
+        samplerInfo.max_anisotropy = 1.0f;
+        impl_->sandSampler = SDL_CreateGPUSampler(impl_->device, &samplerInfo);
+        if (impl_->sandSampler == nullptr) {
+            std::cerr << "[SandRenderer] Sampler creation failed: "
+                      << anisotropyError << " | " << SDL_GetError() << '\\n';
+            return false;
+        }
+        std::cerr << "[SandRenderer] Anisotropy unavailable; using trilinear filtering: "
+                  << anisotropyError << '\\n';
     }
 
     const auto dustVertexCode = readBinaryFile(shaderRoot + "/dust_billboard.vert.spv");
@@ -1571,7 +1579,7 @@ bool Renderer3D::createSandResources(const std::string& textureDirectory) {
 
     const std::string dustTexturePath = std::string(YW_ASSET_DIR) +
         "/Particles/whitePuffAtlas.png";
-    impl_->dustTexture = loadJpegTexture(impl_->device, dustTexturePath, 512U);
+    impl_->dustTexture = loadJpegTexture(impl_->device, dustTexturePath, true, false);
     if (impl_->dustTexture == nullptr) return false;
     SDL_GPUSamplerCreateInfo dustSamplerInfo{};
     dustSamplerInfo.min_filter = SDL_GPU_FILTER_LINEAR;
