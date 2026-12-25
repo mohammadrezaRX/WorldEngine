@@ -86,6 +86,8 @@ jobs:
             'build/pishtaz/bin/Shaders/ui_sprite.frag.spv',
             'build/pishtaz/bin/Assets/Imported/Models/Vehicles/GenericCC0/red-sedan.glb',
             'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Color.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Asphalt033/Asphalt033_1K-JPG_Displacement.jpg',
+            'build/pishtaz/bin/Assets/Imported/Textures/Grass001/Grass001_1K-JPG_Displacement.jpg',
             'build/pishtaz/bin/Assets/Imported/UI/Kenney/Font/Kenney Future Narrow.ttf'
           )
           foreach ($item in $required) {
