@@ -66,7 +66,8 @@ struct alignas(16) FragmentUniforms final {
     float emissive[4]{};
     float materialOptions[4]{};
     float opticalProperties[4]{}; // transmission, IOR
-    float textureOptions[4]{}; // x: separate roughness texture active
+    float textureOptions[4]{}; // x: roughness map, y: height map
+    float heightParameters[4]{}; // x: parallax depth scale
     float baseColorUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
     float baseColorUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
     float normalUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
@@ -79,6 +80,8 @@ struct alignas(16) FragmentUniforms final {
     float emissiveUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
     float roughnessUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
     float roughnessUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
+    float heightUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float heightUvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
     float lightCounts[4]{};
     GpuLocalLight localLights[MaxLocalLights3D]{};
 };
@@ -976,7 +979,7 @@ public:
 
     void bindMaterial(const Material3D& material) {
         if (materialSampler == nullptr || renderPass == nullptr) return;
-        SDL_GPUTextureSamplerBinding bindings[6]{};
+        SDL_GPUTextureSamplerBinding bindings[7]{};
         bindings[0] = {resolveMaterialTexture(
             material.baseColorTexture, true, materialFallbackWhite), materialSampler};
         bindings[1] = {resolveMaterialTexture(
@@ -989,7 +992,9 @@ public:
             material.emissiveTexture, true, materialFallbackBlack), materialSampler};
         bindings[5] = {resolveMaterialTexture(
             material.roughnessTexture, false, materialFallbackWhite), materialSampler};
-        SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 6);
+        bindings[6] = {resolveMaterialTexture(
+            material.heightTexture, false, materialFallbackWhite), materialSampler};
+        SDL_BindGPUFragmentSamplers(renderPass, 0, bindings, 7);
     }
 
     bool frameActive = false;
@@ -1063,7 +1068,7 @@ bool Renderer3D::create(void* nativeWindow) {
         return false;
     }
     SDL_GPUShader* fragmentShader = createShader(
-        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment", 6);
+        impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment", 7);
     if (fragmentShader == nullptr) {
         SDL_ReleaseGPUShader(impl_->device, vertexShader);
         destroy();
@@ -1343,6 +1348,8 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
             material.emissiveTexture, true, impl_->materialFallbackBlack);
         (void)impl_->resolveMaterialTexture(
             material.roughnessTexture, false, impl_->materialFallbackWhite);
+        (void)impl_->resolveMaterialTexture(
+            material.heightTexture, false, impl_->materialFallbackWhite);
     }
 
     const std::size_t byteSize = expanded.size() * sizeof(MeshVertex3D);
@@ -2156,6 +2163,7 @@ bool Renderer3D::setModelPartMaterial(
     (void)impl_->resolveMaterialTexture(material.occlusionTexture, false, impl_->materialFallbackWhite);
     (void)impl_->resolveMaterialTexture(material.emissiveTexture, true, impl_->materialFallbackBlack);
     (void)impl_->resolveMaterialTexture(material.roughnessTexture, false, impl_->materialFallbackWhite);
+    (void)impl_->resolveMaterialTexture(material.heightTexture, false, impl_->materialFallbackWhite);
     return true;
 }
 
@@ -2319,7 +2327,8 @@ bool Renderer3D::loadPbrTextureSet(
         !assign(paths.roughness, output.roughness) ||
         !assign(paths.ambientOcclusion, output.ambientOcclusion) ||
         !assign(paths.metallicRoughness, output.metallicRoughness) ||
-        !assign(paths.emissive, output.emissive)) {
+        !assign(paths.emissive, output.emissive) ||
+        !assign(paths.height, output.height)) {
         output = {};
         if (error != nullptr) *error = "Invalid PBR texture path.";
         return false;
@@ -2354,7 +2363,9 @@ bool Renderer3D::loadPbrTextureSet(
         !prepareTexture(output.metallicRoughness, false, impl_->materialFallbackWhite,
                         false, "metallic-roughness") ||
         !prepareTexture(output.emissive, true, impl_->materialFallbackBlack,
-                        false, "emissive")) {
+                        false, "emissive") ||
+        !prepareTexture(output.height, false, impl_->materialFallbackWhite,
+                        false, "height")) {
         output = {};
         return false;
     }
@@ -2375,6 +2386,7 @@ void Renderer3D::drawPbrTexturedMesh(
     if (!textures.ambientOcclusion.empty()) textured.occlusionTexture = textures.ambientOcclusion;
     if (!textures.metallicRoughness.empty()) textured.metallicRoughnessTexture = textures.metallicRoughness;
     if (!textures.emissive.empty()) textured.emissiveTexture = textures.emissive;
+    if (!textures.height.empty()) textured.heightTexture = textures.height;
     drawMesh(mesh, transform, textured);
 }
 
@@ -2701,6 +2713,9 @@ void Renderer3D::drawMeshRange(
     fragmentUniforms.opticalProperties[0] = std::clamp(material.transmission, 0.0f, 1.0f);
     fragmentUniforms.opticalProperties[1] = std::clamp(material.ior, 1.0f, 3.0f);
     fragmentUniforms.textureOptions[0] = material.roughnessTexture.empty() ? 0.0f : 1.0f;
+    fragmentUniforms.textureOptions[1] = material.heightTexture.empty() ? 0.0f : 1.0f;
+    fragmentUniforms.heightParameters[0] =
+        std::clamp(material.heightScale, 0.0f, 0.25f);
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
                                    const TextureTransform3D& transform) {
         scaleOffset[0] = transform.scale.x;
@@ -2722,6 +2737,8 @@ void Renderer3D::drawMeshRange(
         fragmentUniforms.emissiveUvRotation, material.emissiveTextureTransform);
     setUvTransform(fragmentUniforms.roughnessUvScaleOffset,
         fragmentUniforms.roughnessUvRotation, material.roughnessTextureTransform);
+    setUvTransform(fragmentUniforms.heightUvScaleOffset,
+        fragmentUniforms.heightUvRotation, material.heightTextureTransform);
     fragmentUniforms.lightCounts[0] = static_cast<float>(impl_->localLightCount);
     for (Uint32 i = 0; i < impl_->localLightCount; ++i) {
         const LocalLight3D& light = impl_->localLights[i];

@@ -61,6 +61,11 @@ struct Material3D final {
     TextureTransform3D occlusionTextureTransform{};
     TextureTransform3D emissiveTextureTransform{};
     TextureTransform3D roughnessTextureTransform{};
+
+    // Optional linear height texture for parallax occlusion mapping.
+    TextureSource3D heightTexture;
+    TextureTransform3D heightTextureTransform{};
+    float heightScale = 0.035f;
 };
 
 } // namespace yw::renderer

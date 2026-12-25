@@ -28,6 +28,7 @@ struct PbrTextureSetPaths3D final {
     std::string clearcoat;
     std::string clearcoatRoughness;
     std::string clearcoatNormal;
+    std::string height;
 };
 
 // CPU-side source references; the renderer's material cache performs GPU upload.
@@ -35,6 +36,7 @@ struct PbrTextureSet3D final {
     TextureSource3D baseColor, normal, roughness, ambientOcclusion;
     TextureSource3D metallicRoughness, emissive;
     TextureSource3D clearcoat, clearcoatRoughness, clearcoatNormal;
+    TextureSource3D height;
 };
 struct ModelLoadOptions3D final {
     // Zero keeps source textures at their authored resolution.

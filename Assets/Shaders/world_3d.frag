@@ -12,6 +12,7 @@ layout(set = 2, binding = 2) uniform sampler2D metallicRoughnessMap;
 layout(set = 2, binding = 3) uniform sampler2D occlusionMap;
 layout(set = 2, binding = 4) uniform sampler2D emissiveMap;
 layout(set = 2, binding = 5) uniform sampler2D roughnessMap;
+layout(set = 2, binding = 6) uniform sampler2D heightMap;
 
 struct LocalLight {
     vec4 positionRange;
@@ -28,7 +29,8 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 emissive;            // RGB factor, emissive strength
     vec4 materialOptions;     // unlit, normal scale, alpha mode, double-sided
     vec4 opticalProperties;  // transmission, IOR
-    vec4 textureOptions;      // x: separate roughness texture active
+    vec4 textureOptions;      // x: roughness map active, y: height map active
+    vec4 heightParameters;    // x: parallax depth scale
     vec4 baseColorUvScaleOffset;
     vec4 baseColorUvRotation; // x: sin(rotation), y: cos(rotation)
     vec4 normalUvScaleOffset;
@@ -41,6 +43,8 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 emissiveUvRotation;
     vec4 roughnessUvScaleOffset;
     vec4 roughnessUvRotation;
+    vec4 heightUvScaleOffset;
+    vec4 heightUvRotation;
     vec4 lightCounts;         // x: active local light count
     LocalLight localLights[8];
 } material;
@@ -108,19 +112,81 @@ vec2 applyTextureTransform(vec2 sourceUv, vec4 scaleOffset, vec4 rotation) {
     ) + scaleOffset.zw;
 }
 
+vec2 parallaxOcclusionUv(vec2 texCoord, vec3 tangentViewDirection, float heightScale) {
+    float viewZ = max(abs(tangentViewDirection.z), 0.05);
+    int layerCount = int(mix(16.0, 64.0,
+        1.0 - clamp(abs(tangentViewDirection.z), 0.0, 1.0)));
+    float layerDepth = 1.0 / float(layerCount);
+    vec2 deltaUv = tangentViewDirection.xy / viewZ * heightScale / float(layerCount);
+
+    vec2 currentUv = texCoord;
+    float currentLayerDepth = 0.0;
+    float sampledDepth = 1.0 - texture(heightMap, currentUv).r;
+    for (int stepIndex = 0; stepIndex < 64; ++stepIndex) {
+        if (stepIndex >= layerCount || currentLayerDepth >= sampledDepth) break;
+        currentUv -= deltaUv;
+        currentLayerDepth += layerDepth;
+        sampledDepth = 1.0 - texture(heightMap, currentUv).r;
+    }
+
+    vec2 previousUv = currentUv + deltaUv;
+    float afterDepth = sampledDepth - currentLayerDepth;
+    float beforeDepth =
+        (1.0 - texture(heightMap, previousUv).r) -
+        (currentLayerDepth - layerDepth);
+    float denominator = afterDepth - beforeDepth;
+    float interpolation = abs(denominator) > 1.0e-5
+        ? clamp(afterDepth / denominator, 0.0, 1.0) : 0.0;
+    return mix(currentUv, previousUv, interpolation);
+}
+
 void main() {
+    vec3 N = normalize(worldNormal);
+    if (material.materialOptions.w > 0.5 && !gl_FrontFacing) N = -N;
+
+    vec3 T = worldTangent - N * dot(N, worldTangent);
+    if (dot(T, T) < 1.0e-8) {
+        vec3 helperAxis = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0)
+                                           : vec3(1.0, 0.0, 0.0);
+        T = cross(helperAxis, N);
+    }
+    T = normalize(T);
+    vec3 B = normalize(cross(N, T)) * sign(tangentSign);
+    mat3 tangentBasis = mat3(T, B, N);
+    vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
+
+    vec2 sourceUv = uv;
+    if (material.textureOptions.y > 0.5 && material.heightParameters.x > 0.0) {
+        vec2 heightUv = applyTextureTransform(
+            uv, material.heightUvScaleOffset, material.heightUvRotation);
+        vec3 tangentViewDirection = transpose(tangentBasis) * V;
+        vec2 displacedHeightUv = parallaxOcclusionUv(
+            heightUv, tangentViewDirection, material.heightParameters.x);
+        vec2 transformedOffset = displacedHeightUv - heightUv;
+        float sine = material.heightUvRotation.x;
+        float cosine = material.heightUvRotation.y;
+        vec2 unrotatedOffset = vec2(
+            cosine * transformedOffset.x + sine * transformedOffset.y,
+            -sine * transformedOffset.x + cosine * transformedOffset.y);
+        vec2 uvScale = material.heightUvScaleOffset.xy;
+        uvScale = vec2(
+            abs(uvScale.x) > 1.0e-6 ? uvScale.x : 1.0,
+            abs(uvScale.y) > 1.0e-6 ? uvScale.y : 1.0);
+        sourceUv += unrotatedOffset / uvScale;
+    }
+
     vec2 baseColorUv = applyTextureTransform(
-        uv, material.baseColorUvScaleOffset, material.baseColorUvRotation);
+        sourceUv, material.baseColorUvScaleOffset, material.baseColorUvRotation);
     vec2 normalUv = applyTextureTransform(
-        uv, material.normalUvScaleOffset, material.normalUvRotation);
+        sourceUv, material.normalUvScaleOffset, material.normalUvRotation);
     vec2 metallicRoughnessUv = applyTextureTransform(
-        uv, material.metallicRoughnessUvScaleOffset, material.metallicRoughnessUvRotation);
+        sourceUv, material.metallicRoughnessUvScaleOffset, material.metallicRoughnessUvRotation);
     vec2 occlusionUv = applyTextureTransform(
-        uv, material.occlusionUvScaleOffset, material.occlusionUvRotation);
+        sourceUv, material.occlusionUvScaleOffset, material.occlusionUvRotation);
     vec2 emissiveUv = applyTextureTransform(
-        uv, material.emissiveUvScaleOffset, material.emissiveUvRotation);
+        sourceUv, material.emissiveUvScaleOffset, material.emissiveUvRotation);
     vec2 roughnessUv = applyTextureTransform(
-        uv, material.roughnessUvScaleOffset, material.roughnessUvRotation);
+        sourceUv, material.roughnessUvScaleOffset, material.roughnessUvRotation);
     vec4 baseSample = texture(baseColorMap, baseColorUv) * material.baseColor;
     if (material.materialOptions.z > 0.5 &&
         material.materialOptions.z < 1.5 &&
@@ -135,23 +201,12 @@ void main() {
     float ao = mix(1.0, texture(occlusionMap, occlusionUv).r,
                    clamp(material.materialParameters.z, 0.0, 1.0));
 
-    vec3 N = normalize(worldNormal);
-    if (material.materialOptions.w > 0.5 && !gl_FrontFacing) N = -N;
-    vec3 T = worldTangent - N * dot(N, worldTangent);
-    if (dot(T, T) < 1.0e-8) {
-        vec3 helperAxis = abs(N.y) < 0.999 ? vec3(0.0, 1.0, 0.0)
-                                           : vec3(1.0, 0.0, 0.0);
-        T = cross(helperAxis, N);
-    }
-    T = normalize(T);
-    vec3 B = normalize(cross(N, T)) * sign(tangentSign);
     vec3 tangentNormal = texture(normalMap, normalUv).xyz * 2.0 - 1.0;
     tangentNormal.xy *= material.materialOptions.y;
-    N = normalize(mat3(T, B, N) * tangentNormal);
+    N = normalize(tangentBasis * tangentNormal);
 
     vec3 emission = texture(emissiveMap, emissiveUv).rgb *
                     material.emissive.rgb * material.emissive.a;
-    vec3 V = normalize(material.cameraPosition.xyz - worldPosition);
     vec3 color;
     if (material.materialOptions.x > 0.5) {
         color = albedo + emission;
