@@ -9,7 +9,7 @@ namespace {
 int failures = 0;
 void expect(bool condition, const char* message) {
     if (!condition) {
-        std::cerr << "[TextureMipmaps3D] FAIL: " << message << '\\n';
+        std::cerr << "[TextureMipmaps3D] FAIL: " << message << '\n';
         ++failures;
     }
 }
@@ -90,9 +90,9 @@ int main() {
                "1x1 texture remains a valid single-level texture");
     }
     if (failures != 0) {
-        std::cerr << failures << " texture mipmap regression test(s) failed.\\n";
+        std::cerr << failures << " texture mipmap regression test(s) failed.\n";
         return 1;
     }
-    std::cout << "Texture mipmap regression tests passed.\\n";
+    std::cout << "Texture mipmap regression tests passed.\n";
     return 0;
 }
