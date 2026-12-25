@@ -395,8 +395,8 @@ int main() {
     Mesh3D generatedTangentMesh;
     if (!loadGLTF3D(path.string(), generatedTangentMesh, &error) ||
         generatedTangentMesh.indices.size() != 3 ||
-        generatedTangentMesh.vertices.size() < 6) {
-        std::cerr << "MikkTSpace failed to expand/generated tangent corners. "
+        generatedTangentMesh.vertices.size() != 3) {
+        std::cerr << "MikkTSpace failed to generate per-corner tangent vertices. "
                   << error << '\n';
         return 1;
     }

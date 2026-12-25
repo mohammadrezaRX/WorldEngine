@@ -657,11 +657,21 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
             }
         }
 
-        const std::uint64_t firstExpandedVertex = output.vertices.size();
+        // The current primitive's original vertices were appended immediately
+        // before this stage and are not shared with earlier primitives. Replace
+        // that range instead of keeping unused duplicates in the final mesh.
+        // Tangent discontinuities remain split because each corner has its own
+        // vertex, while simple one-triangle primitives still contain 3 vertices.
+        if (firstVertex > output.vertices.size() ||
+            output.vertices.size() - firstVertex != positions->count) {
+            return false;
+        }
+        const std::uint64_t firstExpandedVertex = firstVertex;
         if (firstExpandedVertex + generatedCorners.size() >
             std::numeric_limits<std::uint32_t>::max()) {
             return false;
         }
+        output.vertices.resize(firstVertex);
         output.vertices.insert(
             output.vertices.end(), generatedCorners.begin(), generatedCorners.end());
         for (std::size_t corner = 0; corner < generatedCorners.size(); ++corner) {
