@@ -83,7 +83,13 @@ jobs:
         run: |
           apk="${{ steps.locate-apk.outputs.path }}"
           entries="$(unzip -Z1 "$apk")"
-          for shader in shadow_3d.vert.spv shadow_3d.frag.spv world_3d.vert.spv world_3d.frag.spv; do
+          for shader in \
+            world_3d.vert.spv world_3d.frag.spv \
+            shadow_3d.vert.spv shadow_3d.frag.spv \
+            sky_fullscreen.vert.spv sky_atmosphere.frag.spv \
+            sand_instanced.vert.spv sand_pbr.frag.spv \
+            dust_billboard.vert.spv dust_billboard.frag.spv \
+            ui_sprite.frag.spv; do
             if ! grep -Fxq "assets/Shaders/$shader" <<< "$entries"; then
               echo "Required renderer shader is missing from APK: assets/Shaders/$shader"
               exit 1
