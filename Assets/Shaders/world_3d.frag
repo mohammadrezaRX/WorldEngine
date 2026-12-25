@@ -181,9 +181,12 @@ vec3 boxProjectedReflectionDirection(
     vec3 worldPosition, vec3 reflectionDirection,
     vec3 probeCenter, vec3 probeExtents) {
     vec3 safeDirection = vec3(
-        abs(reflectionDirection.x) > 1.0e-5 ? reflectionDirection.x : 1.0e-5,
-        abs(reflectionDirection.y) > 1.0e-5 ? reflectionDirection.y : 1.0e-5,
-        abs(reflectionDirection.z) > 1.0e-5 ? reflectionDirection.z : 1.0e-5);
+        abs(reflectionDirection.x) > 1.0e-5 ? reflectionDirection.x :
+            (reflectionDirection.x >= 0.0 ? 1.0e-5 : -1.0e-5),
+        abs(reflectionDirection.y) > 1.0e-5 ? reflectionDirection.y :
+            (reflectionDirection.y >= 0.0 ? 1.0e-5 : -1.0e-5),
+        abs(reflectionDirection.z) > 1.0e-5 ? reflectionDirection.z :
+            (reflectionDirection.z >= 0.0 ? 1.0e-5 : -1.0e-5));
     vec3 boxMinimum = probeCenter - probeExtents;
     vec3 boxMaximum = probeCenter + probeExtents;
     vec3 first = (boxMinimum - worldPosition) / safeDirection;
@@ -328,21 +331,29 @@ void main() {
         }
 
         vec3 ambient;
-        if (material.environmentParameters.z > 0.5) {
-            vec3 irradiance = evaluateDiffuseIrradianceSH(
-                material.diffuseIrradianceSH, N);
+        int probeCount = clamp(int(material.environmentParameters.w + 0.5), 0, 4);
+        if (material.environmentParameters.z > 0.5 || probeCount > 0) {
             vec3 reflectionDirection = reflect(-V, N);
-            vec2 environmentUv = directionToEquirectangularUv(reflectionDirection);
-            vec3 prefiltered = textureLod(
-                environmentMap, environmentUv,
-                roughness * material.environmentParameters.y).rgb;
-            vec3 globalEnvironment = evaluateEnvironmentContribution(
-                irradiance, prefiltered, N, V, albedo, roughness, metallic, ao,
-                material.environmentParameters.x);
+            vec3 globalEnvironment;
+            if (material.environmentParameters.z > 0.5) {
+                vec3 irradiance = evaluateDiffuseIrradianceSH(
+                    material.diffuseIrradianceSH, N);
+                vec2 environmentUv = directionToEquirectangularUv(reflectionDirection);
+                vec3 prefiltered = textureLod(
+                    environmentMap, environmentUv,
+                    roughness * material.environmentParameters.y).rgb;
+                globalEnvironment = evaluateEnvironmentContribution(
+                    irradiance, prefiltered, N, V, albedo, roughness, metallic, ao,
+                    material.environmentParameters.x);
+            } else {
+                float hemisphere = clamp(N.y * 0.5 + 0.5, 0.0, 1.0);
+                vec3 ambientSky = mix(vec3(0.075, 0.085, 0.11),
+                                      vec3(0.24, 0.27, 0.32), hemisphere);
+                globalEnvironment = albedo * ambientSky * ao;
+            }
 
             float selectedProbeWeight = 0.0;
             vec3 selectedProbeEnvironment = globalEnvironment;
-            int probeCount = clamp(int(material.environmentParameters.w + 0.5), 0, 4);
             for (int probeIndex = 0; probeIndex < probeCount; ++probeIndex) {
                 ReflectionProbeData probe = material.reflectionProbes[probeIndex];
                 vec3 localPosition = abs(worldPosition - probe.positionIntensity.xyz);

@@ -2618,7 +2618,15 @@ bool Renderer3D::removeReflectionProbe(ReflectionProbeHandle3D handle) noexcept 
     if (impl_->device != nullptr && found->environment.texture != nullptr) {
         SDL_ReleaseGPUTexture(impl_->device, found->environment.texture);
     }
-    *found = {};
+    const auto lastActive = std::find_if(
+        impl_->reflectionProbes.rbegin(), impl_->reflectionProbes.rend(),
+        [](const GpuReflectionProbe3D& probe) { return probe.handle != 0; });
+    if (lastActive != impl_->reflectionProbes.rend() &&
+        &*lastActive != &*found) {
+        *found = std::move(*lastActive);
+    } else {
+        *found = {};
+    }
     return true;
 }
 
@@ -2928,7 +2936,6 @@ void Renderer3D::drawMeshRange(
     for (std::size_t i = 0; i < MaxReflectionProbes3D; ++i) {
         const GpuReflectionProbe3D& probe = impl_->reflectionProbes[i];
         if (probe.handle == 0 || probe.environment.texture == nullptr) continue;
-        ++activeProbeCount;
         GpuReflectionProbeUniform& gpuProbe = fragmentUniforms.reflectionProbes[i];
         gpuProbe.positionIntensity[0] = probe.center.x;
         gpuProbe.positionIntensity[1] = probe.center.y;
@@ -2940,6 +2947,7 @@ void Renderer3D::drawMeshRange(
         gpuProbe.extentsBlend[3] = probe.blendDistance;
         gpuProbe.parameters[0] = static_cast<float>(probe.environment.maxMipLevel);
         copySH(gpuProbe.diffuseIrradianceSH, probe.environment.diffuseIrradianceSH);
+        ++activeProbeCount;
     }
     fragmentUniforms.environmentParameters[3] = static_cast<float>(activeProbeCount);
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
