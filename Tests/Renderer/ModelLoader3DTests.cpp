@@ -371,14 +371,17 @@ int main() {
     const std::size_t tangentAttributePosition =
         generatedTangentJson.find(tangentAttribute);
     const std::string mirroredScale = R"GLTF("scale":[-1,1,1])GLTF";
-    const std::size_t mirroredScalePosition =
-        generatedTangentJson.find(mirroredScale);
-    if (tangentAttributePosition == std::string::npos ||
-        mirroredScalePosition == std::string::npos) {
-        std::cerr << "Could not prepare generated-tangent regression fixture.\n";
+    if (tangentAttributePosition == std::string::npos) {
+        std::cerr << "Could not locate TANGENT in generated-tangent fixture.\n";
         return 1;
     }
     generatedTangentJson.erase(tangentAttributePosition, tangentAttribute.size());
+    const std::size_t mirroredScalePosition =
+        generatedTangentJson.find(mirroredScale);
+    if (mirroredScalePosition == std::string::npos) {
+        std::cerr << "Could not locate mirrored node scale in fixture.\n";
+        return 1;
+    }
     generatedTangentJson.replace(mirroredScalePosition, mirroredScale.size(),
                                   R"GLTF("scale":[1,1,1])GLTF");
     {
