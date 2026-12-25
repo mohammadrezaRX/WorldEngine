@@ -461,7 +461,9 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* uploadMaterialPixels(
     SDL_GPUDevice* device, const std::uint8_t* pixels,
-    Uint32 width, Uint32 height, bool srgb, bool normalMap = false) {
+    Uint32 width, Uint32 height, bool srgb, bool normalMap = false,
+    bool* retryableAllocationFailure = nullptr) {
+    if (retryableAllocationFailure != nullptr) *retryableAllocationFailure = false;
     if (device == nullptr || pixels == nullptr || width == 0 || height == 0) return nullptr;
 
     std::vector<detail::Rgba8MipLevel3D> mipLevels;
@@ -474,7 +476,11 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     std::uint64_t totalBytes64 = 0;
     for (const auto& level : mipLevels) {
         const std::uint64_t levelBytes = static_cast<std::uint64_t>(level.pixels.size());
-        if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) return nullptr;
+        if (levelBytes > std::numeric_limits<Uint32>::max() - totalBytes64) {
+            if (retryableAllocationFailure != nullptr)
+                *retryableAllocationFailure = true;
+            return nullptr;
+        }
         totalBytes64 += levelBytes;
     }
     const Uint32 totalBytes = static_cast<Uint32>(totalBytes64);
@@ -497,19 +503,27 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     }
 
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
-    if (texture == nullptr) return nullptr;
+    if (texture == nullptr) {
+        if (retryableAllocationFailure != nullptr)
+            *retryableAllocationFailure = true;
+        return nullptr;
+    }
 
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     transferInfo.size = totalBytes;
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
     if (transfer == nullptr) {
+        if (retryableAllocationFailure != nullptr)
+            *retryableAllocationFailure = true;
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
     }
 
     void* mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
     if (mapped == nullptr) {
+        if (retryableAllocationFailure != nullptr)
+            *retryableAllocationFailure = true;
         SDL_ReleaseGPUTransferBuffer(device, transfer);
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
@@ -885,9 +899,12 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     // requested image exceeds a real GPU allocation/transfer limit, retry with
     // exact area filtering instead of failing the material or forcing a global cap.
     for (;;) {
+        bool retryableAllocationFailure = false;
         texture = uploadMaterialPixels(
-            device, attemptPixels, attemptWidth, attemptHeight, srgb, normalMap);
-        if (texture != nullptr || (attemptWidth == 1U && attemptHeight == 1U)) {
+            device, attemptPixels, attemptWidth, attemptHeight, srgb, normalMap,
+            &retryableAllocationFailure);
+        if (texture != nullptr || !retryableAllocationFailure ||
+            (attemptWidth == 1U && attemptHeight == 1U)) {
             break;
         }
 
