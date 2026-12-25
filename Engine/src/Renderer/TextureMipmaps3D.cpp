@@ -25,6 +25,130 @@ namespace {
 
 namespace yw::renderer::detail {
 
+bool resampleRgba8Area(
+    const std::uint8_t* source, std::uint32_t sourceWidth, std::uint32_t sourceHeight,
+    std::uint32_t targetWidth, std::uint32_t targetHeight,
+    bool sourceIsSrgb, bool normalMap, std::vector<std::uint8_t>& output) {
+    output.clear();
+    if (source == nullptr || sourceWidth == 0 || sourceHeight == 0 ||
+        targetWidth == 0 || targetHeight == 0 ||
+        targetWidth > sourceWidth || targetHeight > sourceHeight) {
+        return false;
+    }
+
+    const std::uint64_t sourceBytes =
+        static_cast<std::uint64_t>(sourceWidth) * sourceHeight * 4ULL;
+    const std::uint64_t targetBytes =
+        static_cast<std::uint64_t>(targetWidth) * targetHeight * 4ULL;
+    if (sourceBytes > std::numeric_limits<std::size_t>::max() ||
+        targetBytes > std::numeric_limits<std::size_t>::max()) {
+        return false;
+    }
+
+    try {
+        output.resize(static_cast<std::size_t>(targetBytes));
+        for (std::uint32_t y = 0; y < targetHeight; ++y) {
+            const double top = static_cast<double>(y) * sourceHeight / targetHeight;
+            const double bottom = static_cast<double>(y + 1U) * sourceHeight / targetHeight;
+            const std::uint32_t firstY = static_cast<std::uint32_t>(std::floor(top));
+            const std::uint32_t endY = std::min(
+                static_cast<std::uint32_t>(std::ceil(bottom)), sourceHeight);
+
+            for (std::uint32_t x = 0; x < targetWidth; ++x) {
+                const double left = static_cast<double>(x) * sourceWidth / targetWidth;
+                const double right = static_cast<double>(x + 1U) * sourceWidth / targetWidth;
+                const std::uint32_t firstX = static_cast<std::uint32_t>(std::floor(left));
+                const std::uint32_t endX = std::min(
+                    static_cast<std::uint32_t>(std::ceil(right)), sourceWidth);
+
+                double sumR = 0.0, sumG = 0.0, sumB = 0.0;
+                double sumAlpha = 0.0, sumNormalX = 0.0;
+                double sumNormalY = 0.0, sumNormalZ = 0.0, totalWeight = 0.0;
+                for (std::uint32_t sourceY = firstY; sourceY < endY; ++sourceY) {
+                    const double weightY = std::max(
+                        0.0, std::min(bottom, static_cast<double>(sourceY + 1U)) -
+                                 std::max(top, static_cast<double>(sourceY)));
+                    if (weightY <= 0.0) continue;
+                    for (std::uint32_t sourceX = firstX; sourceX < endX; ++sourceX) {
+                        const double weightX = std::max(
+                            0.0, std::min(right, static_cast<double>(sourceX + 1U)) -
+                                     std::max(left, static_cast<double>(sourceX)));
+                        const double weight = weightX * weightY;
+                        if (weight <= 0.0) continue;
+                        const std::size_t index =
+                            (static_cast<std::size_t>(sourceY) * sourceWidth + sourceX) * 4U;
+                        const double red = static_cast<double>(source[index]) / 255.0;
+                        const double green = static_cast<double>(source[index + 1U]) / 255.0;
+                        const double blue = static_cast<double>(source[index + 2U]) / 255.0;
+                        const double alpha = static_cast<double>(source[index + 3U]) / 255.0;
+                        if (normalMap) {
+                            sumNormalX += (red * 2.0 - 1.0) * weight;
+                            sumNormalY += (green * 2.0 - 1.0) * weight;
+                            sumNormalZ += (blue * 2.0 - 1.0) * weight;
+                        } else if (sourceIsSrgb) {
+                            sumR += srgbToLinear(red) * alpha * weight;
+                            sumG += srgbToLinear(green) * alpha * weight;
+                            sumB += srgbToLinear(blue) * alpha * weight;
+                        } else {
+                            sumR += red * weight;
+                            sumG += green * weight;
+                            sumB += blue * weight;
+                        }
+                        sumAlpha += alpha * weight;
+                        totalWeight += weight;
+                    }
+                }
+                if (totalWeight <= 0.0) {
+                    output.clear();
+                    return false;
+                }
+
+                const double alpha = sumAlpha / totalWeight;
+                double red = 0.0, green = 0.0, blue = 0.0;
+                if (normalMap) {
+                    double nx = sumNormalX / totalWeight;
+                    double ny = sumNormalY / totalWeight;
+                    double nz = sumNormalZ / totalWeight;
+                    const double length = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    if (length > 1.0e-8) {
+                        nx /= length;
+                        ny /= length;
+                        nz /= length;
+                    } else {
+                        nx = 0.0;
+                        ny = 0.0;
+                        nz = 1.0;
+                    }
+                    red = nx * 0.5 + 0.5;
+                    green = ny * 0.5 + 0.5;
+                    blue = nz * 0.5 + 0.5;
+                } else if (sourceIsSrgb) {
+                    if (sumAlpha > 1.0e-8) {
+                        red = linearToSrgb(sumR / sumAlpha);
+                        green = linearToSrgb(sumG / sumAlpha);
+                        blue = linearToSrgb(sumB / sumAlpha);
+                    }
+                } else {
+                    red = sumR / totalWeight;
+                    green = sumG / totalWeight;
+                    blue = sumB / totalWeight;
+                }
+
+                const std::size_t destination =
+                    (static_cast<std::size_t>(y) * targetWidth + x) * 4U;
+                output[destination] = toByte(red);
+                output[destination + 1U] = toByte(green);
+                output[destination + 2U] = toByte(blue);
+                output[destination + 3U] = toByte(alpha);
+            }
+        }
+    } catch (...) {
+        output.clear();
+        return false;
+    }
+    return true;
+}
+
 bool buildRgba8MipChain(
     const std::uint8_t* source, std::uint32_t width, std::uint32_t height,
     bool sourceIsSrgb, bool normalMap, std::vector<Rgba8MipLevel3D>& output) {
