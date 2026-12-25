@@ -166,6 +166,16 @@ public:
     [[nodiscard]] bool removeReflectionProbe(ReflectionProbeHandle3D handle) noexcept;
     // Up to MaxLocalLights3D point/spot lights are evaluated by the PBR shader.
     void setLights(const std::vector<LocalLight3D>& lights) noexcept;
+
+    // Render an explicit directional shadow-caster pass, then resume the active
+    // scene pass. lightDirection points from shaded surfaces toward the light.
+    [[nodiscard]] bool beginDirectionalShadowPass(
+        const Vec3& lightDirection, float shadowDistance = 180.0f,
+        std::uint32_t resolution = 2048);
+    void drawShadowMesh(MeshHandle mesh, const Transform3D& transform) noexcept;
+    void drawShadowModel(ModelHandle model, const Transform3D& transform) noexcept;
+    [[nodiscard]] bool endDirectionalShadowPass() noexcept;
+
     void drawSky(float elapsedSeconds, const Vec3& sunDirection) noexcept;
     void beginFrame(Color clearColor = {17, 22, 31, 255}) noexcept;
     // Legacy single-material draw and material-per-submesh draw.

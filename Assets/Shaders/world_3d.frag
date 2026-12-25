@@ -5,6 +5,7 @@ layout(location = 1) in vec3 worldNormal;
 layout(location = 2) in vec2 uv;
 layout(location = 3) in vec3 worldTangent;
 layout(location = 4) in float tangentSign;
+layout(location = 5) in vec4 shadowPosition;
 
 layout(set = 2, binding = 0) uniform sampler2D baseColorMap;
 layout(set = 2, binding = 1) uniform sampler2D normalMap;
@@ -18,6 +19,7 @@ layout(set = 2, binding = 8) uniform sampler2D reflectionProbeMap0;
 layout(set = 2, binding = 9) uniform sampler2D reflectionProbeMap1;
 layout(set = 2, binding = 10) uniform sampler2D reflectionProbeMap2;
 layout(set = 2, binding = 11) uniform sampler2D reflectionProbeMap3;
+layout(set = 2, binding = 12) uniform sampler2D directionalShadowMap;
 
 struct LocalLight {
     vec4 positionRange;
@@ -44,6 +46,7 @@ layout(set = 3, binding = 0, std140) uniform FragmentUniforms {
     vec4 textureOptions;      // x: roughness map active, y: height map active
     vec4 heightParameters;    // x: parallax depth scale
     vec4 environmentParameters; // intensity, max LOD, active, probe count
+    vec4 shadowParameters; // active, bias, inverse map resolution, reserved
     vec4 diffuseIrradianceSH[9];
     ReflectionProbeData reflectionProbes[4];
     vec4 baseColorUvScaleOffset;
@@ -125,6 +128,32 @@ vec2 applyTextureTransform(vec2 sourceUv, vec4 scaleOffset, vec4 rotation) {
         cosine * scaled.x - sine * scaled.y,
         sine * scaled.x + cosine * scaled.y
     ) + scaleOffset.zw;
+}
+
+
+float evaluateDirectionalShadow(vec3 normal, vec3 lightDirection) {
+    if (material.shadowParameters.x < 0.5 || shadowPosition.w <= 0.0) return 1.0;
+    vec3 projected = shadowPosition.xyz / shadowPosition.w;
+    vec2 uv = projected.xy * 0.5 + 0.5;
+    if (uv.x <= 0.0 || uv.x >= 1.0 || uv.y <= 0.0 || uv.y >= 1.0 ||
+        projected.z <= 0.0 || projected.z >= 1.0) {
+        return 1.0;
+    }
+
+    float normalDotLight = max(dot(normalize(normal), normalize(lightDirection)), 0.0);
+    float bias = max(
+        material.shadowParameters.y * (1.0 - normalDotLight),
+        material.shadowParameters.y * 0.25);
+    float texel = max(material.shadowParameters.z, 1.0e-6);
+    float shadowed = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            float storedDepth = texture(
+                directionalShadowMap, uv + vec2(float(x), float(y)) * texel).r;
+            shadowed += projected.z - bias > storedDepth ? 1.0 : 0.0;
+        }
+    }
+    return 1.0 - shadowed / 9.0;
 }
 
 vec3 evaluateDiffuseIrradianceSH(vec4 coefficients[9], vec3 normal) {
@@ -300,6 +329,7 @@ void main() {
         vec3 direct = evaluateDirectLight(
             N, V, albedo, roughness, metallic, sunDirection,
             vec3(3.2, 3.0, 2.75));
+        direct *= evaluateDirectionalShadow(N, sunDirection);
 
         int localLightCount = clamp(int(material.lightCounts.x + 0.5), 0, 8);
         for (int lightIndex = 0; lightIndex < localLightCount; ++lightIndex) {

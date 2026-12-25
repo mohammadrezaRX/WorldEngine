@@ -54,6 +54,18 @@ struct GpuMesh final {
 struct alignas(16) VertexUniforms final {
     float model[16]{};
     float viewProjection[16]{};
+    float lightViewProjection[16]{};
+};
+
+struct alignas(16) ShadowVertexUniforms final {
+    float model[16]{};
+    float lightViewProjection[16]{};
+};
+
+struct alignas(16) ShadowFragmentUniforms final {
+    float alphaParameters[4]{}; // mask enabled, alpha cutoff, base alpha, reserved
+    float uvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
+    float uvRotation[4]{0.0f, 1.0f, 0.0f, 0.0f};
 };
 
 struct alignas(16) GpuLocalLight final {
@@ -96,6 +108,7 @@ struct alignas(16) FragmentUniforms final {
     float textureOptions[4]{}; // x: roughness map, y: height map
     float heightParameters[4]{}; // x: parallax depth scale
     float environmentParameters[4]{}; // intensity, specular max LOD, active, probe count
+    float shadowParameters[4]{}; // active, depth bias, inverse map resolution, reserved
     float diffuseIrradianceSH[9][4]{};
     GpuReflectionProbeUniform reflectionProbes[MaxReflectionProbes3D]{};
     float baseColorUvScaleOffset[4]{1.0f, 1.0f, 0.0f, 0.0f};
@@ -876,7 +889,15 @@ public:
     SDL_GPUGraphicsPipeline* transparentPipeline = nullptr;
     SDL_GPUGraphicsPipeline* overlayPipeline = nullptr;
     SDL_GPUGraphicsPipeline* skyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* shadowPipeline = nullptr;
     SDL_GPUTexture* depthTexture = nullptr;
+    SDL_GPUTexture* shadowColorTexture = nullptr;
+    SDL_GPUTexture* shadowDepthTexture = nullptr;
+    SDL_GPUSampler* shadowSampler = nullptr;
+    Uint32 shadowMapResolution = 0;
+    Mat4 shadowLightViewProjection = Mat4::identity();
+    bool shadowPassActive = false;
+    bool shadowMapAvailable = false;
     SDL_GPUTextureFormat swapchainFormat = SDL_GPU_TEXTUREFORMAT_INVALID;
 
     SDL_GPUCommandBuffer* commandBuffer = nullptr;
@@ -1054,8 +1075,11 @@ public:
                     ? reflectionProbes[i].environment.texture : materialFallbackBlack,
                 environmentSampler};
         }
+        bindings[8U + MaxReflectionProbes3D] = {
+            shadowColorTexture != nullptr ? shadowColorTexture : materialFallbackWhite,
+            shadowSampler != nullptr ? shadowSampler : materialSampler};
         SDL_BindGPUFragmentSamplers(renderPass, 0, bindings,
-            static_cast<Uint32>(7U + 1U + MaxReflectionProbes3D));
+            static_cast<Uint32>(8U + MaxReflectionProbes3D));
     }
 
     bool frameActive = false;
@@ -1130,7 +1154,7 @@ bool Renderer3D::create(void* nativeWindow) {
     }
     SDL_GPUShader* fragmentShader = createShader(
         impl_->device, fragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT, "fragment",
-        static_cast<Uint32>(7U + 1U + MaxReflectionProbes3D));
+        static_cast<Uint32>(8U + MaxReflectionProbes3D));
     if (fragmentShader == nullptr) {
         SDL_ReleaseGPUShader(impl_->device, vertexShader);
         destroy();
@@ -1181,6 +1205,33 @@ bool Renderer3D::create(void* nativeWindow) {
     pipelineInfo.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
     pipelineInfo.target_info.has_depth_stencil_target = true;
     impl_->pipeline = SDL_CreateGPUGraphicsPipeline(impl_->device, &pipelineInfo);
+
+    const auto shadowVertexCode = readBinaryFile(shaderRoot + "/shadow_3d.vert.spv");
+    const auto shadowFragmentCode = readBinaryFile(shaderRoot + "/shadow_3d.frag.spv");
+    SDL_GPUShader* shadowVertexShader = createShader(
+        impl_->device, shadowVertexCode, SDL_GPU_SHADERSTAGE_VERTEX, "shadow vertex");
+    SDL_GPUShader* shadowFragmentShader = createShader(
+        impl_->device, shadowFragmentCode, SDL_GPU_SHADERSTAGE_FRAGMENT,
+        "shadow fragment", 1);
+    if (shadowVertexShader != nullptr && shadowFragmentShader != nullptr) {
+        SDL_GPUColorTargetDescription shadowColorTarget{};
+        shadowColorTarget.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        SDL_GPUGraphicsPipelineCreateInfo shadowInfo = pipelineInfo;
+        shadowInfo.vertex_shader = shadowVertexShader;
+        shadowInfo.fragment_shader = shadowFragmentShader;
+        shadowInfo.target_info.color_target_descriptions = &shadowColorTarget;
+        shadowInfo.target_info.num_color_targets = 1;
+        shadowInfo.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+        shadowInfo.depth_stencil_state.enable_depth_test = true;
+        shadowInfo.depth_stencil_state.enable_depth_write = true;
+        shadowInfo.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        impl_->shadowPipeline = SDL_CreateGPUGraphicsPipeline(
+            impl_->device, &shadowInfo);
+    }
+    if (shadowVertexShader != nullptr)
+        SDL_ReleaseGPUShader(impl_->device, shadowVertexShader);
+    if (shadowFragmentShader != nullptr)
+        SDL_ReleaseGPUShader(impl_->device, shadowFragmentShader);
 
     // Alpha-blended materials keep depth testing but do not write transparent depth.
     SDL_GPUColorTargetDescription transparentColorTarget = colorTarget;
@@ -1243,6 +1294,17 @@ bool Renderer3D::create(void* nativeWindow) {
     uiSamplerInfo.max_lod = 0.0f;
     impl_->uiSampler = SDL_CreateGPUSampler(impl_->device, &uiSamplerInfo);
 
+    SDL_GPUSamplerCreateInfo shadowSamplerInfo{};
+    shadowSamplerInfo.min_filter = SDL_GPU_FILTER_NEAREST;
+    shadowSamplerInfo.mag_filter = SDL_GPU_FILTER_NEAREST;
+    shadowSamplerInfo.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+    shadowSamplerInfo.address_mode_u = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    shadowSamplerInfo.address_mode_v = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    shadowSamplerInfo.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+    shadowSamplerInfo.min_lod = 0.0f;
+    shadowSamplerInfo.max_lod = 0.0f;
+    impl_->shadowSampler = SDL_CreateGPUSampler(impl_->device, &shadowSamplerInfo);
+
     // Full-screen sky pipeline: no vertex buffers and no depth interaction.
     const auto skyVertexCode = readBinaryFile(shaderRoot + "/sky_fullscreen.vert.spv");
     const auto skyFragmentCode = readBinaryFile(shaderRoot + "/sky_atmosphere.frag.spv");
@@ -1278,6 +1340,7 @@ bool Renderer3D::create(void* nativeWindow) {
     SDL_ReleaseGPUShader(impl_->device, fragmentShader);
     if (impl_->pipeline == nullptr || impl_->transparentPipeline == nullptr ||
         impl_->overlayPipeline == nullptr || impl_->skyPipeline == nullptr ||
+        impl_->shadowPipeline == nullptr || impl_->shadowSampler == nullptr ||
         impl_->uiPipeline == nullptr || impl_->uiSampler == nullptr) {
         std::cerr << "[Renderer3D] Vulkan graphics pipeline creation failed: "
                   << SDL_GetError() << '\n';
@@ -2699,6 +2762,302 @@ void Renderer3D::setLights(const std::vector<LocalLight3D>& lights) noexcept {
     }
 }
 
+
+bool Renderer3D::beginDirectionalShadowPass(
+    const Vec3& requestedLightDirection, float shadowDistance,
+    std::uint32_t resolution) {
+    if (!isReady() || !impl_->frameActive || impl_->renderPass == nullptr ||
+        impl_->shadowPassActive || !std::isfinite(requestedLightDirection.x) ||
+        !std::isfinite(requestedLightDirection.y) ||
+        !std::isfinite(requestedLightDirection.z) ||
+        !std::isfinite(shadowDistance) || shadowDistance < 10.0f ||
+        resolution < 256U || resolution > 8192U) {
+        return false;
+    }
+
+    Vec3 lightDirection = requestedLightDirection.normalized();
+    if (lightDirection.lengthSquared() < 1.0e-8f) return false;
+
+    const Vec3 cameraForward =
+        (impl_->camera.target - impl_->camera.position).normalized();
+    if (cameraForward.lengthSquared() < 1.0e-8f) return false;
+    const Vec3 center = impl_->camera.position +
+        cameraForward * (shadowDistance * 0.45f);
+    const Vec3 lightUp = std::abs(dot(lightDirection, Vec3{0.0f, 1.0f, 0.0f})) > 0.97f
+        ? Vec3{0.0f, 0.0f, 1.0f} : Vec3{0.0f, 1.0f, 0.0f};
+    const Vec3 lightEye = center + lightDirection * shadowDistance;
+    const Mat4 lightView = Mat4::lookAt(lightEye, center, lightUp);
+
+    float halfHeight = impl_->camera.orthographicProjection
+        ? std::max(impl_->camera.orthographicHeight * 0.5f, 1.0f)
+        : shadowDistance *
+            std::tan(std::clamp(impl_->camera.verticalFovRadians, 0.05f, 2.8f) * 0.5f) *
+            0.55f;
+    halfHeight = std::max(halfHeight * 1.12f + 2.0f, 4.0f);
+    const float aspect = std::max(impl_->camera.aspectRatio, 0.25f);
+    const float halfWidth = halfHeight * aspect;
+    const Mat4 lightProjection = Mat4::orthographic(
+        -halfWidth, halfWidth, -halfHeight, halfHeight,
+        0.1f, shadowDistance * 2.5f + 50.0f);
+    impl_->shadowLightViewProjection = lightProjection * lightView;
+    impl_->shadowMapAvailable = false;
+
+    const auto resumeMainPass = [&]() -> bool {
+        SDL_GPUColorTargetInfo colorTarget{};
+        colorTarget.texture = impl_->swapchainTexture;
+        colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+        colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+
+        SDL_GPUDepthStencilTargetInfo depthTarget{};
+        depthTarget.texture = impl_->depthTexture;
+        depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+        depthTarget.store_op = SDL_GPU_STOREOP_STORE;
+        depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+        depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+        impl_->renderPass = SDL_BeginGPURenderPass(
+            impl_->commandBuffer, &colorTarget, 1, &depthTarget);
+        if (impl_->renderPass == nullptr) {
+            std::cerr << "[Renderer3D] Could not resume the scene pass after shadows: "
+                      << SDL_GetError() << '\n';
+            SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+            impl_->commandBuffer = nullptr;
+            impl_->swapchainTexture = nullptr;
+            impl_->frameActive = false;
+            return false;
+        }
+        SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->pipeline);
+        SDL_GPUViewport viewport{};
+        viewport.x = 0.0f;
+        viewport.y = 0.0f;
+        viewport.w = static_cast<float>(impl_->width);
+        viewport.h = static_cast<float>(impl_->height);
+        viewport.min_depth = 0.0f;
+        viewport.max_depth = 1.0f;
+        SDL_SetGPUViewport(impl_->renderPass, &viewport);
+        return true;
+    };
+
+    // Preserve the already-rendered sky and cleared scene depth before switching
+    // to the shadow-map render targets.
+    SDL_EndGPURenderPass(impl_->renderPass);
+    impl_->renderPass = nullptr;
+
+    const SDL_GPUTextureUsageFlags shadowUsage =
+        SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    if (!SDL_GPUTextureSupportsFormat(
+            impl_->device, SDL_GPU_TEXTUREFORMAT_R32_FLOAT,
+            SDL_GPU_TEXTURETYPE_2D, shadowUsage) ||
+        !SDL_GPUTextureSupportsFormat(
+            impl_->device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT,
+            SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET)) {
+        std::cerr << "[Renderer3D] This GPU does not support the requested shadow-map formats.\n";
+        (void)resumeMainPass();
+        return false;
+    }
+
+    if (impl_->shadowMapResolution != resolution ||
+        impl_->shadowColorTexture == nullptr || impl_->shadowDepthTexture == nullptr) {
+        SDL_GPUTextureCreateInfo colorInfo{};
+        colorInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        colorInfo.format = SDL_GPU_TEXTUREFORMAT_R32_FLOAT;
+        colorInfo.usage = shadowUsage;
+        colorInfo.width = resolution;
+        colorInfo.height = resolution;
+        colorInfo.layer_count_or_depth = 1;
+        colorInfo.num_levels = 1;
+        colorInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture* newColor = SDL_CreateGPUTexture(impl_->device, &colorInfo);
+
+        SDL_GPUTextureCreateInfo depthInfo{};
+        depthInfo.type = SDL_GPU_TEXTURETYPE_2D;
+        depthInfo.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+        depthInfo.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+        depthInfo.width = resolution;
+        depthInfo.height = resolution;
+        depthInfo.layer_count_or_depth = 1;
+        depthInfo.num_levels = 1;
+        depthInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+        SDL_GPUTexture* newDepth = SDL_CreateGPUTexture(impl_->device, &depthInfo);
+
+        if (newColor == nullptr || newDepth == nullptr) {
+            if (newColor != nullptr) SDL_ReleaseGPUTexture(impl_->device, newColor);
+            if (newDepth != nullptr) SDL_ReleaseGPUTexture(impl_->device, newDepth);
+            std::cerr << "[Renderer3D] Could not allocate directional shadow targets: "
+                      << SDL_GetError() << '\n';
+            (void)resumeMainPass();
+            return false;
+        }
+        if (impl_->shadowColorTexture != nullptr)
+            SDL_ReleaseGPUTexture(impl_->device, impl_->shadowColorTexture);
+        if (impl_->shadowDepthTexture != nullptr)
+            SDL_ReleaseGPUTexture(impl_->device, impl_->shadowDepthTexture);
+        impl_->shadowColorTexture = newColor;
+        impl_->shadowDepthTexture = newDepth;
+        impl_->shadowMapResolution = resolution;
+    }
+
+    SDL_GPUColorTargetInfo shadowColorTarget{};
+    shadowColorTarget.texture = impl_->shadowColorTexture;
+    shadowColorTarget.clear_color = {1.0f, 1.0f, 1.0f, 1.0f};
+    shadowColorTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    shadowColorTarget.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPUDepthStencilTargetInfo shadowDepthTarget{};
+    shadowDepthTarget.texture = impl_->shadowDepthTexture;
+    shadowDepthTarget.clear_depth = 1.0f;
+    shadowDepthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
+    shadowDepthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    shadowDepthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    shadowDepthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+    impl_->renderPass = SDL_BeginGPURenderPass(
+        impl_->commandBuffer, &shadowColorTarget, 1, &shadowDepthTarget);
+    if (impl_->renderPass == nullptr) {
+        std::cerr << "[Renderer3D] Could not begin directional shadow pass: "
+                  << SDL_GetError() << '\n';
+        (void)resumeMainPass();
+        return false;
+    }
+
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->shadowPipeline);
+    SDL_GPUViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.w = static_cast<float>(resolution);
+    viewport.h = static_cast<float>(resolution);
+    viewport.min_depth = 0.0f;
+    viewport.max_depth = 1.0f;
+    SDL_SetGPUViewport(impl_->renderPass, &viewport);
+    impl_->shadowPassActive = true;
+    return true;
+}
+
+void Renderer3D::drawShadowMesh(
+    MeshHandle mesh, const Transform3D& transform) noexcept {
+    if (!isReady() || !impl_->frameActive || !impl_->shadowPassActive ||
+        impl_->renderPass == nullptr || impl_->shadowPipeline == nullptr) return;
+    const auto found = impl_->meshes.find(mesh);
+    if (found == impl_->meshes.end() || found->second.vertexBuffer == nullptr) return;
+    const GpuMesh& gpuMesh = found->second;
+    const Mat4 model = transform.matrix();
+
+    const auto drawSubmesh = [&](const GpuSubmesh& submesh) {
+        Material3D fallback;
+        const Material3D& material = submesh.materialIndex < gpuMesh.materials.size()
+            ? gpuMesh.materials[submesh.materialIndex] : fallback;
+        // Alpha-blended surfaces do not have a stable opaque shadow silhouette.
+        // Alpha-mask materials preserve their cutout using the base-color alpha.
+        if (material.alphaMode == MaterialAlphaMode3D::Blend ||
+            submesh.vertexCount == 0) return;
+
+        ShadowVertexUniforms vertexUniforms{};
+        std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
+        std::memcpy(vertexUniforms.lightViewProjection,
+            impl_->shadowLightViewProjection.data(),
+            sizeof(vertexUniforms.lightViewProjection));
+
+        ShadowFragmentUniforms fragmentUniforms{};
+        fragmentUniforms.alphaParameters[0] =
+            material.alphaMode == MaterialAlphaMode3D::Mask ? 1.0f : 0.0f;
+        fragmentUniforms.alphaParameters[1] =
+            std::clamp(material.alphaCutoff, 0.0f, 1.0f);
+        fragmentUniforms.alphaParameters[2] =
+            std::clamp(material.baseColorAlpha, 0.0f, 1.0f);
+        const TextureTransform3D& uvTransform = material.baseColorTextureTransform;
+        fragmentUniforms.uvScaleOffset[0] = uvTransform.scale.x;
+        fragmentUniforms.uvScaleOffset[1] = uvTransform.scale.y;
+        fragmentUniforms.uvScaleOffset[2] = uvTransform.offset.x;
+        fragmentUniforms.uvScaleOffset[3] = uvTransform.offset.y;
+        fragmentUniforms.uvRotation[0] = std::sin(uvTransform.rotation);
+        fragmentUniforms.uvRotation[1] = std::cos(uvTransform.rotation);
+
+        SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->shadowPipeline);
+        SDL_PushGPUVertexUniformData(
+            impl_->commandBuffer, 0, &vertexUniforms,
+            static_cast<Uint32>(sizeof(vertexUniforms)));
+        SDL_PushGPUFragmentUniformData(
+            impl_->commandBuffer, 0, &fragmentUniforms,
+            static_cast<Uint32>(sizeof(fragmentUniforms)));
+
+        SDL_GPUTextureSamplerBinding baseColorBinding{};
+        baseColorBinding.texture = impl_->resolveMaterialTexture(
+            material.baseColorTexture, true, impl_->materialFallbackWhite);
+        baseColorBinding.sampler = impl_->materialSampler;
+        SDL_BindGPUFragmentSamplers(
+            impl_->renderPass, 0, &baseColorBinding, 1);
+
+        SDL_GPUBufferBinding vertexBinding{};
+        vertexBinding.buffer = gpuMesh.vertexBuffer;
+        vertexBinding.offset = 0;
+        SDL_BindGPUVertexBuffers(impl_->renderPass, 0, &vertexBinding, 1);
+        SDL_DrawGPUPrimitives(
+            impl_->renderPass, submesh.vertexCount, 1, submesh.firstVertex, 0);
+    };
+
+    if (gpuMesh.submeshes.empty()) {
+        GpuSubmesh wholeMesh{};
+        wholeMesh.vertexCount = gpuMesh.vertexCount;
+        drawSubmesh(wholeMesh);
+        return;
+    }
+    for (const GpuSubmesh& submesh : gpuMesh.submeshes) drawSubmesh(submesh);
+}
+
+void Renderer3D::drawShadowModel(
+    ModelHandle model, const Transform3D& transform) noexcept {
+    if (!isReady() || model == 0 || !impl_->shadowPassActive) return;
+    const auto found = impl_->models.find(model);
+    if (found == impl_->models.end()) return;
+    drawShadowMesh(found->second, transform);
+}
+
+bool Renderer3D::endDirectionalShadowPass() noexcept {
+    if (impl_ == nullptr || !impl_->shadowPassActive ||
+        !impl_->frameActive || impl_->renderPass == nullptr) return false;
+
+    SDL_EndGPURenderPass(impl_->renderPass);
+    impl_->renderPass = nullptr;
+    impl_->shadowPassActive = false;
+
+    SDL_GPUColorTargetInfo colorTarget{};
+    colorTarget.texture = impl_->swapchainTexture;
+    colorTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    colorTarget.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPUDepthStencilTargetInfo depthTarget{};
+    depthTarget.texture = impl_->depthTexture;
+    depthTarget.load_op = SDL_GPU_LOADOP_LOAD;
+    depthTarget.store_op = SDL_GPU_STOREOP_STORE;
+    depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+    impl_->renderPass = SDL_BeginGPURenderPass(
+        impl_->commandBuffer, &colorTarget, 1, &depthTarget);
+    if (impl_->renderPass == nullptr) {
+        std::cerr << "[Renderer3D] Could not restore the scene pass after shadows: "
+                  << SDL_GetError() << '\n';
+        SDL_CancelGPUCommandBuffer(impl_->commandBuffer);
+        impl_->commandBuffer = nullptr;
+        impl_->swapchainTexture = nullptr;
+        impl_->frameActive = false;
+        impl_->shadowMapAvailable = false;
+        return false;
+    }
+
+    SDL_BindGPUGraphicsPipeline(impl_->renderPass, impl_->pipeline);
+    SDL_GPUViewport viewport{};
+    viewport.x = 0.0f;
+    viewport.y = 0.0f;
+    viewport.w = static_cast<float>(impl_->width);
+    viewport.h = static_cast<float>(impl_->height);
+    viewport.min_depth = 0.0f;
+    viewport.max_depth = 1.0f;
+    SDL_SetGPUViewport(impl_->renderPass, &viewport);
+    impl_->shadowMapAvailable = true;
+    return true;
+}
+
 void Renderer3D::drawSky(
     float elapsedSeconds, const Vec3& requestedSunDirection) noexcept {
     if (!isReady() || !impl_->frameActive || impl_->skyPipeline == nullptr) return;
@@ -2814,7 +3173,7 @@ void Renderer3D::beginFrame(Color clearColor) noexcept {
     depthTarget.texture = impl_->depthTexture;
     depthTarget.clear_depth = 1.0f;
     depthTarget.load_op = SDL_GPU_LOADOP_CLEAR;
-    depthTarget.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depthTarget.store_op = SDL_GPU_STOREOP_STORE;
     depthTarget.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     impl_->renderPass = SDL_BeginGPURenderPass(
@@ -2838,6 +3197,8 @@ void Renderer3D::beginFrame(Color clearColor) noexcept {
     SDL_SetGPUViewport(impl_->renderPass, &viewport);
     impl_->transparentDraws.clear();
     impl_->flushingTransparentDraws = false;
+    impl_->shadowMapAvailable = false;
+    impl_->shadowPassActive = false;
     impl_->frameActive = true;
 }
 
@@ -2904,6 +3265,9 @@ void Renderer3D::drawMeshRange(
     std::memcpy(vertexUniforms.model, model.data(), sizeof(vertexUniforms.model));
     std::memcpy(vertexUniforms.viewProjection, viewProjection.data(),
                 sizeof(vertexUniforms.viewProjection));
+    std::memcpy(vertexUniforms.lightViewProjection,
+                impl_->shadowLightViewProjection.data(),
+                sizeof(vertexUniforms.lightViewProjection));
 
     FragmentUniforms fragmentUniforms{};
     fragmentUniforms.baseColor[0] = material.baseColor.x;
@@ -2973,6 +3337,11 @@ void Renderer3D::drawMeshRange(
         ++activeProbeCount;
     }
     fragmentUniforms.environmentParameters[3] = static_cast<float>(activeProbeCount);
+    fragmentUniforms.shadowParameters[0] =
+        impl_->shadowMapAvailable && impl_->shadowColorTexture != nullptr ? 1.0f : 0.0f;
+    fragmentUniforms.shadowParameters[1] = 0.0015f;
+    fragmentUniforms.shadowParameters[2] = impl_->shadowMapResolution > 0
+        ? 1.0f / static_cast<float>(impl_->shadowMapResolution) : 1.0f;
     const auto setUvTransform = [](float scaleOffset[4], float rotation[4],
                                    const TextureTransform3D& transform) {
         scaleOffset[0] = transform.scale.x;
@@ -3041,6 +3410,8 @@ void Renderer3D::drawMeshOverlay(
 
 void Renderer3D::endFrame() noexcept {
     if (impl_ == nullptr || !impl_->frameActive) return;
+    if (impl_->shadowPassActive) (void)endDirectionalShadowPass();
+    if (!impl_->frameActive || impl_->renderPass == nullptr) return;
     std::sort(impl_->transparentDraws.begin(), impl_->transparentDraws.end(),
         [](const PendingMaterialDraw& a, const PendingMaterialDraw& b) {
             return a.distanceSquared > b.distanceSquared;
@@ -3118,6 +3489,17 @@ void Renderer3D::destroy() noexcept {
             SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
         }
         impl_->environmentMap = {};
+        if (impl_->shadowColorTexture != nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, impl_->shadowColorTexture);
+            impl_->shadowColorTexture = nullptr;
+        }
+        if (impl_->shadowDepthTexture != nullptr) {
+            SDL_ReleaseGPUTexture(impl_->device, impl_->shadowDepthTexture);
+            impl_->shadowDepthTexture = nullptr;
+        }
+        impl_->shadowMapResolution = 0;
+        impl_->shadowMapAvailable = false;
+        impl_->shadowPassActive = false;
         for (GpuReflectionProbe3D& probe : impl_->reflectionProbes) {
             if (probe.environment.texture != nullptr) {
                 SDL_ReleaseGPUTexture(impl_->device, probe.environment.texture);
@@ -3133,6 +3515,10 @@ void Renderer3D::destroy() noexcept {
         if (impl_->environmentSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->environmentSampler);
             impl_->environmentSampler = nullptr;
+        }
+        if (impl_->shadowSampler != nullptr) {
+            SDL_ReleaseGPUSampler(impl_->device, impl_->shadowSampler);
+            impl_->shadowSampler = nullptr;
         }
         if (impl_->uiSampler != nullptr) {
             SDL_ReleaseGPUSampler(impl_->device, impl_->uiSampler);
@@ -3192,6 +3578,10 @@ void Renderer3D::destroy() noexcept {
         if (impl_->skyPipeline != nullptr) {
             SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->skyPipeline);
             impl_->skyPipeline = nullptr;
+        }
+        if (impl_->shadowPipeline != nullptr) {
+            SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->shadowPipeline);
+            impl_->shadowPipeline = nullptr;
         }
         if (impl_->transparentPipeline != nullptr) {
             SDL_ReleaseGPUGraphicsPipeline(impl_->device, impl_->transparentPipeline);

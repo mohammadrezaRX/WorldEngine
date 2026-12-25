@@ -1037,29 +1037,40 @@ void PishtazApplication::drawTouchControls(
 
 void PishtazApplication::onRender(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
-    renderer.drawSky(skyTime_, {0.22f, 0.72f, -0.65f});
+    const yw::Vec3 sunDirection{0.22f, 0.72f, -0.65f};
+    renderer.drawSky(skyTime_, sunDirection);
 
-    // PBR road and grass surfaces use WorldEngine's shared material renderer.
-    // The 3D dressing and vehicles below are imported meshes, not box-built props.
+    // Keep the main scene color/depth attachments and render real caster geometry
+    // into the engine-owned directional shadow map before drawing the opaque scene.
     yw::Transform3D ground;
     ground.position = {0.0f, -0.055f, 165.0f};
     ground.scale = {120.0f, 1.0f, 390.0f};
-    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
-        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
 
     yw::Transform3D road;
     road.position = {0.0f, -0.02f, 165.0f};
     road.scale = {12.0f, 1.0f, 390.0f};
+
+    yw::Transform3D vehicleTransform;
+    vehicleTransform.position = carPosition_;
+    vehicleTransform.rotation = carRotation_;
+    vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
+
+    if (renderer.beginDirectionalShadowPass(sunDirection, 180.0f, 2048U)) {
+        for (const WorldModelInstance& instance : worldModelInstances_)
+            renderer.drawShadowModel(instance.model, instance.transform);
+        renderer.drawShadowModel(vehicleModel_, vehicleTransform);
+        (void)renderer.endDirectionalShadowPass();
+    }
+
+    // PBR road and grass surfaces use WorldEngine's shared material renderer.
+    renderer.drawPbrTexturedMesh(groundSurfaceMesh_, ground,
+        material({1.0f, 1.0f, 1.0f}, 0.98f), groundTextures_);
     renderer.drawPbrTexturedMesh(roadSurfaceMesh_, road,
         material({1.0f, 1.0f, 1.0f}, 0.92f), roadTextures_);
 
     for (const WorldModelInstance& instance : worldModelInstances_)
         renderer.drawModel(instance.model, instance.transform);
 
-    yw::Transform3D vehicleTransform;
-    vehicleTransform.position = carPosition_;
-    vehicleTransform.rotation = carRotation_;
-    vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
     renderer.drawModel(vehicleModel_, vehicleTransform);
 
     // The selected GLB contains complete, integrated wheel geometry.
