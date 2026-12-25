@@ -18,6 +18,7 @@ void expect(bool condition, const char* message) {
 int main() {
     using yw::renderer::detail::Rgba8MipLevel3D;
     using yw::renderer::detail::buildRgba8MipChain;
+    using yw::renderer::detail::resampleRgba8Area;
 
     {
         const std::uint8_t checker[] = {
@@ -80,6 +81,38 @@ int main() {
         if (ok && chain.size() == 2)
             expect(chain[1].pixels[0] >= 127 && chain[1].pixels[0] <= 129,
                    "odd-dimension mip generation includes every texel");
+    }
+    {
+        const std::uint8_t source[] = {
+            0, 0, 0, 255, 128, 128, 128, 255, 255, 255, 255, 255
+        };
+        std::vector<std::uint8_t> reduced;
+        const bool ok = resampleRgba8Area(
+            source, 3, 1, 2, 1, false, false, reduced);
+        expect(ok && reduced.size() == 8,
+               "explicit texture downscaling must return the requested dimensions");
+        if (ok && reduced.size() == 8) {
+            expect(reduced[0] >= 42 && reduced[0] <= 44 &&
+                   reduced[4] >= 212 && reduced[4] <= 214,
+                   "area filtering must integrate every covered texel, including fractional edge coverage");
+        }
+    }
+    {
+        const std::uint8_t normals[] = {
+            255, 128, 128, 255, 128, 255, 128, 255
+        };
+        std::vector<std::uint8_t> reduced;
+        const bool ok = resampleRgba8Area(
+            normals, 2, 1, 1, 1, false, true, reduced);
+        expect(ok && reduced.size() == 4,
+               "normal-map downscaling must preserve a valid output texel");
+        if (ok && reduced.size() == 4) {
+            const double nx = static_cast<double>(reduced[0]) / 127.5 - 1.0;
+            const double ny = static_cast<double>(reduced[1]) / 127.5 - 1.0;
+            const double nz = static_cast<double>(reduced[2]) / 127.5 - 1.0;
+            expect(std::abs(std::sqrt(nx * nx + ny * ny + nz * nz) - 1.0) < 0.02,
+                   "normal-map downscaling must average vectors and renormalize them");
+        }
     }
     {
         std::vector<Rgba8MipLevel3D> chain;
