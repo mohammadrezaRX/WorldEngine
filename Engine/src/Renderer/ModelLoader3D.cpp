@@ -2,6 +2,7 @@
 #include <cgltf.h>
 #include <SDL3/SDL.h>
 #include <meshoptimizer.h>
+#include "MikkTSpace/mikktspace.h"
 
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 
@@ -19,6 +20,78 @@
 
 namespace yw::renderer {
 namespace {
+
+struct MikkMeshContext final {
+    std::vector<MeshVertex3D>* corners = nullptr;
+};
+
+int mikkGetFaceCount(const SMikkTSpaceContext* context) {
+    const auto* mesh = static_cast<const MikkMeshContext*>(context->m_pUserData);
+    return mesh != nullptr && mesh->corners != nullptr
+        ? static_cast<int>(mesh->corners->size() / 3U) : 0;
+}
+
+int mikkGetVerticesOfFace(const SMikkTSpaceContext*, int) {
+    return 3;
+}
+
+void mikkGetPosition(
+    const SMikkTSpaceContext* context, float output[], int face, int vertex) {
+    const auto* mesh = static_cast<const MikkMeshContext*>(context->m_pUserData);
+    const Vec3& value = (*mesh->corners)[static_cast<std::size_t>(face) * 3U +
+                                         static_cast<std::size_t>(vertex)].position;
+    output[0] = value.x; output[1] = value.y; output[2] = value.z;
+}
+
+void mikkGetNormal(
+    const SMikkTSpaceContext* context, float output[], int face, int vertex) {
+    const auto* mesh = static_cast<const MikkMeshContext*>(context->m_pUserData);
+    const Vec3& value = (*mesh->corners)[static_cast<std::size_t>(face) * 3U +
+                                         static_cast<std::size_t>(vertex)].normal;
+    output[0] = value.x; output[1] = value.y; output[2] = value.z;
+}
+
+void mikkGetTexCoord(
+    const SMikkTSpaceContext* context, float output[], int face, int vertex) {
+    const auto* mesh = static_cast<const MikkMeshContext*>(context->m_pUserData);
+    const Vec2& value = (*mesh->corners)[static_cast<std::size_t>(face) * 3U +
+                                         static_cast<std::size_t>(vertex)].uv;
+    output[0] = value.x; output[1] = value.y;
+}
+
+void mikkSetTangent(
+    const SMikkTSpaceContext* context, const float tangent[], float sign,
+    int face, int vertex) {
+    auto* mesh = static_cast<MikkMeshContext*>(context->m_pUserData);
+    MeshVertex3D& output = (*mesh->corners)[static_cast<std::size_t>(face) * 3U +
+                                            static_cast<std::size_t>(vertex)];
+    output.tangent = Vec3{tangent[0], tangent[1], tangent[2]}.normalized();
+    output.tangentSign = sign < 0.0f ? -1.0f : 1.0f;
+}
+
+[[nodiscard]] bool generateMikkTangents(
+    const std::vector<MeshVertex3D>& sourceCorners,
+    std::vector<MeshVertex3D>& outputCorners) {
+    if (sourceCorners.empty() || sourceCorners.size() % 3U != 0U ||
+        sourceCorners.size() / 3U >
+            static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        return false;
+    }
+
+    outputCorners = sourceCorners;
+    MikkMeshContext mesh{&outputCorners};
+    SMikkTSpaceInterface interface{};
+    interface.m_getNumFaces = mikkGetFaceCount;
+    interface.m_getNumVerticesOfFace = mikkGetVerticesOfFace;
+    interface.m_getPosition = mikkGetPosition;
+    interface.m_getNormal = mikkGetNormal;
+    interface.m_getTexCoord = mikkGetTexCoord;
+    interface.m_setTSpaceBasic = mikkSetTangent;
+    SMikkTSpaceContext context{};
+    context.m_pInterface = &interface;
+    context.m_pUserData = &mesh;
+    return genTangSpaceDefault(&context) != 0;
+}
 
 [[nodiscard]] cgltf_result readSDLFile(
     const cgltf_memory_options*,
@@ -530,36 +603,70 @@ bool appendPrimitive(const cgltf_data* data,const cgltf_primitive& primitive,
     if (sub.indexCount==0) return true;
     output.submeshes.push_back(sub);
 
-    if (!normals || !tangents) {
+    if (!normals) {
         std::vector<Vec3> normalSum(positions->count);
-        std::vector<Vec3> tangentSum(positions->count),bitangentSum(positions->count);
-        for (std::size_t i=sub.firstIndex;i<output.indices.size();i+=3) {
-            const std::uint32_t ia=output.indices[i]-base;
-            const std::uint32_t ib=output.indices[i+1]-base;
-            const std::uint32_t ic=output.indices[i+2]-base;
-            const Vec3 e1=output.vertices[firstVertex+ib].position-output.vertices[firstVertex+ia].position;
-            const Vec3 e2=output.vertices[firstVertex+ic].position-output.vertices[firstVertex+ia].position;
-            const Vec3 face=cross(e1,e2);
-            normalSum[ia]+=face; normalSum[ib]+=face; normalSum[ic]+=face;
-            const Vec2 duv1=output.vertices[firstVertex+ib].uv-output.vertices[firstVertex+ia].uv;
-            const Vec2 duv2=output.vertices[firstVertex+ic].uv-output.vertices[firstVertex+ia].uv;
-            const float det=duv1.x*duv2.y-duv1.y*duv2.x;
-            if (std::abs(det)>1.0e-8f) {
-                const float inv=1.0f/det;
-                const Vec3 tangent=(e1*duv2.y-e2*duv1.y)*inv;
-                const Vec3 bitangent=(e2*duv1.x-e1*duv2.x)*inv;
-                tangentSum[ia]+=tangent; tangentSum[ib]+=tangent; tangentSum[ic]+=tangent;
-                bitangentSum[ia]+=bitangent; bitangentSum[ib]+=bitangent; bitangentSum[ic]+=bitangent;
+        for (std::size_t index = sub.firstIndex;
+             index < static_cast<std::size_t>(sub.firstIndex) + sub.indexCount;
+             index += 3U) {
+            const std::uint32_t ia = output.indices[index] - base;
+            const std::uint32_t ib = output.indices[index + 1U] - base;
+            const std::uint32_t ic = output.indices[index + 2U] - base;
+            const Vec3 edge1 = output.vertices[firstVertex + ib].position -
+                               output.vertices[firstVertex + ia].position;
+            const Vec3 edge2 = output.vertices[firstVertex + ic].position -
+                               output.vertices[firstVertex + ia].position;
+            const Vec3 faceNormal = cross(edge1, edge2);
+            normalSum[ia] += faceNormal;
+            normalSum[ib] += faceNormal;
+            normalSum[ic] += faceNormal;
+        }
+        for (std::size_t index = 0; index < positions->count; ++index) {
+            Vec3 normal = normalSum[index].normalized();
+            if (normal.lengthSquared() <= 1.0e-8f) normal = {0.0f, 1.0f, 0.0f};
+            output.vertices[firstVertex + index].normal = normal;
+        }
+    }
+
+    if (!tangents) {
+        // MikkTSpace returns one tangent for every triangle corner. Preserve that
+        // unindexed result by expanding this primitive's corners rather than
+        // averaging tangent frames back into the old shared vertex indices.
+        std::vector<MeshVertex3D> sourceCorners;
+        sourceCorners.reserve(sub.indexCount);
+        for (std::size_t index = sub.firstIndex;
+             index < static_cast<std::size_t>(sub.firstIndex) + sub.indexCount;
+             ++index) {
+            sourceCorners.push_back(output.vertices[output.indices[index]]);
+        }
+
+        std::vector<MeshVertex3D> generatedCorners;
+        const bool generated = generateMikkTangents(sourceCorners, generatedCorners);
+        if (!generated) {
+            generatedCorners = sourceCorners;
+            // Degenerate UV sets have no mathematically valid tangent frame.
+            // Keep the mesh renderable with a deterministic orthogonal fallback.
+            for (MeshVertex3D& vertex : generatedCorners) {
+                const Vec3 normal = vertex.normal.normalized();
+                const Vec3 helper = std::abs(normal.y) < 0.999f
+                    ? Vec3{0.0f, 1.0f, 0.0f} : Vec3{1.0f, 0.0f, 0.0f};
+                vertex.tangent = cross(helper, normal).normalized();
+                if (vertex.tangent.lengthSquared() <= 1.0e-8f) {
+                    vertex.tangent = {1.0f, 0.0f, 0.0f};
+                }
+                vertex.tangentSign = 1.0f;
             }
         }
-        for (std::size_t i=0;i<positions->count;++i) {
-            auto& v=output.vertices[firstVertex+i];
-            if (!normals) v.normal=normalSum[i].normalized();
-            if (!tangents) {
-                const Vec3 tangent=(tangentSum[i]-v.normal*dot(v.normal,tangentSum[i])).normalized();
-                v.tangent=tangent.lengthSquared()>1.0e-8f?tangent:Vec3{1,0,0};
-                v.tangentSign=dot(cross(v.normal,v.tangent),bitangentSum[i])<0?-1.0f:1.0f;
-            }
+
+        const std::uint64_t firstExpandedVertex = output.vertices.size();
+        if (firstExpandedVertex + generatedCorners.size() >
+            std::numeric_limits<std::uint32_t>::max()) {
+            return false;
+        }
+        output.vertices.insert(
+            output.vertices.end(), generatedCorners.begin(), generatedCorners.end());
+        for (std::size_t corner = 0; corner < generatedCorners.size(); ++corner) {
+            output.indices[static_cast<std::size_t>(sub.firstIndex) + corner] =
+                static_cast<std::uint32_t>(firstExpandedVertex + corner);
         }
     }
     return true;

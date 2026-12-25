@@ -281,6 +281,20 @@ file(GLOB_RECURSE YW_ENGINE_SOURCES CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/*.cpp"
 )
 
+# MikkTSpace is the reference tangent-space generator used by common normal-map
+# baking and runtime pipelines. Keep its unmodified C source vendored and pinned.
+add_library(WorldEngineMikkTSpace STATIC
+    Engine/src/ThirdParty/MikkTSpace/mikktspace.c
+)
+target_include_directories(WorldEngineMikkTSpace PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src/ThirdParty/MikkTSpace"
+)
+set_target_properties(WorldEngineMikkTSpace PROPERTIES
+    POSITION_INDEPENDENT_CODE ON
+    C_STANDARD 99
+    C_STANDARD_REQUIRED ON
+)
+
 add_library(WorldEngine STATIC ${YW_ENGINE_SOURCES})
 add_library(WorldEngine::Engine ALIAS WorldEngine)
 set_target_properties(WorldEngine PROPERTIES EXPORT_NAME Engine)
@@ -295,7 +309,7 @@ target_include_directories(WorldEngine
 )
 target_link_libraries(WorldEngine PRIVATE
     SDL3::SDL3 SDL3_ttf::SDL3_ttf box2d::box2d Jolt
-    meshoptimizer webp
+    meshoptimizer webp WorldEngineMikkTSpace
 )
 target_compile_features(WorldEngine PUBLIC cxx_std_20)
 if(ANDROID)
