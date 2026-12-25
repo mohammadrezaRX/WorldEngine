@@ -1636,6 +1636,88 @@ MeshHandle Renderer3D::createMesh(const Mesh3D& mesh) {
 }
 
 
+MeshHandle Renderer3D::createDisplacedMesh(
+    const Mesh3D& source, const TextureSource3D& heightMap,
+    const GeometryDisplacementOptions3D& options, std::string* error) {
+    if (error != nullptr) error->clear();
+    if (!isReady()) {
+        if (error != nullptr) *error = "Renderer is not ready.";
+        return 0;
+    }
+    if (heightMap.empty()) {
+        if (error != nullptr) *error = "A non-empty height-map source is required.";
+        return 0;
+    }
+
+    const std::uint8_t* encodedBytes = nullptr;
+    std::size_t encodedSize = 0;
+    void* fileBytes = nullptr;
+    if (heightMap.encodedBytes && !heightMap.encodedBytes->empty()) {
+        encodedBytes = heightMap.encodedBytes->data();
+        encodedSize = heightMap.encodedBytes->size();
+    } else if (!heightMap.path.empty()) {
+        fileBytes = SDL_LoadFile(heightMap.path.c_str(), &encodedSize);
+        if (fileBytes == nullptr || encodedSize == 0) {
+            if (fileBytes != nullptr) SDL_free(fileBytes);
+            if (error != nullptr) {
+                *error = "Could not read geometry height map " + heightMap.path +
+                         ": " + SDL_GetError();
+            }
+            return 0;
+        }
+        encodedBytes = static_cast<const std::uint8_t*>(fileBytes);
+    }
+
+    int width = 0;
+    int height = 0;
+    int channels = 0;
+    std::uint8_t* decodedPixels = nullptr;
+    void (*freeDecoded)(void*) = stbi_image_free;
+    if (encodedBytes != nullptr) {
+        if (encodedSize <= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+            decodedPixels = stbi_load_from_memory(
+                encodedBytes, static_cast<int>(encodedSize),
+                &width, &height, &channels, 4);
+        }
+        if (decodedPixels == nullptr) {
+            decodedPixels = WebPDecodeRGBA(encodedBytes, encodedSize, &width, &height);
+            if (decodedPixels != nullptr) freeDecoded = WebPFree;
+        }
+    }
+    if (fileBytes != nullptr) SDL_free(fileBytes);
+
+    if (decodedPixels == nullptr || width <= 0 || height <= 0) {
+        if (decodedPixels != nullptr) freeDecoded(decodedPixels);
+        if (error != nullptr) {
+            const char* reason = stbi_failure_reason();
+            *error = "Could not decode geometry height map " +
+                (heightMap.path.empty() ? std::string("<embedded image>") : heightMap.path) +
+                ": " + (reason != nullptr ? reason : "unknown decoder error");
+        }
+        return 0;
+    }
+
+    Mesh3D displaced;
+    std::string displacementError;
+    const bool displacedSuccessfully = applyHeightDisplacement3D(
+        source, decodedPixels, static_cast<std::uint32_t>(width),
+        static_cast<std::uint32_t>(height), options, displaced, &displacementError);
+    freeDecoded(decodedPixels);
+    if (!displacedSuccessfully) {
+        if (error != nullptr) *error = displacementError.empty()
+            ? "Geometry displacement failed." : displacementError;
+        return 0;
+    }
+
+    const MeshHandle handle = createMesh(displaced);
+    if (handle == 0 && error != nullptr) {
+        *error = "Displaced geometry was generated but could not be uploaded to the GPU: " +
+                 std::string(SDL_GetError());
+    }
+    return handle;
+}
+
+
 bool Renderer3D::createSandResources(const std::string& textureDirectory) {
     if (!isReady() || impl_->sandReady) return impl_ != nullptr && impl_->sandReady;
 
