@@ -577,44 +577,19 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         sign | (static_cast<std::uint32_t>(halfExponent) << 10U) | (mantissa >> 13U));
 }
 
-[[nodiscard]] bool createGpuEnvironmentMap(
-    SDL_GPUDevice* device, const std::string& path,
+[[nodiscard]] bool createGpuEnvironmentMapFromPixels(
+    SDL_GPUDevice* device, const float* rgbaPixels,
+    std::uint32_t width, std::uint32_t height,
     GpuEnvironmentMap3D& output, std::string* error) {
     output = {};
-    if (device == nullptr || path.empty()) {
-        if (error != nullptr) *error = "Environment map path or GPU device is invalid.";
+    if (device == nullptr || rgbaPixels == nullptr || width == 0 || height == 0) {
+        if (error != nullptr) *error = "Environment pixel data or GPU device is invalid.";
         return false;
     }
-    std::size_t encodedSize = 0;
-    void* encoded = SDL_LoadFile(path.c_str(), &encodedSize);
-    if (encoded == nullptr || encodedSize == 0 ||
-        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        if (encoded != nullptr) SDL_free(encoded);
-        if (error != nullptr) *error = "Could not read the environment image: " + path;
-        return false;
-    }
-
-    int width = 0, height = 0, sourceChannels = 0;
-    float* decoded = stbi_loadf_from_memory(
-        static_cast<const stbi_uc*>(encoded), static_cast<int>(encodedSize),
-        &width, &height, &sourceChannels, 4);
-    SDL_free(encoded);
-    if (decoded == nullptr || width <= 0 || height <= 0) {
-        if (decoded != nullptr) stbi_image_free(decoded);
-        if (error != nullptr) {
-            const char* reason = stbi_failure_reason();
-            *error = "Could not decode HDR/LDR environment image " + path +
-                ": " + (reason != nullptr ? reason : "unknown decoder error");
-        }
-        return false;
-    }
-    (void)sourceChannels;
-
     detail::EnvironmentLightingData3D lighting;
     const bool built = detail::buildEnvironmentLighting3D(
-        decoded, static_cast<std::uint32_t>(width),
+        rgbaPixels, static_cast<std::uint32_t>(width),
         static_cast<std::uint32_t>(height), lighting);
-    stbi_image_free(decoded);
     if (!built || lighting.specularMips.empty()) {
         if (error != nullptr) *error = "Could not prefilter environment map: " + path;
         return false;
@@ -735,6 +710,45 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
     output.maxMipLevel = static_cast<Uint32>(lighting.specularMips.size() - 1U);
     output.diffuseIrradianceSH = lighting.diffuseIrradianceSH;
     return true;
+}
+
+[[nodiscard]] bool createGpuEnvironmentMap(
+    SDL_GPUDevice* device, const std::string& path,
+    GpuEnvironmentMap3D& output, std::string* error) {
+    output = {};
+    if (device == nullptr || path.empty()) {
+        if (error != nullptr) *error = "Environment map path or GPU device is invalid.";
+        return false;
+    }
+    std::size_t encodedSize = 0;
+    void* encoded = SDL_LoadFile(path.c_str(), &encodedSize);
+    if (encoded == nullptr || encodedSize == 0 ||
+        encodedSize > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        if (encoded != nullptr) SDL_free(encoded);
+        if (error != nullptr) *error = "Could not read the environment image: " + path;
+        return false;
+    }
+
+    int width = 0, height = 0, sourceChannels = 0;
+    float* decoded = stbi_loadf_from_memory(
+        static_cast<const stbi_uc*>(encoded), static_cast<int>(encodedSize),
+        &width, &height, &sourceChannels, 4);
+    SDL_free(encoded);
+    if (decoded == nullptr || width <= 0 || height <= 0) {
+        if (decoded != nullptr) stbi_image_free(decoded);
+        if (error != nullptr) {
+            const char* reason = stbi_failure_reason();
+            *error = "Could not decode HDR/LDR environment image " + path +
+                ": " + (reason != nullptr ? reason : "unknown decoder error");
+        }
+        return false;
+    }
+    (void)sourceChannels;
+    const bool uploaded = createGpuEnvironmentMapFromPixels(
+        device, decoded, static_cast<std::uint32_t>(width),
+        static_cast<std::uint32_t>(height), output, error);
+    stbi_image_free(decoded);
+    return uploaded;
 }
 
 [[nodiscard]] SDL_GPUTexture* loadMaterialTexture(
@@ -2639,6 +2653,29 @@ bool Renderer3D::setEnvironmentMap(
     }
     GpuEnvironmentMap3D candidate;
     if (!createGpuEnvironmentMap(impl_->device, path, candidate, error)) return false;
+    if (impl_->environmentMap.texture != nullptr) {
+        SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
+    }
+    impl_->environmentMap = std::move(candidate);
+    impl_->environmentIntensity = intensity;
+    return true;
+}
+
+bool Renderer3D::setEnvironmentMapFromPixels(
+    const float* rgbaPixels, std::uint32_t width, std::uint32_t height,
+    float intensity, std::string* error) {
+    if (error != nullptr) error->clear();
+    if (!isReady() || rgbaPixels == nullptr || width == 0 || height == 0 ||
+        !std::isfinite(intensity) || intensity < 0.0f) {
+        if (error != nullptr) *error =
+            "Renderer, environment pixels, dimensions, or intensity are invalid.";
+        return false;
+    }
+    GpuEnvironmentMap3D candidate;
+    if (!createGpuEnvironmentMapFromPixels(
+            impl_->device, rgbaPixels, width, height, candidate, error)) {
+        return false;
+    }
     if (impl_->environmentMap.texture != nullptr) {
         SDL_ReleaseGPUTexture(impl_->device, impl_->environmentMap.texture);
     }

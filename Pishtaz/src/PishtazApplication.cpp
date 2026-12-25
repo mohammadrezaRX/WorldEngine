@@ -30,6 +30,60 @@ yw::renderer::Material3D material(
     return result;
 }
 
+std::vector<float> makePishtazEnvironmentMap(const yw::Vec3& requestedSunDirection) {
+    constexpr std::uint32_t width = 256;
+    constexpr std::uint32_t height = 128;
+    constexpr float pi = 3.14159265358979323846f;
+    const yw::Vec3 sunDirection = requestedSunDirection.normalized();
+    std::vector<float> pixels(
+        static_cast<std::size_t>(width) * height * 4U, 1.0f);
+
+    for (std::uint32_t y = 0; y < height; ++y) {
+        const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height);
+        const float theta = v * pi;
+        const float sineTheta = std::sin(theta);
+        for (std::uint32_t x = 0; x < width; ++x) {
+            const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width);
+            const float phi = (u - 0.5f) * 2.0f * pi;
+            const yw::Vec3 direction{
+                sineTheta * std::cos(phi),
+                std::cos(theta),
+                sineTheta * std::sin(phi)
+            };
+
+            const float skyHeight = std::clamp(direction.y, 0.0f, 1.0f);
+            const float horizonBlend = std::pow(1.0f - skyHeight, 2.25f);
+            const yw::Vec3 zenith{0.075f, 0.19f, 0.43f};
+            const yw::Vec3 horizon{0.48f, 0.62f, 0.80f};
+            yw::Vec3 radiance = zenith * (1.0f - horizonBlend) +
+                                horizon * horizonBlend;
+
+            if (direction.y < 0.0f) {
+                const float groundBlend = std::clamp(-direction.y * 3.0f, 0.0f, 1.0f);
+                const yw::Vec3 horizonGround{0.30f, 0.34f, 0.27f};
+                const yw::Vec3 ground{0.075f, 0.095f, 0.065f};
+                radiance = horizonGround * (1.0f - groundBlend) +
+                           ground * groundBlend;
+            }
+
+            const float sunCosine = std::clamp(
+                yw::dot(direction, sunDirection), 0.0f, 1.0f);
+            const float atmosphericGlow = std::exp((sunCosine - 1.0f) * 46.0f);
+            const float solarDisc = std::exp((sunCosine - 1.0f) * 9000.0f);
+            radiance += yw::Vec3{1.0f, 0.63f, 0.36f} * (atmosphericGlow * 0.65f);
+            radiance += yw::Vec3{18.0f, 15.0f, 11.5f} * solarDisc;
+
+            const std::size_t index =
+                (static_cast<std::size_t>(y) * width + x) * 4U;
+            pixels[index] = std::max(radiance.x, 0.0f);
+            pixels[index + 1U] = std::max(radiance.y, 0.0f);
+            pixels[index + 2U] = std::max(radiance.z, 0.0f);
+            pixels[index + 3U] = 1.0f;
+        }
+    }
+    return pixels;
+}
+
 yw::Vec3 rotateLocal(yw::Vec3 value, yw::Vec3 rotation) noexcept {
     // Match Transform3D's Z * Y * X Euler rotation order.
     const float cx = std::cos(rotation.x);
@@ -213,6 +267,17 @@ PishtazApplication::~PishtazApplication() = default;
 
 bool PishtazApplication::onStart(yw::ApplicationContext& context) {
     auto& renderer = context.renderer();
+
+    const yw::Vec3 sunDirection{0.22f, 0.72f, -0.65f};
+    const std::vector<float> environmentPixels =
+        makePishtazEnvironmentMap(sunDirection);
+    std::string environmentError;
+    if (!renderer.setEnvironmentMapFromPixels(
+            environmentPixels.data(), 256U, 128U, 0.85f, &environmentError)) {
+        SDL_LogWarn(SDL_LOG_CATEGORY_RENDER,
+            "[Pishtaz] HDR image-based lighting unavailable: %s",
+            environmentError.c_str());
+    }
 
     cubeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makeCube());
     planeMesh_ = renderer.createMesh(yw::renderer::Mesh3D::makePlane());

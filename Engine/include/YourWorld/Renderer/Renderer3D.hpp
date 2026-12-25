@@ -160,6 +160,10 @@ public:
     // Load HDR/LDR equirectangular maps into GGX specular mips and diffuse SH.
     [[nodiscard]] bool setEnvironmentMap(
         const std::string& path, float intensity = 1.0f, std::string* error = nullptr);
+    // Upload linear-light RGBA32F equirectangular pixels as a global HDR environment.
+    [[nodiscard]] bool setEnvironmentMapFromPixels(
+        const float* rgbaPixels, std::uint32_t width, std::uint32_t height,
+        float intensity = 1.0f, std::string* error = nullptr);
     void clearEnvironmentMap() noexcept;
     [[nodiscard]] ReflectionProbeHandle3D addReflectionProbe(
         const ReflectionProbeDesc3D& description, std::string* error = nullptr);
