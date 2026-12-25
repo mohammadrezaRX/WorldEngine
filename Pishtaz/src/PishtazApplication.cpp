@@ -1156,6 +1156,9 @@ void PishtazApplication::onRender(yw::ApplicationContext& context) {
     vehicleTransform.scale = {1.0f, 1.0f, 1.0f};
 
     if (renderer.beginDirectionalShadowPass(sunDirection, 180.0f, 2048U)) {
+        // Use the same height-displaced terrain meshes for shadow casting and receiving.
+        renderer.drawShadowMesh(groundSurfaceMesh_, ground);
+        renderer.drawShadowMesh(roadSurfaceMesh_, road);
         for (const WorldModelInstance& instance : worldModelInstances_)
             renderer.drawShadowModel(instance.model, instance.transform);
         renderer.drawShadowModel(vehicleModel_, vehicleTransform);
