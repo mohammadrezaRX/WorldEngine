@@ -897,12 +897,12 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
     if (texture == nullptr) {
         std::cerr << "[Renderer3D] GPU could not allocate material texture at any supported size: "
-                  << (source.path.empty() ? "<embedded image>" : source.path) << '\\n';
+                  << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
     } else if (attemptWidth != outWidth || attemptHeight != outHeight) {
         std::cerr << "[Renderer3D] Material texture reduced to "
                   << attemptWidth << "x" << attemptHeight
                   << " after the GPU rejected larger dimensions: "
-                  << (source.path.empty() ? "<embedded image>" : source.path) << '\\n';
+                  << (source.path.empty() ? "<embedded image>" : source.path) << '\n';
     }
     freeDecoded(decoded);
     return texture;
