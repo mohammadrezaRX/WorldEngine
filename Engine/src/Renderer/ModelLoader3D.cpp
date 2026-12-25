@@ -2,7 +2,7 @@
 #include <cgltf.h>
 #include <SDL3/SDL.h>
 #include <meshoptimizer.h>
-#include "MikkTSpace/mikktspace.h"
+#include "mikktspace.h"
 
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
 
