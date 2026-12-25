@@ -367,7 +367,7 @@ int main() {
     // When the source omits TANGENT, MikkTSpace must create correct
     // per-corner frames rather than averaging across potentially mirrored seams.
     std::string generatedTangentJson = mirroredJson;
-    const std::string tangentAttribute = R"GLTF("TANGENT":3,)GLTF";
+    const std::string tangentAttribute = R"GLTF("TANGENT":3)GLTF";
     const std::size_t tangentAttributePosition =
         generatedTangentJson.find(tangentAttribute);
     const std::string mirroredScale = R"GLTF("scale":[-1,1,1])GLTF";
