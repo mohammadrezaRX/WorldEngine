@@ -1,5 +1,6 @@
 #include "YourWorld/Renderer/Renderer3D.hpp"
 #include "YourWorld/Renderer/ModelLoader3D.hpp"
+#include "TextureMipmaps3D.hpp"
 
 #include "Simulation/stb_image.h"
 
@@ -538,48 +539,69 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* uploadMaterialPixels(
     SDL_GPUDevice* device, const std::uint8_t* pixels,
-    Uint32 width, Uint32 height, bool srgb) {
+    Uint32 width, Uint32 height, bool srgb, bool normalMap = false) {
     if (device == nullptr || pixels == nullptr || width == 0 || height == 0) return nullptr;
-    const std::uint64_t byteCount64 = static_cast<std::uint64_t>(width) * height * 4ULL;
-    if (byteCount64 > std::numeric_limits<Uint32>::max()) return nullptr;
-    const Uint32 byteCount = static_cast<Uint32>(byteCount64);
+
+    std::vector<detail::Rgba8MipLevel3D> mipLevels;
+    if (!detail::buildRgba8MipChain(pixels, width, height, srgb, normalMap, mipLevels) ||
+        mipLevels.empty()) {
+        std::cerr << "[Renderer3D] Could not build a valid material mip chain.\\n";
+        return nullptr;
+    }
+
+    std::uint64_t totalBytes64 = 0;
+    for (const auto& level : mipLevels) {
+        const std::uint64_t levelBytes = static_cast<std::uint64_t>(level.pixels.size());
+        if (totalBytes64 > std::numeric_limits<Uint32>::max() - levelBytes) return nullptr;
+        totalBytes64 += levelBytes;
+    }
+    const Uint32 totalBytes = static_cast<Uint32>(totalBytes64);
 
     SDL_GPUTextureCreateInfo textureInfo{};
     textureInfo.type = SDL_GPU_TEXTURETYPE_2D;
     textureInfo.format = srgb ? SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB
                               : SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-    const Uint32 fullMipLevels = static_cast<Uint32>(
-        std::floor(std::log2(static_cast<float>(std::max(width, height))))) + 1U;
-    const SDL_GPUTextureUsageFlags mipTextureUsage =
-        SDL_GPU_TEXTUREUSAGE_SAMPLER | SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
-    const bool canGenerateMipmaps = fullMipLevels > 1U &&
-        SDL_GPUTextureSupportsFormat(
-            device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D, mipTextureUsage);
-    textureInfo.usage = canGenerateMipmaps
-        ? mipTextureUsage : SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    textureInfo.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
     textureInfo.width = width;
     textureInfo.height = height;
     textureInfo.layer_count_or_depth = 1;
-    textureInfo.num_levels = canGenerateMipmaps ? fullMipLevels : 1U;
+    textureInfo.num_levels = static_cast<Uint32>(mipLevels.size());
     textureInfo.sample_count = SDL_GPU_SAMPLECOUNT_1;
+    if (!SDL_GPUTextureSupportsFormat(
+            device, textureInfo.format, SDL_GPU_TEXTURETYPE_2D,
+            SDL_GPU_TEXTUREUSAGE_SAMPLER)) {
+        std::cerr << "[Renderer3D] GPU does not support sampling the requested material format.\\n";
+        return nullptr;
+    }
+
     SDL_GPUTexture* texture = SDL_CreateGPUTexture(device, &textureInfo);
     if (texture == nullptr) return nullptr;
 
     SDL_GPUTransferBufferCreateInfo transferInfo{};
     transferInfo.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    transferInfo.size = byteCount;
+    transferInfo.size = totalBytes;
     SDL_GPUTransferBuffer* transfer = SDL_CreateGPUTransferBuffer(device, &transferInfo);
     if (transfer == nullptr) {
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
     }
+
     void* mapped = SDL_MapGPUTransferBuffer(device, transfer, false);
     if (mapped == nullptr) {
         SDL_ReleaseGPUTransferBuffer(device, transfer);
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
     }
-    std::memcpy(mapped, pixels, byteCount);
+
+    std::vector<Uint32> levelOffsets;
+    levelOffsets.reserve(mipLevels.size());
+    Uint32 offset = 0;
+    for (const auto& level : mipLevels) {
+        levelOffsets.push_back(offset);
+        std::memcpy(static_cast<std::uint8_t*>(mapped) + offset,
+                    level.pixels.data(), level.pixels.size());
+        offset += static_cast<Uint32>(level.pixels.size());
+    }
     SDL_UnmapGPUTransferBuffer(device, transfer);
 
     SDL_GPUCommandBuffer* command = SDL_AcquireGPUCommandBuffer(device);
@@ -595,39 +617,32 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
     }
-    SDL_GPUTextureTransferInfo source{};
-    source.transfer_buffer = transfer;
-    source.offset = 0;
-    source.pixels_per_row = width;
-    source.rows_per_layer = height;
-    SDL_GPUTextureRegion destination{};
-    destination.texture = texture;
-    destination.mip_level = 0;
-    destination.layer = 0;
-    destination.x = destination.y = destination.z = 0;
-    destination.w = width;
-    destination.h = height;
-    destination.d = 1;
-    SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+
+    for (std::size_t levelIndex = 0; levelIndex < mipLevels.size(); ++levelIndex) {
+        const auto& level = mipLevels[levelIndex];
+        SDL_GPUTextureTransferInfo source{};
+        source.transfer_buffer = transfer;
+        source.offset = levelOffsets[levelIndex];
+        source.pixels_per_row = level.width;
+        source.rows_per_layer = level.height;
+
+        SDL_GPUTextureRegion destination{};
+        destination.texture = texture;
+        destination.mip_level = static_cast<Uint32>(levelIndex);
+        destination.layer = 0;
+        destination.x = destination.y = destination.z = 0;
+        destination.w = level.width;
+        destination.h = level.height;
+        destination.d = 1;
+        SDL_UploadToGPUTexture(copyPass, &source, &destination, false);
+    }
+
     SDL_EndGPUCopyPass(copyPass);
     const bool submitted = SDL_SubmitGPUCommandBuffer(command);
     SDL_ReleaseGPUTransferBuffer(device, transfer);
     if (!submitted) {
         SDL_ReleaseGPUTexture(device, texture);
         return nullptr;
-    }
-
-    if (textureInfo.num_levels > 1) {
-        SDL_GPUCommandBuffer* mipCommand = SDL_AcquireGPUCommandBuffer(device);
-        if (mipCommand == nullptr) {
-            SDL_ReleaseGPUTexture(device, texture);
-            return nullptr;
-        }
-        SDL_GenerateMipmapsForGPUTexture(mipCommand, texture);
-        if (!SDL_SubmitGPUCommandBuffer(mipCommand)) {
-            SDL_ReleaseGPUTexture(device, texture);
-            return nullptr;
-        }
     }
     return texture;
 }
@@ -779,7 +794,8 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
         pixels = resized.data();
     }
 
-    SDL_GPUTexture* texture = uploadMaterialPixels(device, pixels, outWidth, outHeight, srgb);
+    SDL_GPUTexture* texture = uploadMaterialPixels(
+        device, pixels, outWidth, outHeight, srgb, normalMap);
     freeDecoded(decoded);
     return texture;
 }

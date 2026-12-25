@@ -375,6 +375,15 @@ if(WORLDENGINE_BUILD_TESTS)
     target_link_libraries(WorldEngineModelLoader3DTests PRIVATE WorldEngine::Engine meshoptimizer)
     add_test(NAME WorldEngineModelLoader3D COMMAND WorldEngineModelLoader3DTests)
 
+    add_executable(WorldEngineTextureMipmaps3DTests
+        Tests/Renderer/TextureMipmaps3DTests.cpp
+    )
+    target_include_directories(WorldEngineTextureMipmaps3DTests PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/Engine/src"
+    )
+    target_link_libraries(WorldEngineTextureMipmaps3DTests PRIVATE WorldEngine::Engine)
+    add_test(NAME WorldEngineTextureMipmaps3D COMMAND WorldEngineTextureMipmaps3DTests)
+
     add_executable(WorldEngineCanvas2DTests Tests/UI/Canvas2DTests.cpp)
     target_link_libraries(WorldEngineCanvas2DTests PRIVATE WorldEngine::Engine)
     add_test(NAME WorldEngineCanvas2D COMMAND WorldEngineCanvas2DTests)
