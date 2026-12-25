@@ -435,7 +435,8 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* uploadMaterialPixels(
     SDL_GPUDevice* device, const std::uint8_t* pixels,
-    Uint32 width, Uint32 height, bool srgb, bool normalMap);
+    Uint32 width, Uint32 height, bool srgb, bool normalMap = false,
+    bool* retryableAllocationFailure = nullptr);
 
 [[nodiscard]] SDL_GPUTexture* loadJpegTexture(
     SDL_GPUDevice* device, const std::string& path, bool srgb, bool normalMap) {
@@ -489,8 +490,8 @@ constexpr Vec3 kSunDirection{0.12f, 0.22f, -0.968f};
 
 [[nodiscard]] SDL_GPUTexture* uploadMaterialPixels(
     SDL_GPUDevice* device, const std::uint8_t* pixels,
-    Uint32 width, Uint32 height, bool srgb, bool normalMap = false,
-    bool* retryableAllocationFailure = nullptr) {
+    Uint32 width, Uint32 height, bool srgb, bool normalMap,
+    bool* retryableAllocationFailure) {
     if (retryableAllocationFailure != nullptr) *retryableAllocationFailure = false;
     if (device == nullptr || pixels == nullptr || width == 0 || height == 0) return nullptr;
 
