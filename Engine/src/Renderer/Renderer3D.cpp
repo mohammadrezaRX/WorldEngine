@@ -2100,12 +2100,32 @@ ModelHandle Renderer3D::loadModel(
             if (error != nullptr) *error = "Geometry displacement options are invalid.";
             return 0;
         }
+        std::size_t encodedHeightSize = 0;
+        void* encodedHeight = SDL_LoadFile(
+            options.displacementTexturePath.c_str(), &encodedHeightSize);
+        if (encodedHeight == nullptr || encodedHeightSize == 0 ||
+            encodedHeightSize > static_cast<std::size_t>(
+                std::numeric_limits<int>::max())) {
+            if (encodedHeight != nullptr) SDL_free(encodedHeight);
+            if (error != nullptr) {
+                *error = "Could not read geometry displacement map " +
+                    options.displacementTexturePath + ": " +
+                    (encodedHeightSize > static_cast<std::size_t>(
+                        std::numeric_limits<int>::max())
+                        ? "encoded image exceeds decoder limits"
+                        : SDL_GetError());
+            }
+            return 0;
+        }
+
         int heightWidth = 0;
         int heightHeight = 0;
         int sourceChannels = 0;
-        stbi_uc* heightPixels = stbi_load(
-            options.displacementTexturePath.c_str(),
+        stbi_uc* heightPixels = stbi_load_from_memory(
+            static_cast<const stbi_uc*>(encodedHeight),
+            static_cast<int>(encodedHeightSize),
             &heightWidth, &heightHeight, &sourceChannels, 4);
+        SDL_free(encodedHeight);
         if (heightPixels == nullptr || heightWidth <= 0 || heightHeight <= 0) {
             if (heightPixels != nullptr) stbi_image_free(heightPixels);
             if (error != nullptr) {
