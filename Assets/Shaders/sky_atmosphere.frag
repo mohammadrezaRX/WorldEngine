@@ -106,6 +106,12 @@ float cloudDensity(vec3 rayDirection, float timeSeconds) {
     return clamp(max(density * altitudeFade, cirrus * 0.18), 0.0, 0.86);
 }
 
+float outputDither(vec2 pixelPosition) {
+    // Dither only the final SDR encoding to hide concentric sky-gradient bands.
+    return fract(52.9829189 * fract(dot(pixelPosition,
+        vec2(0.06711056, 0.00583715))));
+}
+
 void main() {
     // SDL_GPU/Vulkan positive-height viewport maps NDC +Y to the top of the framebuffer.
     // screenUv is interpolated from clip-space, so recover NDC Y without flipping it.
@@ -150,5 +156,7 @@ void main() {
     color *= max(sky.cameraParameters.w, 0.01);
     color = color / (color + vec3(1.0));
     color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+    color = clamp(color + vec3((outputDither(gl_FragCoord.xy) - 0.5) / 255.0),
+                   vec3(0.0), vec3(1.0));
     outColor = vec4(color, 1.0);
 }
