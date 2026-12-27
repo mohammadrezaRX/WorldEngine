@@ -115,6 +115,14 @@ float outputDither(vec2 pixelPosition) {
         vec2(0.06711056, 0.00583715))));
 }
 
+vec3 applyOutputDither(vec3 encodedColor) {
+    // Break up 8-bit SDR quantization contours without blurring material detail.
+    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+        vec2(0.06711056, 0.00583715))));
+    return clamp(encodedColor + vec3((noise - 0.5) / 255.0),
+                  vec3(0.0), vec3(1.0));
+}
+
 void main() {
     vec2 baseColorUv = applyTextureTransform(
         uv, material.baseColorUvScaleOffset, material.baseColorUvRotation);
@@ -206,7 +214,7 @@ void main() {
     }
 
     color = color / (color + vec3(1.0));
-    color = linearToSrgb(color);
+    color = applyOutputDither(linearToSrgb(color));
     color = clamp(color + vec3((outputDither(gl_FragCoord.xy) - 0.5) / 255.0),
                    vec3(0.0), vec3(1.0));
     float outputAlpha = material.materialOptions.z > 1.5 ? baseSample.a : 1.0;
