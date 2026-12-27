@@ -48,6 +48,20 @@ vec3 fresnelSchlick(float cosine, vec3 F0) {
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosine, 0.0, 1.0), 5.0);
 }
 
+float outputDither(vec2 pixelPosition) {
+    // Keep the 8-bit SDR output from forming visible rings in smooth lighting gradients.
+    return fract(52.9829189 * fract(dot(pixelPosition,
+        vec2(0.06711056, 0.00583715))));
+}
+
+vec3 applyOutputDither(vec3 encodedColor) {
+    // Final-stage sub-LSB noise avoids visible quantization bands on ground gradients.
+    float noise = fract(52.9829189 * fract(dot(gl_FragCoord.xy,
+        vec2(0.06711056, 0.00583715))));
+    return clamp(encodedColor + vec3((noise - 0.5) / 255.0),
+                  vec3(0.0), vec3(1.0));
+}
+
 void main() {
     vec3 baseColor = pow(max(texture(albedoMap, uv).rgb, vec3(0.001)), vec3(2.2));
     baseColor *= tint;
@@ -72,6 +86,8 @@ void main() {
     vec3 ambient = baseColor * frame.lighting.x;
     vec3 color = ambient + direct;
     color = color / (color + vec3(1.0));
-    color = pow(max(color, vec3(0.0)), vec3(1.0 / 2.2));
+    color = applyOutputDither(pow(max(color, vec3(0.0)), vec3(1.0 / 2.2)));
+    color = clamp(color + vec3((outputDither(gl_FragCoord.xy) - 0.5) / 255.0),
+                   vec3(0.0), vec3(1.0));
     outColor = vec4(color, 1.0);
 }
