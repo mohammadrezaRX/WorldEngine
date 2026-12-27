@@ -109,6 +109,12 @@ vec2 applyTextureTransform(vec2 sourceUv, vec4 scaleOffset, vec4 rotation) {
     ) + scaleOffset.zw;
 }
 
+float outputDither(vec2 pixelPosition) {
+    // Stable per-pixel noise before 8-bit SDR quantization breaks visible color bands.
+    return fract(52.9829189 * fract(dot(pixelPosition,
+        vec2(0.06711056, 0.00583715))));
+}
+
 void main() {
     vec2 baseColorUv = applyTextureTransform(
         uv, material.baseColorUvScaleOffset, material.baseColorUvRotation);
@@ -201,6 +207,8 @@ void main() {
 
     color = color / (color + vec3(1.0));
     color = linearToSrgb(color);
+    color = clamp(color + vec3((outputDither(gl_FragCoord.xy) - 0.5) / 255.0),
+                   vec3(0.0), vec3(1.0));
     float outputAlpha = material.materialOptions.z > 1.5 ? baseSample.a : 1.0;
     float transmission = clamp(material.opticalProperties.x, 0.0, 1.0);
     if (material.materialOptions.z > 1.5 && transmission > 0.0) {
